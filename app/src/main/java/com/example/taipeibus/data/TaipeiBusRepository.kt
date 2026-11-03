@@ -1,0 +1,820 @@
+package com.example.taipeibus.data
+
+import android.content.Context
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.maplibre.geojson.Point
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
+import java.util.zip.GZIPInputStream
+
+class TaipeiBusRepository(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val cacheDir = File(appContext.cacheDir, "taipei_bus_api").apply { mkdirs() }
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val client: OkHttpClient = NetworkClient.getClient(appContext)
+
+    private val routeMutex = Mutex()
+    private var routesById: Map<Int, BusRouteMeta>? = null
+    private var routesByPathAttr: Map<Int, BusRouteMeta>? = null
+
+    @Volatile
+    private var uniqueRoutesList: List<BusRouteMeta> = emptyList()
+
+    fun getCachedRoutes(): List<BusRouteMeta> = uniqueRoutesList
+
+    private var stopsDeferred: Deferred<Map<Int, List<BusStop>>>? = null
+    private var shapesDeferred: Deferred<ShapeIndex>? = null
+
+    private data class ShapeIndex(
+        val bySubRouteId: Map<Int, List<BusShapeRecord>>,
+        val byRouteId: Map<Int, List<BusShapeRecord>>,
+    )
+
+    data class LiveBusesPayload(
+        val updateTime: String,
+        val buses: List<BusInfo>,
+    )
+
+    fun warmUpStaticIndexesAsync() {
+        val unusedStops = ensureStopsDeferred()
+        val unusedShapes = ensureShapesDeferred()
+        if (unusedStops.isCancelled && unusedShapes.isCancelled) Unit
+    }
+
+    private fun ensureStopsDeferred(): Deferred<Map<Int, List<BusStop>>> {
+        synchronized(this) {
+            val current = stopsDeferred
+            if (current != null && !current.isCancelled) return current
+            val created = repoScope.async { loadStopsIndex() }
+            stopsDeferred = created
+            return created
+        }
+    }
+
+    private fun ensureShapesDeferred(): Deferred<ShapeIndex> {
+        synchronized(this) {
+            val current = shapesDeferred
+            if (current != null && !current.isCancelled) return current
+            val created = repoScope.async { loadShapesIndex() }
+            shapesDeferred = created
+            return created
+        }
+    }
+
+    suspend fun ensureRoutesLoaded() = withContext(Dispatchers.IO) {
+        if (routesById != null && routesByPathAttr != null) return@withContext
+        routeMutex.withLock {
+            if (routesById != null && routesByPathAttr != null) return@withLock
+            val gzFile = fetchOrUseCachedGz("GetRoute.gz", maxAgeMillis = 12 * 3600_000L)
+            val byId = HashMap<Int, BusRouteMeta>(1024)
+            val byPath = HashMap<Int, BusRouteMeta>(1024)
+
+            FileInputStream(gzFile).use { fis ->
+                openJsonReaderFromGz(fis).use { reader ->
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        when (reader.nextName()) {
+                            "BusInfo" -> {
+                                reader.beginArray()
+                                while (reader.hasNext()) {
+                                    val meta = readRouteMeta(reader)
+                                    if (meta != null) {
+                                        byId.putIfAbsent(meta.id, meta)
+                                        byPath[meta.pathAttributeId] = meta
+                                    }
+                                }
+                                reader.endArray()
+                            }
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                }
+            }
+            routesById = byId
+            routesByPathAttr = byPath
+            uniqueRoutesList = ArrayList(byId.values)
+        }
+    }
+
+    suspend fun fetchRunningBuses(): LiveBusesPayload = withContext(Dispatchers.IO) {
+        ensureRoutesLoaded()
+        warmUpStaticIndexesAsync()
+
+        val byId = routesById.orEmpty()
+        val byPath = routesByPathAttr.orEmpty()
+
+        val req = Request.Builder()
+            .url("$BASE_URL/GetBusData.gz")
+            .build()
+
+        client.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("GetBusData failed: HTTP ${response.code}")
+            }
+            val body = response.body
+            var updateTime = ""
+            val buses = ArrayList<BusInfo>(1500)
+
+            openJsonReaderFromGz(body.byteStream()).use { reader ->
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "EssentialInfo" -> {
+                            reader.beginObject()
+                            while (reader.hasNext()) {
+                                when (reader.nextName()) {
+                                    "UpdateTime" -> updateTime = reader.nextStringSafe()
+                                    else -> reader.skipValue()
+                                }
+                            }
+                            reader.endObject()
+                        }
+                        "BusInfo" -> {
+                            reader.beginArray()
+                            while (reader.hasNext()) {
+                                val bus = readLiveBus(reader, byPath, byId)
+                                if (bus != null) {
+                                    buses.add(bus)
+                                }
+                            }
+                            reader.endArray()
+                        }
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+            }
+
+            LiveBusesPayload(
+                updateTime = updateTime,
+                buses = buses,
+            )
+        }
+    }
+
+    /**
+     * Streams GetEstimateTime.gz and extracts estimated arrival times for the target [stopIds].
+     */
+    suspend fun fetchEstimateTimesForStops(
+        mainRouteId: Int?,
+        stopIds: Set<Int>,
+    ): Map<Int, StopEtaInfo> = withContext(Dispatchers.IO) {
+        if (stopIds.isEmpty()) return@withContext emptyMap()
+
+        val req = Request.Builder()
+            .url("$BASE_URL/GetEstimateTime.gz")
+            .build()
+
+        client.newCall(req).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("GetEstimateTime failed: HTTP ${response.code}")
+            }
+            val result = HashMap<Int, StopEtaInfo>(stopIds.size * 2)
+            openJsonReaderFromGz(response.body.byteStream()).use { reader ->
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "BusInfo" -> {
+                            reader.beginArray()
+                            while (reader.hasNext()) {
+                                var rId = -1
+                                var sId = -1
+                                var estSec = Int.MIN_VALUE
+                                var goBack = ""
+
+                                reader.beginObject()
+                                while (reader.hasNext()) {
+                                    when (reader.nextName()) {
+                                        "RouteID" -> rId = reader.nextIntSafe(-1)
+                                        "StopID" -> sId = reader.nextIntSafe(-1)
+                                        "EstimateTime" -> estSec = reader.nextIntSafe(Int.MIN_VALUE)
+                                        "GoBack" -> goBack = reader.nextStringSafe()
+                                        else -> reader.skipValue()
+                                    }
+                                }
+                                reader.endObject()
+
+                                if (sId in stopIds && estSec != Int.MIN_VALUE) {
+                                    if (mainRouteId == null || rId == mainRouteId || !result.containsKey(sId)) {
+                                        val existing = result[sId]
+                                        // Prefer exact mainRouteId match or positive arriving estimate
+                                        val shouldWrite = existing == null ||
+                                            (mainRouteId != null && rId == mainRouteId &&
+                                                (existing.estimateSeconds < 0 || (estSec >= 0 && estSec < existing.estimateSeconds)))
+                                        if (shouldWrite) {
+                                            result[sId] = StopEtaInfo(
+                                                stopId = sId,
+                                                estimateSeconds = estSec,
+                                                goBack = goBack,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            reader.endArray()
+                        }
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+            }
+            result
+        }
+    }
+
+    suspend fun getRouteOverlayForStaticRoute(
+        mainRouteId: Int,
+        preferredGoBack: String = "0",
+    ): SelectedBusRouteOverlay? = withContext(Dispatchers.IO) {
+        ensureRoutesLoaded()
+        val meta = routesById?.get(mainRouteId)
+            ?: routesByPathAttr?.get(mainRouteId)
+            ?: return@withContext null
+        val (directionalStops, routeLines) = resolveStopsAndRouteLines(
+            mainRouteId = meta.id,
+            pathAttrId = meta.pathAttributeId,
+            goBack = preferredGoBack,
+        )
+        val anchorStop = directionalStops.firstOrNull()
+        val anchorPoint = routeLines.firstOrNull()?.firstOrNull()
+        val lon = anchorStop?.longitude ?: anchorPoint?.longitude() ?: 121.5175
+        val lat = anchorStop?.latitude ?: anchorPoint?.latitude() ?: 25.0462
+
+        val syntheticBus = BusInfo(
+            busId = "ROUTE-${meta.id}-$preferredGoBack",
+            routeId = meta.id.toString(),
+            mainRouteId = meta.id,
+            pathAttributeId = meta.pathAttributeId,
+            routeName = meta.nameZh,
+            subRouteName = meta.pathAttributeName,
+            departureZh = meta.departureZh,
+            destinationZh = meta.destinationZh,
+            providerName = meta.providerName,
+            goBack = preferredGoBack,
+            longitude = lon,
+            latitude = lat,
+            speed = 0,
+            azimuth = 0f,
+            carType = "0",
+            dutyStatus = BusInfo.DUTY_INACTIVE_ROUTE,
+            busStatus = "0",
+            dataTime = "",
+            dataTimeEpochMillis = null,
+        )
+        SelectedBusRouteOverlay(
+            bus = syntheticBus,
+            routeLines = routeLines,
+            stops = directionalStops,
+        )
+    }
+
+    suspend fun getRouteOverlayForBus(bus: BusInfo): SelectedBusRouteOverlay = withContext(Dispatchers.IO) {
+        ensureRoutesLoaded()
+        val rawIdInt = bus.routeId.toIntOrNull()
+        val mainRouteId = bus.mainRouteId
+            ?: rawIdInt?.let { routesByPathAttr?.get(it)?.id ?: routesById?.get(it)?.id }
+        val pathAttrId = bus.pathAttributeId ?: rawIdInt
+        val (directionalStops, routeLines) = resolveStopsAndRouteLines(
+            mainRouteId = mainRouteId,
+            pathAttrId = pathAttrId,
+            goBack = bus.goBack,
+        )
+
+        SelectedBusRouteOverlay(
+            bus = bus,
+            routeLines = routeLines,
+            stops = directionalStops,
+        )
+    }
+
+    private suspend fun resolveStopsAndRouteLines(
+        mainRouteId: Int?,
+        pathAttrId: Int?,
+        goBack: String,
+    ): Pair<List<BusStop>, List<List<Point>>> {
+        val stopsByRoute = try {
+            ensureStopsDeferred().await()
+        } catch (_: Exception) {
+            synchronized(this@TaipeiBusRepository) { stopsDeferred = null }
+            ensureStopsDeferred().await()
+        }
+        val shapeIndex = try {
+            ensureShapesDeferred().await()
+        } catch (_: Exception) {
+            synchronized(this@TaipeiBusRepository) { shapesDeferred = null }
+            ensureShapesDeferred().await()
+        }
+
+        val goBackInt = goBack.toIntOrNull()
+        val allRouteStops = if (mainRouteId != null) {
+            stopsByRoute[mainRouteId].orEmpty()
+        } else {
+            emptyList()
+        }
+        val directionalStops = if (goBack == "0" || goBack == "1") {
+            allRouteStops.filter { it.goBack == goBack }.ifEmpty { allRouteStops }
+        } else {
+            allRouteStops
+        }.sortedWith(compareBy<BusStop> { it.goBack }.thenBy { it.seqNo })
+
+        val candidateShapes: List<BusShapeRecord> = buildList {
+            if (pathAttrId != null) {
+                addAll(shapeIndex.bySubRouteId[pathAttrId].orEmpty())
+            }
+            if (isEmpty() && mainRouteId != null) {
+                val mainShapes = shapeIndex.byRouteId[mainRouteId].orEmpty()
+                val primary = mainShapes.filter { it.subRouteId == -1 }
+                addAll(primary.ifEmpty { mainShapes })
+            }
+        }
+
+        val matchedShapes = if (goBackInt != null && (goBackInt == 0 || goBackInt == 1)) {
+            candidateShapes.filter { it.goBack == goBackInt || it.goBack == 2 }
+                .ifEmpty { candidateShapes }
+        } else {
+            candidateShapes
+        }
+
+        val routeLines: List<List<Point>> = matchedShapes
+            .flatMap { it.lines }
+            .filter { it.size >= 2 }
+            .ifEmpty {
+                if (directionalStops.size >= 2) {
+                    listOf(directionalStops.map { Point.fromLngLat(it.longitude, it.latitude) })
+                } else {
+                    emptyList()
+                }
+            }
+        return directionalStops to routeLines
+    }
+
+    private fun loadStopsIndex(): Map<Int, List<BusStop>> {
+        val gzFile = fetchOrUseCachedGz("GetStop.gz", maxAgeMillis = 24 * 3600_000L)
+        val map = HashMap<Int, MutableList<BusStop>>(1024)
+
+        FileInputStream(gzFile).use { fis ->
+            openJsonReaderFromGz(fis).use { reader ->
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "BusInfo" -> {
+                            reader.beginArray()
+                            while (reader.hasNext()) {
+                                val stop = readBusStop(reader)
+                                if (stop != null) {
+                                    map.getOrPut(stop.routeId) { ArrayList() }.add(stop)
+                                }
+                            }
+                            reader.endArray()
+                        }
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+            }
+        }
+        return map
+    }
+
+    private fun loadShapesIndex(): ShapeIndex {
+        val gzFile = fetchOrUseCachedGz("GetBusShape.gz", maxAgeMillis = 24 * 3600_000L)
+        val bySub = HashMap<Int, MutableList<BusShapeRecord>>(256)
+        val byRoute = HashMap<Int, MutableList<BusShapeRecord>>(1024)
+
+        FileInputStream(gzFile).use { fis ->
+            openJsonReaderFromGz(fis).use { reader ->
+                if (reader.peek() == JsonToken.BEGIN_ARRAY) {
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        val rec = readShapeRecord(reader)
+                        if (rec != null) {
+                            byRoute.getOrPut(rec.routeId) { ArrayList() }.add(rec)
+                            if (rec.subRouteId > 0) {
+                                bySub.getOrPut(rec.subRouteId) { ArrayList() }.add(rec)
+                            }
+                        }
+                    }
+                    reader.endArray()
+                } else {
+                    reader.beginObject()
+                    while (reader.hasNext()) {
+                        when (reader.nextName()) {
+                            "BusInfo" -> {
+                                reader.beginArray()
+                                while (reader.hasNext()) {
+                                    val rec = readShapeRecord(reader)
+                                    if (rec != null) {
+                                        byRoute.getOrPut(rec.routeId) { ArrayList() }.add(rec)
+                                        if (rec.subRouteId > 0) {
+                                            bySub.getOrPut(rec.subRouteId) { ArrayList() }.add(rec)
+                                        }
+                                    }
+                                }
+                                reader.endArray()
+                            }
+                            else -> reader.skipValue()
+                        }
+                    }
+                    reader.endObject()
+                }
+            }
+        }
+        return ShapeIndex(bySubRouteId = bySub, byRouteId = byRoute)
+    }
+
+    private fun fetchOrUseCachedGz(fileName: String, maxAgeMillis: Long): File {
+        val target = File(cacheDir, fileName)
+        val now = System.currentTimeMillis()
+        if (target.exists() && target.length() > 128 && (now - target.lastModified()) < maxAgeMillis) {
+            return target
+        }
+
+        val tmp = File(cacheDir, "$fileName.tmp")
+        try {
+            val req = Request.Builder().url("$BASE_URL/$fileName").build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    if (target.exists() && target.length() > 128) return target
+                    throw IllegalStateException("Download $fileName failed: HTTP ${resp.code}")
+                }
+                resp.body.byteStream().use { input ->
+                    tmp.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+            if (target.exists()) target.delete()
+            tmp.renameTo(target)
+            return target
+        } catch (e: Exception) {
+            tmp.delete()
+            if (target.exists() && target.length() > 128) return target
+            throw e
+        }
+    }
+
+    private fun openJsonReaderFromGz(rawStream: InputStream): JsonReader {
+        val buffered = BufferedInputStream(rawStream, 32 * 1024)
+        buffered.mark(4)
+        val b0 = buffered.read()
+        val b1 = buffered.read()
+        buffered.reset()
+        val decodedStream = if (b0 == 0x1f && b1 == 0x8b) {
+            GZIPInputStream(buffered, 32 * 1024)
+        } else {
+            buffered
+        }
+        return JsonReader(InputStreamReader(decodedStream, StandardCharsets.UTF_8))
+    }
+
+    private fun readRouteMeta(reader: JsonReader): BusRouteMeta? {
+        var id = -1
+        var pathAttrId = -1
+        var nameZh = ""
+        var nameEn = ""
+        var pathAttrName = ""
+        var departureZh = ""
+        var destinationZh = ""
+        var providerName = ""
+
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "Id" -> id = reader.nextIntSafe(-1)
+                "pathAttributeId" -> pathAttrId = reader.nextIntSafe(-1)
+                "nameZh" -> nameZh = reader.nextStringSafe()
+                "nameEn" -> nameEn = reader.nextStringSafe()
+                "pathAttributeName" -> pathAttrName = reader.nextStringSafe()
+                "departureZh" -> departureZh = reader.nextStringSafe()
+                "destinationZh" -> destinationZh = reader.nextStringSafe()
+                "providerName" -> providerName = reader.nextStringSafe()
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+
+        if (id <= 0) return null
+        val effectivePathAttr = if (pathAttrId > 0) pathAttrId else id
+        return BusRouteMeta(
+            id = id,
+            pathAttributeId = effectivePathAttr,
+            nameZh = nameZh.ifBlank { pathAttrName },
+            nameEn = nameEn,
+            pathAttributeName = pathAttrName,
+            departureZh = departureZh,
+            destinationZh = destinationZh,
+            providerName = providerName,
+        )
+    }
+
+    private fun readLiveBus(
+        reader: JsonReader,
+        byPath: Map<Int, BusRouteMeta>,
+        byId: Map<Int, BusRouteMeta>,
+    ): BusInfo? {
+        var busId = ""
+        var routeId = ""
+        var goBack = "0"
+        var lon = Double.NaN
+        var lat = Double.NaN
+        var speed = 0
+        var azimuth = 0f
+        var carType = "0"
+        var dutyStatus = "0"
+        var busStatus = "0"
+        var dataTime = ""
+
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "BusID" -> busId = reader.nextStringSafe()
+                "RouteID" -> routeId = reader.nextStringSafe()
+                "GoBack" -> goBack = reader.nextStringSafe()
+                "Longitude" -> lon = reader.nextDoubleSafe()
+                "Latitude" -> lat = reader.nextDoubleSafe()
+                "Speed" -> speed = reader.nextDoubleSafe(0.0).toInt()
+                "Azimuth" -> azimuth = reader.nextFloatSafe(0f)
+                "CarType" -> carType = reader.nextStringSafe()
+                "DutyStatus" -> dutyStatus = reader.nextStringSafe()
+                "BusStatus" -> busStatus = reader.nextStringSafe()
+                "DataTime" -> dataTime = reader.nextStringSafe()
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+
+        if (busId.isBlank()) return null
+        if (dutyStatus == "2" || busStatus == "99") return null
+        if (lon.isNaN() || lat.isNaN()) return null
+        if (lon !in 120.5..122.3 || lat !in 24.4..25.6) return null
+
+        val ridInt = routeId.toIntOrNull()
+        val routeMeta = ridInt?.let { byPath[it] ?: byId[it] }
+        val displayRouteName = routeMeta?.nameZh?.takeIf { it.isNotBlank() }
+            ?: routeId.takeIf { it.isNotBlank() && it != "0" }
+            ?: busId
+
+        return BusInfo(
+            busId = busId,
+            routeId = routeId,
+            mainRouteId = routeMeta?.id,
+            pathAttributeId = routeMeta?.pathAttributeId ?: ridInt,
+            routeName = displayRouteName,
+            subRouteName = routeMeta?.pathAttributeName.orEmpty(),
+            departureZh = routeMeta?.departureZh.orEmpty(),
+            destinationZh = routeMeta?.destinationZh.orEmpty(),
+            providerName = routeMeta?.providerName.orEmpty(),
+            goBack = goBack,
+            longitude = lon,
+            latitude = lat,
+            speed = speed,
+            azimuth = azimuth,
+            carType = carType,
+            dutyStatus = dutyStatus,
+            busStatus = busStatus,
+            dataTime = dataTime,
+            dataTimeEpochMillis = BusInfo.parseTaipeiDataTimeMillis(dataTime),
+        )
+    }
+
+    private fun readBusStop(reader: JsonReader): BusStop? {
+        var id = -1
+        var routeId = -1
+        var nameZh = ""
+        var nameEn = ""
+        var seqNo = 0
+        var goBack = "0"
+        var lon = Double.NaN
+        var lat = Double.NaN
+        var showLon = Double.NaN
+        var showLat = Double.NaN
+        var address = ""
+
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "Id" -> id = reader.nextIntSafe(-1)
+                "routeId" -> routeId = reader.nextIntSafe(-1)
+                "nameZh" -> nameZh = reader.nextStringSafe()
+                "nameEn" -> nameEn = reader.nextStringSafe()
+                "seqNo" -> seqNo = reader.nextIntSafe(0)
+                "goBack" -> goBack = reader.nextStringSafe()
+                "longitude" -> lon = reader.nextDoubleSafe()
+                "latitude" -> lat = reader.nextDoubleSafe()
+                "showLon" -> showLon = reader.nextDoubleSafe()
+                "showLat" -> showLat = reader.nextDoubleSafe()
+                "address" -> address = reader.nextStringSafe()
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+
+        val finalLon = if (!showLon.isNaN() && showLon in 120.5..122.3) showLon else lon
+        val finalLat = if (!showLat.isNaN() && showLat in 24.4..25.6) showLat else lat
+        if (id <= 0 || routeId <= 0 || finalLon.isNaN() || finalLat.isNaN()) return null
+        if (finalLon !in 120.5..122.3 || finalLat !in 24.4..25.6) return null
+
+        return BusStop(
+            id = id,
+            routeId = routeId,
+            nameZh = nameZh,
+            nameEn = nameEn,
+            seqNo = seqNo,
+            goBack = goBack,
+            longitude = finalLon,
+            latitude = finalLat,
+            address = address,
+        )
+    }
+
+    private fun readShapeRecord(reader: JsonReader): BusShapeRecord? {
+        var routeId = -1
+        var subRouteId = -1
+        var goBack = -1
+        var wkt = ""
+
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "RouteID" -> routeId = reader.nextIntSafe(-1)
+                "SubRouteID" -> subRouteId = reader.nextIntSafe(-1)
+                "GoBack" -> goBack = reader.nextIntSafe(-1)
+                "wkt" -> wkt = reader.nextStringSafe()
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+
+        if (routeId <= 0 || wkt.isBlank()) return null
+        val lines = parseWktLines(wkt)
+        if (lines.isEmpty()) return null
+
+        return BusShapeRecord(
+            routeId = routeId,
+            subRouteId = subRouteId,
+            goBack = goBack,
+            lines = lines,
+        )
+    }
+
+    companion object {
+        private const val BASE_URL = "https://tcgbusfs.blob.core.windows.net/blobbus"
+
+        fun parseWktLines(wkt: String): List<List<Point>> {
+            val trimmed = wkt.trim()
+            val firstParen = trimmed.indexOf('(')
+            val lastParen = trimmed.lastIndexOf(')')
+            if (firstParen < 0 || lastParen <= firstParen) return emptyList()
+
+            val body = trimmed.substring(firstParen + 1, lastParen).trim()
+            if (body.isEmpty()) return emptyList()
+
+            return if (body.startsWith("(")) {
+                val segments = ArrayList<List<Point>>()
+                var depth = 0
+                var segStart = -1
+                for (i in body.indices) {
+                    when (body[i]) {
+                        '(' -> {
+                            if (depth == 0) segStart = i + 1
+                            depth++
+                        }
+                        ')' -> {
+                            depth--
+                            if (depth == 0 && segStart >= 0) {
+                                val pts = parseCoordinateList(body.substring(segStart, i))
+                                if (pts.size >= 2) segments.add(pts)
+                                segStart = -1
+                            }
+                        }
+                    }
+                }
+                segments
+            } else {
+                val pts = parseCoordinateList(body)
+                if (pts.size >= 2) listOf(pts) else emptyList()
+            }
+        }
+
+        private fun parseCoordinateList(seq: String): List<Point> {
+            val points = ArrayList<Point>(128)
+            var idx = 0
+            val len = seq.length
+            while (idx < len) {
+                val comma = seq.indexOf(',', idx)
+                val tokenEnd = if (comma < 0) len else comma
+                var s = idx
+                while (s < tokenEnd && seq[s].isWhitespace()) s++
+                var e = tokenEnd
+                while (e > s && seq[e - 1].isWhitespace()) e--
+                if (e > s) {
+                    var mid = s
+                    while (mid < e && !seq[mid].isWhitespace()) mid++
+                    if (mid < e) {
+                        val lonStr = seq.substring(s, mid)
+                        var latStart = mid
+                        while (latStart < e && seq[latStart].isWhitespace()) latStart++
+                        val latStr = seq.substring(latStart, e)
+                        val lon = lonStr.toDoubleOrNull()
+                        val lat = latStr.toDoubleOrNull()
+                        if (lon != null && lat != null) {
+                            points.add(Point.fromLngLat(lon, lat))
+                        }
+                    }
+                }
+                idx = if (comma < 0) len else comma + 1
+            }
+            return points
+        }
+    }
+}
+
+private fun JsonReader.nextStringSafe(): String {
+    return when (peek()) {
+        JsonToken.NULL -> {
+            nextNull()
+            ""
+        }
+        JsonToken.NUMBER, JsonToken.STRING -> nextString()
+        JsonToken.BOOLEAN -> nextBoolean().toString()
+        else -> {
+            skipValue()
+            ""
+        }
+    }
+}
+
+private fun JsonReader.nextIntSafe(defaultValue: Int): Int {
+    return when (peek()) {
+        JsonToken.NULL -> {
+            nextNull()
+            defaultValue
+        }
+        JsonToken.NUMBER -> try {
+            nextInt()
+        } catch (_: Exception) {
+            nextString().toIntOrNull() ?: defaultValue
+        }
+        JsonToken.STRING -> nextString().toIntOrNull() ?: defaultValue
+        else -> {
+            skipValue()
+            defaultValue
+        }
+    }
+}
+
+private fun JsonReader.nextDoubleSafe(defaultValue: Double = Double.NaN): Double {
+    return when (peek()) {
+        JsonToken.NULL -> {
+            nextNull()
+            defaultValue
+        }
+        JsonToken.NUMBER -> try {
+            nextDouble()
+        } catch (_: Exception) {
+            nextString().toDoubleOrNull() ?: defaultValue
+        }
+        JsonToken.STRING -> nextString().toDoubleOrNull() ?: defaultValue
+        else -> {
+            skipValue()
+            defaultValue
+        }
+    }
+}
+
+private fun JsonReader.nextFloatSafe(defaultValue: Float = 0f): Float {
+    return when (peek()) {
+        JsonToken.NULL -> {
+            nextNull()
+            defaultValue
+        }
+        JsonToken.NUMBER -> try {
+            nextDouble().toFloat()
+        } catch (_: Exception) {
+            nextString().toFloatOrNull() ?: defaultValue
+        }
+        JsonToken.STRING -> nextString().toFloatOrNull() ?: defaultValue
+        else -> {
+            skipValue()
+            defaultValue
+        }
+    }
+}

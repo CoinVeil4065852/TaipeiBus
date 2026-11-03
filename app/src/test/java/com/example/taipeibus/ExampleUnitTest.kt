@@ -1,0 +1,462 @@
+package com.example.taipeibus
+
+import com.example.taipeibus.data.BusInfo
+import com.example.taipeibus.data.BusRouteMeta
+import com.example.taipeibus.data.BusSearchEngine
+import com.example.taipeibus.data.BusStop
+import com.example.taipeibus.data.EtaStatusCategory
+import com.example.taipeibus.data.SearchFilterTab
+import com.example.taipeibus.data.StopEtaInfo
+import com.example.taipeibus.data.TaipeiBusRepository
+import com.example.taipeibus.data.YouBikeColorTier
+import com.example.taipeibus.data.YouBikeRepository
+import com.example.taipeibus.ui.BusMapViewModel
+import com.example.taipeibus.ui.RenderedBusPose
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.Point
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
+class ExampleUnitTest {
+    @Test
+    fun parseWktLines_parsesLineStringAndMultiLineString() {
+        val single = TaipeiBusRepository.parseWktLines(
+            "LINESTRING (121.5175 25.0462, 121.5645 25.0339, 121.5700 25.0400)",
+        )
+        assertEquals(1, single.size)
+        assertEquals(3, single[0].size)
+        assertEquals(121.5175, single[0][0].longitude(), 1e-6)
+        assertEquals(25.0462, single[0][0].latitude(), 1e-6)
+
+        val multi = TaipeiBusRepository.parseWktLines(
+            "MULTILINESTRING ((121.50 25.04, 121.52 25.05), (121.53 25.06, 121.55 25.07))",
+        )
+        assertEquals(2, multi.size)
+        assertEquals(2, multi[0].size)
+        assertEquals(2, multi[1].size)
+        assertEquals(121.55, multi[1][1].longitude(), 1e-6)
+        assertEquals(25.07, multi[1][1].latitude(), 1e-6)
+    }
+
+    @Test
+    fun lerpAngleDegrees_takesShortestArcAcrossNorthWrap() {
+        assertEquals(0f, BusMapViewModel.lerpAngleDegrees(350f, 10f, 0.5f), 1e-3f)
+        assertEquals(0f, BusMapViewModel.lerpAngleDegrees(10f, 350f, 0.5f), 1e-3f)
+        val bearingEast = BusMapViewModel.computeBearingDegrees(25.04, 121.51, 25.04, 121.53)
+        assertTrue(bearingEast in 88f..92f)
+    }
+
+    @Test
+    fun parseTaipeiDataTimeMillis_matchesAsiaTaipeiAndFormatsTimeDiff() {
+        val sample = "2026-11-02 21:27:06"
+        val parsed = BusInfo.parseTaipeiDataTimeMillis(sample)
+        assertNotNull(parsed)
+
+        val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Taipei")
+        }
+        assertEquals(sdf.parse(sample)!!.time, parsed!!)
+
+        val bus = BusInfo(
+            busId = "733-FW",
+            routeId = "10283",
+            mainRouteId = 10283,
+            pathAttributeId = 10283,
+            routeName = "235",
+            subRouteName = "235",
+            departureZh = "新莊",
+            destinationZh = "國父紀念館",
+            providerName = "首都客運",
+            goBack = "0",
+            longitude = 121.52,
+            latitude = 25.04,
+            speed = 32,
+            azimuth = 90f,
+            carType = "1",
+            dutyStatus = "1",
+            busStatus = "0",
+            dataTime = sample,
+        )
+        assertEquals("剛剛", bus.formatLocationTimeDiff(parsed + 500L))
+        assertEquals("14秒前", bus.formatLocationTimeDiff(parsed + 14_000L))
+        assertEquals("2分5秒前", bus.formatLocationTimeDiff(parsed + 125_000L))
+    }
+
+    @Test
+    fun stopEtaInfo_formatsEstimatedArrivalStates() {
+        val arriving = StopEtaInfo(stopId = 1, estimateSeconds = 25, goBack = "0")
+        assertEquals(EtaStatusCategory.ARRIVING, arriving.category)
+        assertEquals("進站中", arriving.displayText)
+
+        val fiveMin = StopEtaInfo(stopId = 2, estimateSeconds = 310, goBack = "0")
+        assertEquals(EtaStatusCategory.MINUTES, fiveMin.category)
+        assertEquals("約 5 分", fiveMin.displayText)
+
+        val notDeparted = StopEtaInfo(stopId = 3, estimateSeconds = -1, goBack = "0")
+        assertEquals(EtaStatusCategory.INACTIVE, notDeparted.category)
+        assertEquals("尚未發車", notDeparted.displayText)
+    }
+
+    @Test
+    fun buildBusesGeoJsonString_assignsSelectedPinnedSameLineAndOtherTiers_andSupportsLineFilter() {
+        fun sampleBus(id: String, mainRoute: Int, name: String) = BusInfo(
+            busId = id,
+            routeId = mainRoute.toString(),
+            mainRouteId = mainRoute,
+            pathAttributeId = mainRoute,
+            routeName = name,
+            subRouteName = name,
+            departureZh = "起站",
+            destinationZh = "訖站",
+            providerName = "客運",
+            goBack = "0",
+            longitude = 121.52,
+            latitude = 25.04,
+            speed = 30,
+            azimuth = 90f,
+            carType = "1",
+            dutyStatus = "1",
+            busStatus = "0",
+            dataTime = "2026-11-02 21:10:00",
+        )
+
+        val buses = listOf(
+            sampleBus("BUS-SEL", 101, "307"),
+            sampleBus("BUS-SAME", 101, "307"),
+            sampleBus("BUS-PIN1", 202, "299"),
+            sampleBus("BUS-PIN2", 101, "307"),
+            sampleBus("BUS-OTHER", 303, "藍26"),
+        )
+        val poses = buses.associateBy(
+            keySelector = { it.busId },
+            valueTransform = { RenderedBusPose(it.longitude, it.latitude, it.azimuth) },
+        )
+
+        val json = BusMapViewModel.buildBusesGeoJsonString(
+            buses = buses,
+            poses = poses,
+            selectedBusId = "BUS-SEL",
+            selectedLineKey = "101",
+            pinnedBusIds = setOf("BUS-PIN1", "BUS-PIN2"),
+            onlySelectedLine = false,
+        )
+
+        val fc = FeatureCollection.fromJson(json)
+        val tierById = fc.features()!!.associate {
+            it.getStringProperty("busId") to it.getNumberProperty("tier").toInt()
+        }
+
+        assertEquals(BusMapViewModel.TIER_SELECTED, tierById["BUS-SEL"])
+        assertEquals(BusMapViewModel.TIER_SAME_LINE, tierById["BUS-SAME"])
+        assertEquals(BusMapViewModel.TIER_PINNED, tierById["BUS-PIN1"])
+        assertEquals(BusMapViewModel.TIER_PINNED, tierById["BUS-PIN2"])
+        assertEquals(BusMapViewModel.TIER_OTHER, tierById["BUS-OTHER"])
+
+        // Verify unused properties were stripped from Bus GeoJSON
+        val sampleFeature = fc.features()!!.first()
+        assertFalse(sampleFeature.hasProperty("routeId"))
+        assertFalse(sampleFeature.hasProperty("lineKey"))
+        assertFalse(sampleFeature.hasProperty("direction"))
+        assertFalse(sampleFeature.hasProperty("speed"))
+        assertTrue(sampleFeature.hasProperty("busId"))
+        assertTrue(sampleFeature.hasProperty("routeName"))
+        assertTrue(sampleFeature.hasProperty("azimuth"))
+        assertTrue(sampleFeature.hasProperty("tier"))
+
+        // When onlySelectedLine = true, only buses belonging to lineKey "101" are included
+        val filteredJson = BusMapViewModel.buildBusesGeoJsonString(
+            buses = buses,
+            poses = poses,
+            selectedBusId = "BUS-SEL",
+            selectedLineKey = "101",
+            pinnedBusIds = setOf("BUS-PIN1", "BUS-PIN2"),
+            onlySelectedLine = true,
+        )
+        val filteredFc = FeatureCollection.fromJson(filteredJson)
+        val filteredIds = filteredFc.features()!!.map { it.getStringProperty("busId") }.toSet()
+        assertEquals(setOf("BUS-SEL", "BUS-SAME", "BUS-PIN2"), filteredIds)
+        assertFalse(filteredIds.contains("BUS-PIN1"))
+        assertFalse(filteredIds.contains("BUS-OTHER"))
+
+        // Viewport culling: culls normal buses outside 35% padded bounds while keeping selected, pinned, followed, and same-line
+        val tightViewport = com.example.taipeibus.ui.CameraViewport(
+            minLat = 25.10,
+            maxLat = 25.12,
+            minLon = 121.60,
+            maxLon = 121.62,
+            zoom = 15.0,
+        )
+        val culledJson = BusMapViewModel.buildBusesGeoJsonString(
+            buses = buses,
+            poses = poses,
+            selectedBusId = "BUS-SEL",
+            selectedLineKey = "101",
+            pinnedBusIds = setOf("BUS-PIN1", "BUS-PIN2"),
+            onlySelectedLine = false,
+            viewport = tightViewport,
+        )
+        val culledIds = FeatureCollection.fromJson(culledJson)
+            .features()!!.map { it.getStringProperty("busId") }.toSet()
+        assertEquals(setOf("BUS-SEL", "BUS-SAME", "BUS-PIN1", "BUS-PIN2"), culledIds)
+        assertFalse(culledIds.contains("BUS-OTHER"))
+    }
+
+    @Test
+    fun youBikeParser_filtersStrictlyTaipeiAndNewTaipeiAndResolvesCompactSpriteIds() {
+        val sampleJson = """
+            [
+              {
+                "area_code": "00",
+                "status": 1,
+                "station_no": "500101001",
+                "name_tw": "捷運科技大樓站",
+                "district_tw": "大安區",
+                "address_tw": "復興南路二段235號前",
+                "parking_spaces": 28,
+                "available_spaces": 23,
+                "available_spaces_detail": {"yb1": 0, "yb2": 21, "eyb": 2},
+                "empty_spaces": 4,
+                "forbidden_spaces": 1,
+                "lat": "25.02605",
+                "lng": "121.5436",
+                "updated_at": "2026-11-02 21:49:32"
+              },
+              {
+                "area_code": "01",
+                "status": 1,
+                "station_no": "500601001",
+                "name_tw": "綠川東中山路口",
+                "district_tw": "中區",
+                "address_tw": "臺中市中區",
+                "parking_spaces": 16,
+                "available_spaces": 6,
+                "available_spaces_detail": {"yb1": 0, "yb2": 6, "eyb": 0},
+                "empty_spaces": 10,
+                "forbidden_spaces": 0,
+                "lat": "24.13785",
+                "lng": "120.68337",
+                "updated_at": "2026-11-02 21:49:32"
+              },
+              {
+                "area_code": "05",
+                "status": 1,
+                "station_no": "500201005",
+                "name_tw": "板橋火車站",
+                "district_tw": "板橋區",
+                "address_tw": "站前路",
+                "parking_spaces": 30,
+                "available_spaces": 3,
+                "available_spaces_detail": {"yb1": 0, "yb2": 0, "eyb": 3},
+                "empty_spaces": 27,
+                "forbidden_spaces": 0,
+                "lat": "25.0145",
+                "lng": "121.4637",
+                "updated_at": "2026-11-02 21:49:34"
+              }
+            ]
+        """.trimIndent()
+
+        val parsed = YouBikeRepository.parseStationsFromJsonString(sampleJson)
+        assertEquals(2, parsed.size)
+
+        val taipeiStation = parsed[0]
+        assertEquals("臺北市", taipeiStation.cityNameTw)
+        assertEquals(21, taipeiStation.ordinaryBikes)
+        assertEquals(2, taipeiStation.electricBikes)
+        assertEquals(4, taipeiStation.emptySpaces)
+        assertEquals(YouBikeColorTier.PLENTY, taipeiStation.colorTier)
+        assertEquals("yb_l_0_21_4_2_0", taipeiStation.markerImageId(selected = false, isDarkTheme = false))
+        assertEquals("yb_d_0_21_4_2_1", taipeiStation.markerImageId(selected = true, isDarkTheme = true))
+
+        val newTaipeiStation = parsed[1]
+        assertEquals("新北市", newTaipeiStation.cityNameTw)
+        assertEquals(0, newTaipeiStation.ordinaryBikes)
+        assertEquals(3, newTaipeiStation.electricBikes)
+        assertEquals(27, newTaipeiStation.emptySpaces)
+        assertEquals(YouBikeColorTier.NO_ORDINARY_BIKES, newTaipeiStation.colorTier)
+        assertEquals("yb_l_4_0_27_3_0", newTaipeiStation.markerImageId(selected = false, isDarkTheme = false))
+
+        // Check remaining color tiers
+        assertEquals(YouBikeColorTier.LOW_BIKES, YouBikeColorTier.resolve(1, ordinaryBikes = 2, emptySpaces = 8))
+        assertEquals(YouBikeColorTier.LOW_SPACES, YouBikeColorTier.resolve(1, ordinaryBikes = 8, emptySpaces = 2))
+        assertEquals(YouBikeColorTier.NO_SPACES, YouBikeColorTier.resolve(1, ordinaryBikes = 10, emptySpaces = 0))
+        assertEquals(YouBikeColorTier.UNAVAILABLE, YouBikeColorTier.resolve(2, ordinaryBikes = 5, emptySpaces = 5))
+    }
+
+    @Test
+    fun busSearchEngine_searchesBusLinesAndLicensePlatesWithNormalization() {
+        fun bus(
+            plate: String,
+            mainId: Int,
+            routeName: String,
+            goBack: String = "0",
+            dep: String = "撫遠街",
+            dest: String = "板橋前站",
+        ) = BusInfo(
+            busId = plate,
+            routeId = mainId.toString(),
+            mainRouteId = mainId,
+            pathAttributeId = mainId,
+            routeName = routeName,
+            subRouteName = routeName,
+            departureZh = dep,
+            destinationZh = dest,
+            providerName = "臺北客運",
+            goBack = goBack,
+            longitude = 121.52,
+            latitude = 25.04,
+            speed = 25,
+            azimuth = 180f,
+            carType = "1",
+            dutyStatus = "1",
+            busStatus = "0",
+            dataTime = "2026-11-02 22:00:00",
+        )
+
+        val liveBuses = listOf(
+            bus(plate = "EAA-105", mainId = 101, routeName = "307", goBack = "0"),
+            bus(plate = "EAL-208", mainId = 101, routeName = "307", goBack = "1"),
+            bus(plate = "KKA-0912", mainId = 202, routeName = "紅30", dep = "故宮", dest = "捷運劍潭站"),
+        )
+        val allRoutes = listOf(
+            BusRouteMeta(
+                id = 101,
+                pathAttributeId = 1010,
+                nameZh = "307",
+                nameEn = "307",
+                pathAttributeName = "307",
+                departureZh = "撫遠街",
+                destinationZh = "板橋前站",
+                providerName = "臺北客運",
+            ),
+            BusRouteMeta(
+                id = 202,
+                pathAttributeId = 2020,
+                nameZh = "紅30",
+                nameEn = "R30",
+                pathAttributeName = "紅30",
+                departureZh = "故宮",
+                destinationZh = "捷運劍潭站",
+                providerName = "中興巴士",
+            ),
+            BusRouteMeta(
+                id = 303,
+                pathAttributeId = 3030,
+                nameZh = "市民小巴9",
+                nameEn = "M9",
+                pathAttributeName = "市民小巴9",
+                departureZh = "大佳河濱公園",
+                destinationZh = "捷運忠孝新生站",
+                providerName = "東南客運",
+            ),
+        )
+
+        // 1. License plate search ignores hyphens/spaces and case
+        val plateHit = BusSearchEngine.search(
+            query = "eaa 105",
+            tab = SearchFilterTab.ALL,
+            liveBuses = liveBuses,
+            allRoutes = allRoutes,
+            pinnedBusIds = emptySet(),
+        )
+        assertEquals(1, plateHit.buses.size)
+        assertEquals("EAA-105", plateHit.buses[0].busId)
+
+        // 2. Partial license plate search
+        val partialPlateHit = BusSearchEngine.search(
+            query = "0912",
+            tab = SearchFilterTab.PLATES,
+            liveBuses = liveBuses,
+            allRoutes = allRoutes,
+            pinnedBusIds = emptySet(),
+        )
+        assertEquals(0, partialPlateHit.lines.size)
+        assertEquals(1, partialPlateHit.buses.size)
+        assertEquals("KKA-0912", partialPlateHit.buses[0].busId)
+
+        // 3. Bus line search aggregates live Go/Back buses
+        val line307 = BusSearchEngine.search(
+            query = "307",
+            tab = SearchFilterTab.ROUTES,
+            liveBuses = liveBuses,
+            allRoutes = allRoutes,
+            pinnedBusIds = setOf("EAL-208"),
+        )
+        assertEquals(0, line307.buses.size)
+        assertEquals(1, line307.lines.size)
+        assertEquals("307", line307.lines[0].routeName)
+        assertEquals(2, line307.lines[0].activeBusCount)
+        assertEquals(1, line307.lines[0].goCount)
+        assertEquals(1, line307.lines[0].backCount)
+        assertEquals(1, line307.lines[0].pinnedCount)
+
+        // 4. Static route search finds routes even when 0 buses are currently active, including by endpoint
+        val inactiveLine = BusSearchEngine.search(
+            query = "忠孝新生",
+            tab = SearchFilterTab.ALL,
+            liveBuses = liveBuses,
+            allRoutes = allRoutes,
+            pinnedBusIds = emptySet(),
+        )
+        assertEquals(1, inactiveLine.lines.size)
+        assertEquals("市民小巴9", inactiveLine.lines[0].routeName)
+        assertEquals(0, inactiveLine.lines[0].activeBusCount)
+    }
+
+    @Test
+    fun zeroAllocationGeoJsonBuilders_produceValidFixedPointFeatureCollections() {
+        val sb6 = StringBuilder()
+        BusMapViewModel.appendFixed6(sb6, 121.5645012)
+        sb6.append(',')
+        BusMapViewModel.appendFixed6(sb6, -0.004321)
+        assertEquals("121.564501,-0.004321", sb6.toString())
+
+        val sb1 = StringBuilder()
+        BusMapViewModel.appendFixed1(sb1, 275.46f)
+        assertEquals("275.5", sb1.toString())
+
+        val routeJson = BusMapViewModel.buildRouteLineGeoJsonString(
+            listOf(
+                listOf(
+                    Point.fromLngLat(121.5175, 25.0462),
+                    Point.fromLngLat(121.5645, 25.0339),
+                ),
+            ),
+        )
+        val routeFc = FeatureCollection.fromJson(routeJson)
+        assertEquals(1, routeFc.features()!!.size)
+
+        val stops = listOf(
+            BusStop(
+                id = 9001,
+                routeId = 101,
+                nameZh = "臺北車站(忠孝)",
+                nameEn = "Taipei Main Station",
+                seqNo = 1,
+                goBack = "0",
+                longitude = 121.5175,
+                latitude = 25.0462,
+                address = "忠孝西路一段",
+            ),
+        )
+        val stopsJson = BusMapViewModel.buildStopsGeoJsonString(
+            stops = stops,
+            etas = mapOf(9001 to StopEtaInfo(stopId = 9001, estimateSeconds = 180, goBack = "0")),
+            selectedStopId = 9001,
+        )
+        val stopsFc = FeatureCollection.fromJson(stopsJson)
+        val stopFeature = stopsFc.features()!!.single()
+        assertEquals(9001, stopFeature.getNumberProperty("stopId").toInt())
+        assertEquals(1, stopFeature.getNumberProperty("stopSelected").toInt())
+        assertEquals("1. 臺北車站(忠孝) · 3分", stopFeature.getStringProperty("stopLabel"))
+        assertFalse(stopFeature.hasProperty("stopName"))
+        assertFalse(stopFeature.hasProperty("seqNo"))
+        assertFalse(stopFeature.hasProperty("etaText"))
+    }
+}
