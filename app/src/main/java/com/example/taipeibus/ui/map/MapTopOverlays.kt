@@ -68,16 +68,6 @@ fun TopRightIconButtonsRow(
         )
 
         MapOverlayIconButton(
-            icon = AppIcons.DirectionsBus,
-            contentDescription = stringResource(
-                if (isBusEnabled) R.string.cd_hide_bus_layer else R.string.cd_show_bus_layer,
-            ),
-            isActive = isBusEnabled,
-            activeContainerColor = BusPrimaryBlue,
-            onClick = onToggleBus,
-        )
-
-        MapOverlayIconButton(
             icon = if (isFollowingUser) AppIcons.MyLocation else AppIcons.LocationSearching,
             contentDescription = stringResource(
                 if (isFollowingUser) {
@@ -88,6 +78,16 @@ fun TopRightIconButtonsRow(
             ),
             isActive = isFollowingUser,
             onClick = onLocationClick,
+        )
+
+        MapOverlayIconButton(
+            icon = AppIcons.DirectionsBus,
+            contentDescription = stringResource(
+                if (isBusEnabled) R.string.cd_hide_bus_layer else R.string.cd_show_bus_layer,
+            ),
+            isActive = isBusEnabled,
+            activeContainerColor = BusPrimaryBlue,
+            onClick = onToggleBus,
         )
 
         MapOverlayIconButton(
