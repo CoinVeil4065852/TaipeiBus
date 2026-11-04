@@ -67,6 +67,7 @@ fun SelectedBusInfoCard(
 
     BaseMapBottomDrawer(
         onDismiss = onDismiss,
+        onPullUpToExpand = onOpenRouteDrawer,
         modifier = modifier,
         leadingBadge = {
             Surface(

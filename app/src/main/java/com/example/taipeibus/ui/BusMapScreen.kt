@@ -6,9 +6,17 @@ import android.graphics.RectF
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -635,15 +643,41 @@ fun BusMapScreen(
         }
 
         // Unified Bottom Drawer driven by MapSelectionState
-        AnimatedVisibility(
-            visible = uiState.selection != MapSelectionState.None,
-            enter = slideInVertically(initialOffsetY = { it }),
-            exit = slideOutVertically(targetOffsetY = { it }),
+        AnimatedContent(
+            targetState = uiState.selection,
+            contentKey = { sel ->
+                when (sel) {
+                    MapSelectionState.None -> "none"
+                    is MapSelectionState.BusSelected -> "bus"
+                    is MapSelectionState.RouteStopsOpen -> "route_stops"
+                    is MapSelectionState.YouBikeSelected -> "youbike"
+                }
+            },
+            transitionSpec = {
+                val enter = slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                    initialOffsetY = { it },
+                ) + fadeIn(animationSpec = tween(180))
+
+                val exit = slideOutVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                    targetOffsetY = { it },
+                ) + fadeOut(animationSpec = tween(150))
+
+                (enter togetherWith exit).using(SizeTransform(clip = false))
+            },
+            label = "bottomDrawerTransition",
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth(),
-        ) {
-            when (val sel = uiState.selection) {
+        ) { sel ->
+            when (sel) {
                 is MapSelectionState.RouteStopsOpen -> {
                     val selectedRoute = sel.routeOverlay
                     if (selectedRoute != null) {
