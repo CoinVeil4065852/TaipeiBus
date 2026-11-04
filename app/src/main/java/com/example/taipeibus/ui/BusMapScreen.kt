@@ -124,13 +124,13 @@ import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
+import kotlin.math.pow
 import kotlin.time.Duration.Companion.seconds
 
 // Note: MapLibre's MapRenderer.setMaximumFps(fps) ignores values <= 0 (`if (maximumFps <= 0) return;`).
 // Passing Int.MAX_VALUE sets expectedRenderTime to ~0.46ns, completely disabling Thread.sleep in onDrawFrame
 // so the GL render thread runs uncapped at the display's native refresh rate (e.g., 120Hz).
 private const val MAP_FPS_UNCAPPED = Int.MAX_VALUE
-private const val MAP_FPS_IDLE_THROTTLED = 10
 
 private const val SOURCE_BUSES = "taipei-buses-source"
 private const val SOURCE_BUSES_HIGHLIGHTED = "taipei-buses-highlighted-source"
@@ -2352,7 +2352,7 @@ private fun syncCameraViewportToViewModel(
         val zoom = pos.zoom
         val bounds = map.projection.visibleRegion.latLngBounds
 
-        val scale = Math.pow(2.0, 14.5 - zoom.coerceIn(10.0, 18.0))
+        val scale = 2.0.pow(14.5 - zoom.coerceIn(10.0, 18.0))
         val maxHalfSpan = (0.036 * scale).coerceIn(0.005, 0.35)
 
         val minLat = bounds.latitudeSouth.coerceAtLeast(target.latitude - maxHalfSpan)
@@ -2592,44 +2592,50 @@ private fun setupTransitSourcesAndLayers(
 
     // 2. YouBike 2.0 / 2.0E Stations Layer (compact text-free icon, overlap allowed, never hidden)
     if (style.getLayer(LAYER_YOUBIKE_STATIONS) == null) {
-        val youBikeLayer = SymbolLayer(LAYER_YOUBIKE_STATIONS, SOURCE_YOUBIKE).withProperties(
-            PropertyFactory.visibility(youBikeVis),
-            PropertyFactory.iconImage(Expression.get(BusMapViewModel.PROP_YB_ICON)),
-            PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
-            PropertyFactory.iconSize(
-                Expression.interpolate(
-                    Expression.linear(),
-                    Expression.zoom(),
-                    Expression.stop(13.8f, 0.72f),
-                    Expression.stop(15.5f, 0.88f),
-                    Expression.stop(17.0f, 1.02f),
+        val youBikeLayer = SymbolLayer(LAYER_YOUBIKE_STATIONS, SOURCE_YOUBIKE)
+            .withProperties(
+                PropertyFactory.visibility(youBikeVis),
+                PropertyFactory.iconImage(Expression.get(BusMapViewModel.PROP_YB_ICON)),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
+                PropertyFactory.iconSize(
+                    Expression.interpolate(
+                        Expression.linear(),
+                        Expression.zoom(),
+                        Expression.stop(13.8f, 0.72f),
+                        Expression.stop(15.5f, 0.88f),
+                        Expression.stop(17.0f, 1.02f),
+                    ),
                 ),
-            ),
-            PropertyFactory.iconAllowOverlap(true),
-            PropertyFactory.iconIgnorePlacement(true),
-        )
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+            )
+            .withFilter(
+                Expression.eq(
+                    Expression.get(BusMapViewModel.PROP_YB_SELECTED),
+                    Expression.literal(0),
+                ),
+            )
         youBikeLayer.minZoom = 13.8f
-        youBikeLayer.filter = Expression.eq(
-            Expression.get(BusMapViewModel.PROP_YB_SELECTED),
-            Expression.literal(0),
-        )
         style.addLayer(youBikeLayer)
     }
 
     if (style.getLayer(LAYER_YOUBIKE_SELECTED) == null) {
-        val youBikeSelectedLayer = SymbolLayer(LAYER_YOUBIKE_SELECTED, SOURCE_YOUBIKE).withProperties(
-            PropertyFactory.visibility(youBikeVis),
-            PropertyFactory.iconImage(Expression.get(BusMapViewModel.PROP_YB_ICON)),
-            PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
-            PropertyFactory.iconSize(1.12f),
-            PropertyFactory.iconAllowOverlap(true),
-            PropertyFactory.iconIgnorePlacement(true),
-        )
+        val youBikeSelectedLayer = SymbolLayer(LAYER_YOUBIKE_SELECTED, SOURCE_YOUBIKE)
+            .withProperties(
+                PropertyFactory.visibility(youBikeVis),
+                PropertyFactory.iconImage(Expression.get(BusMapViewModel.PROP_YB_ICON)),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER),
+                PropertyFactory.iconSize(1.12f),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+            )
+            .withFilter(
+                Expression.eq(
+                    Expression.get(BusMapViewModel.PROP_YB_SELECTED),
+                    Expression.literal(1),
+                ),
+            )
         youBikeSelectedLayer.minZoom = 13.5f
-        youBikeSelectedLayer.filter = Expression.eq(
-            Expression.get(BusMapViewModel.PROP_YB_SELECTED),
-            Expression.literal(1),
-        )
         style.addLayer(youBikeSelectedLayer)
     }
 
@@ -2673,206 +2679,224 @@ private fun setupTransitSourcesAndLayers(
     }
 
     if (style.getLayer(LAYER_ROUTE_STOPS) == null) {
-        val stopsLayer = SymbolLayer(LAYER_ROUTE_STOPS, SOURCE_ROUTE_STOPS).withProperties(
-            PropertyFactory.visibility(busVis),
-            PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_STATION),
-            PropertyFactory.iconSize(
-                Expression.interpolate(
-                    Expression.linear(),
-                    Expression.zoom(),
-                    Expression.stop(11, 0.72f),
-                    Expression.stop(15, 1.05f),
+        val stopsLayer = SymbolLayer(LAYER_ROUTE_STOPS, SOURCE_ROUTE_STOPS)
+            .withProperties(
+                PropertyFactory.visibility(busVis),
+                PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_STATION),
+                PropertyFactory.iconSize(
+                    Expression.interpolate(
+                        Expression.linear(),
+                        Expression.zoom(),
+                        Expression.stop(11, 0.72f),
+                        Expression.stop(15, 1.05f),
+                    ),
                 ),
-            ),
-            PropertyFactory.iconAllowOverlap(true),
-            PropertyFactory.iconIgnorePlacement(true),
-            PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_STOP_LABEL)),
-            PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
-            PropertyFactory.textSize(11.5f),
-            PropertyFactory.textOffset(arrayOf(0f, 1.15f)),
-            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
-            PropertyFactory.textColor(stopLabelColor),
-            PropertyFactory.textHaloColor(labelHaloColor),
-            PropertyFactory.textHaloWidth(1.6f),
-            PropertyFactory.textOptional(true),
-        )
-        stopsLayer.filter = Expression.eq(
-            Expression.get(BusMapViewModel.PROP_STOP_SELECTED),
-            Expression.literal(0),
-        )
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+                PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_STOP_LABEL)),
+                PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                PropertyFactory.textSize(11.5f),
+                PropertyFactory.textOffset(arrayOf(0f, 1.15f)),
+                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                PropertyFactory.textColor(stopLabelColor),
+                PropertyFactory.textHaloColor(labelHaloColor),
+                PropertyFactory.textHaloWidth(1.6f),
+                PropertyFactory.textOptional(true),
+            )
+            .withFilter(
+                Expression.eq(
+                    Expression.get(BusMapViewModel.PROP_STOP_SELECTED),
+                    Expression.literal(0),
+                ),
+            )
         style.addLayer(stopsLayer)
     }
 
     if (style.getLayer(LAYER_ROUTE_STOP_SELECTED) == null) {
-        val selectedStopLayer = SymbolLayer(LAYER_ROUTE_STOP_SELECTED, SOURCE_ROUTE_STOPS).withProperties(
-            PropertyFactory.visibility(busVis),
-            PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_STATION_SELECTED),
-            PropertyFactory.iconSize(1.15f),
-            PropertyFactory.iconAllowOverlap(true),
-            PropertyFactory.iconIgnorePlacement(true),
-            PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_STOP_LABEL)),
-            PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
-            PropertyFactory.textSize(13f),
-            PropertyFactory.textOffset(arrayOf(0f, 1.25f)),
-            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
-            PropertyFactory.textColor(if (isDarkTheme) "#64B5F6" else "#0D6ED5"),
-            PropertyFactory.textHaloColor(labelHaloColor),
-            PropertyFactory.textHaloWidth(2.0f),
-            PropertyFactory.textAllowOverlap(true),
-            PropertyFactory.textIgnorePlacement(true),
-        )
-        selectedStopLayer.filter = Expression.eq(
-            Expression.get(BusMapViewModel.PROP_STOP_SELECTED),
-            Expression.literal(1),
-        )
+        val selectedStopLayer = SymbolLayer(LAYER_ROUTE_STOP_SELECTED, SOURCE_ROUTE_STOPS)
+            .withProperties(
+                PropertyFactory.visibility(busVis),
+                PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_STATION_SELECTED),
+                PropertyFactory.iconSize(1.15f),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+                PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_STOP_LABEL)),
+                PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                PropertyFactory.textSize(13f),
+                PropertyFactory.textOffset(arrayOf(0f, 1.25f)),
+                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                PropertyFactory.textColor(if (isDarkTheme) "#64B5F6" else "#0D6ED5"),
+                PropertyFactory.textHaloColor(labelHaloColor),
+                PropertyFactory.textHaloWidth(2.0f),
+                PropertyFactory.textAllowOverlap(true),
+                PropertyFactory.textIgnorePlacement(true),
+            )
+            .withFilter(
+                Expression.eq(
+                    Expression.get(BusMapViewModel.PROP_STOP_SELECTED),
+                    Expression.literal(1),
+                ),
+            )
         style.addLayer(selectedStopLayer)
     }
 
     // 4. Topmost Foreground: Same-line buses (tier == 1), Pinned buses (tier == 2), Selected bus (tier == 3)
     if (style.getLayer(LAYER_SAMELINE_BUSES_ICON) == null) {
-        val sameLineIcon =
-            SymbolLayer(LAYER_SAMELINE_BUSES_ICON, SOURCE_BUSES_HIGHLIGHTED).withProperties(
-            PropertyFactory.visibility(busVis),
-            PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_BUS_SAME_LINE),
-            PropertyFactory.iconSize(
-                Expression.interpolate(
-                    Expression.linear(),
-                    Expression.zoom(),
-                    Expression.stop(10, 0.52f),
-                    Expression.stop(13, 0.72f),
-                    Expression.stop(15, 0.90f),
-                    Expression.stop(17, 1.08f),
+        val sameLineIcon = SymbolLayer(LAYER_SAMELINE_BUSES_ICON, SOURCE_BUSES_HIGHLIGHTED)
+            .withProperties(
+                PropertyFactory.visibility(busVis),
+                PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_BUS_SAME_LINE),
+                PropertyFactory.iconSize(
+                    Expression.interpolate(
+                        Expression.linear(),
+                        Expression.zoom(),
+                        Expression.stop(10, 0.52f),
+                        Expression.stop(13, 0.72f),
+                        Expression.stop(15, 0.90f),
+                        Expression.stop(17, 1.08f),
+                    ),
                 ),
-            ),
-            PropertyFactory.iconRotate(Expression.get(BusMapViewModel.PROP_AZIMUTH)),
-            PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-            PropertyFactory.iconAllowOverlap(true),
-            PropertyFactory.iconIgnorePlacement(true),
-        )
-        sameLineIcon.filter = Expression.eq(
-            Expression.get(BusMapViewModel.PROP_TIER),
-            Expression.literal(BusMapViewModel.TIER_SAME_LINE),
-        )
+                PropertyFactory.iconRotate(Expression.get(BusMapViewModel.PROP_AZIMUTH)),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+            )
+            .withFilter(
+                Expression.eq(
+                    Expression.get(BusMapViewModel.PROP_TIER),
+                    Expression.literal(BusMapViewModel.TIER_SAME_LINE),
+                ),
+            )
         style.addLayer(sameLineIcon)
     }
 
     if (style.getLayer(LAYER_SAMELINE_BUSES_LABEL) == null) {
-        val sameLineLabel =
-            SymbolLayer(LAYER_SAMELINE_BUSES_LABEL, SOURCE_BUSES_HIGHLIGHTED).withProperties(
-            PropertyFactory.visibility(busVis),
-            PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_ROUTE_NAME)),
-            PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
-            PropertyFactory.textSize(12.5f),
-            PropertyFactory.textOffset(arrayOf(0f, 1.55f)),
-            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
-            PropertyFactory.textColor(if (isDarkTheme) "#FFB74D" else "#E65100"),
-            PropertyFactory.textHaloColor(labelHaloColor),
-            PropertyFactory.textHaloWidth(1.8f),
-            PropertyFactory.textAllowOverlap(true),
-            PropertyFactory.textIgnorePlacement(true),
-        )
-        sameLineLabel.filter = Expression.eq(
-            Expression.get(BusMapViewModel.PROP_TIER),
-            Expression.literal(BusMapViewModel.TIER_SAME_LINE),
-        )
+        val sameLineLabel = SymbolLayer(LAYER_SAMELINE_BUSES_LABEL, SOURCE_BUSES_HIGHLIGHTED)
+            .withProperties(
+                PropertyFactory.visibility(busVis),
+                PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_ROUTE_NAME)),
+                PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                PropertyFactory.textSize(12.5f),
+                PropertyFactory.textOffset(arrayOf(0f, 1.55f)),
+                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                PropertyFactory.textColor(if (isDarkTheme) "#FFB74D" else "#E65100"),
+                PropertyFactory.textHaloColor(labelHaloColor),
+                PropertyFactory.textHaloWidth(1.8f),
+                PropertyFactory.textAllowOverlap(true),
+                PropertyFactory.textIgnorePlacement(true),
+            )
+            .withFilter(
+                Expression.eq(
+                    Expression.get(BusMapViewModel.PROP_TIER),
+                    Expression.literal(BusMapViewModel.TIER_SAME_LINE),
+                ),
+            )
         style.addLayer(sameLineLabel)
     }
 
     if (style.getLayer(LAYER_PINNED_BUSES_ICON) == null) {
-        val pinnedIcon =
-            SymbolLayer(LAYER_PINNED_BUSES_ICON, SOURCE_BUSES_HIGHLIGHTED).withProperties(
-            PropertyFactory.visibility(busVis),
-            PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_BUS_PINNED),
-            PropertyFactory.iconSize(
-                Expression.interpolate(
-                    Expression.linear(),
-                    Expression.zoom(),
-                    Expression.stop(10, 0.56f),
-                    Expression.stop(13, 0.76f),
-                    Expression.stop(15, 0.95f),
-                    Expression.stop(17, 1.12f),
+        val pinnedIcon = SymbolLayer(LAYER_PINNED_BUSES_ICON, SOURCE_BUSES_HIGHLIGHTED)
+            .withProperties(
+                PropertyFactory.visibility(busVis),
+                PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_BUS_PINNED),
+                PropertyFactory.iconSize(
+                    Expression.interpolate(
+                        Expression.linear(),
+                        Expression.zoom(),
+                        Expression.stop(10, 0.56f),
+                        Expression.stop(13, 0.76f),
+                        Expression.stop(15, 0.95f),
+                        Expression.stop(17, 1.12f),
+                    ),
                 ),
-            ),
-            PropertyFactory.iconRotate(Expression.get(BusMapViewModel.PROP_AZIMUTH)),
-            PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-            PropertyFactory.iconAllowOverlap(true),
-            PropertyFactory.iconIgnorePlacement(true),
-        )
-        pinnedIcon.filter = Expression.eq(
-            Expression.get(BusMapViewModel.PROP_TIER),
-            Expression.literal(BusMapViewModel.TIER_PINNED),
-        )
+                PropertyFactory.iconRotate(Expression.get(BusMapViewModel.PROP_AZIMUTH)),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+            )
+            .withFilter(
+                Expression.eq(
+                    Expression.get(BusMapViewModel.PROP_TIER),
+                    Expression.literal(BusMapViewModel.TIER_PINNED),
+                ),
+            )
         style.addLayer(pinnedIcon)
     }
 
     if (style.getLayer(LAYER_PINNED_BUSES_LABEL) == null) {
-        val pinnedLabel =
-            SymbolLayer(LAYER_PINNED_BUSES_LABEL, SOURCE_BUSES_HIGHLIGHTED).withProperties(
-            PropertyFactory.visibility(busVis),
-            PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_ROUTE_NAME)),
-            PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
-            PropertyFactory.textSize(13f),
-            PropertyFactory.textOffset(arrayOf(0f, 1.6f)),
-            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
-            PropertyFactory.textColor(if (isDarkTheme) "#EA80FC" else "#6A1B9A"),
-            PropertyFactory.textHaloColor(labelHaloColor),
-            PropertyFactory.textHaloWidth(2.0f),
-            PropertyFactory.textAllowOverlap(true),
-            PropertyFactory.textIgnorePlacement(true),
-        )
-        pinnedLabel.filter = Expression.eq(
-            Expression.get(BusMapViewModel.PROP_TIER),
-            Expression.literal(BusMapViewModel.TIER_PINNED),
-        )
+        val pinnedLabel = SymbolLayer(LAYER_PINNED_BUSES_LABEL, SOURCE_BUSES_HIGHLIGHTED)
+            .withProperties(
+                PropertyFactory.visibility(busVis),
+                PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_ROUTE_NAME)),
+                PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                PropertyFactory.textSize(13f),
+                PropertyFactory.textOffset(arrayOf(0f, 1.6f)),
+                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                PropertyFactory.textColor(if (isDarkTheme) "#EA80FC" else "#6A1B9A"),
+                PropertyFactory.textHaloColor(labelHaloColor),
+                PropertyFactory.textHaloWidth(2.0f),
+                PropertyFactory.textAllowOverlap(true),
+                PropertyFactory.textIgnorePlacement(true),
+            )
+            .withFilter(
+                Expression.eq(
+                    Expression.get(BusMapViewModel.PROP_TIER),
+                    Expression.literal(BusMapViewModel.TIER_PINNED),
+                ),
+            )
         style.addLayer(pinnedLabel)
     }
 
     if (style.getLayer(LAYER_SELECTED_BUS_ICON) == null) {
-        val selectedIcon =
-            SymbolLayer(LAYER_SELECTED_BUS_ICON, SOURCE_BUSES_HIGHLIGHTED).withProperties(
-            PropertyFactory.visibility(busVis),
-            PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_BUS_SELECTED),
-            PropertyFactory.iconSize(
-                Expression.interpolate(
-                    Expression.linear(),
-                    Expression.zoom(),
-                    Expression.stop(10, 0.62f),
-                    Expression.stop(13, 0.82f),
-                    Expression.stop(15, 1.02f),
-                    Expression.stop(17, 1.20f),
+        val selectedIcon = SymbolLayer(LAYER_SELECTED_BUS_ICON, SOURCE_BUSES_HIGHLIGHTED)
+            .withProperties(
+                PropertyFactory.visibility(busVis),
+                PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_BUS_SELECTED),
+                PropertyFactory.iconSize(
+                    Expression.interpolate(
+                        Expression.linear(),
+                        Expression.zoom(),
+                        Expression.stop(10, 0.62f),
+                        Expression.stop(13, 0.82f),
+                        Expression.stop(15, 1.02f),
+                        Expression.stop(17, 1.20f),
+                    ),
                 ),
-            ),
-            PropertyFactory.iconRotate(Expression.get(BusMapViewModel.PROP_AZIMUTH)),
-            PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
-            PropertyFactory.iconAllowOverlap(true),
-            PropertyFactory.iconIgnorePlacement(true),
-        )
-        selectedIcon.filter = Expression.eq(
-            Expression.get(BusMapViewModel.PROP_TIER),
-            Expression.literal(BusMapViewModel.TIER_SELECTED),
-        )
+                PropertyFactory.iconRotate(Expression.get(BusMapViewModel.PROP_AZIMUTH)),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+            )
+            .withFilter(
+                Expression.eq(
+                    Expression.get(BusMapViewModel.PROP_TIER),
+                    Expression.literal(BusMapViewModel.TIER_SELECTED),
+                ),
+            )
         style.addLayer(selectedIcon)
     }
 
     if (style.getLayer(LAYER_SELECTED_BUS_LABEL) == null) {
-        val selectedLabel =
-            SymbolLayer(LAYER_SELECTED_BUS_LABEL, SOURCE_BUSES_HIGHLIGHTED).withProperties(
-            PropertyFactory.visibility(busVis),
-            PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_ROUTE_NAME)),
-            PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
-            PropertyFactory.textSize(14f),
-            PropertyFactory.textOffset(arrayOf(0f, 1.65f)),
-            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
-            PropertyFactory.textColor(if (isDarkTheme) "#FF8A65" else "#BF360C"),
-            PropertyFactory.textHaloColor(labelHaloColor),
-            PropertyFactory.textHaloWidth(2.2f),
-            PropertyFactory.textAllowOverlap(true),
-            PropertyFactory.textIgnorePlacement(true),
-        )
-        selectedLabel.filter = Expression.eq(
-            Expression.get(BusMapViewModel.PROP_TIER),
-            Expression.literal(BusMapViewModel.TIER_SELECTED),
-        )
+        val selectedLabel = SymbolLayer(LAYER_SELECTED_BUS_LABEL, SOURCE_BUSES_HIGHLIGHTED)
+            .withProperties(
+                PropertyFactory.visibility(busVis),
+                PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_ROUTE_NAME)),
+                PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                PropertyFactory.textSize(14f),
+                PropertyFactory.textOffset(arrayOf(0f, 1.65f)),
+                PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                PropertyFactory.textColor(if (isDarkTheme) "#FF8A65" else "#BF360C"),
+                PropertyFactory.textHaloColor(labelHaloColor),
+                PropertyFactory.textHaloWidth(2.2f),
+                PropertyFactory.textAllowOverlap(true),
+                PropertyFactory.textIgnorePlacement(true),
+            )
+            .withFilter(
+                Expression.eq(
+                    Expression.get(BusMapViewModel.PROP_TIER),
+                    Expression.literal(BusMapViewModel.TIER_SELECTED),
+                ),
+            )
         style.addLayer(selectedLabel)
     }
 }
