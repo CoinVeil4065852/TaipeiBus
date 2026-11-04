@@ -1,6 +1,9 @@
 package com.example.taipeibus.data
 
 import android.content.Context
+import com.example.taipeibus.data.util.nextDoubleSafe
+import com.example.taipeibus.data.util.nextIntSafe
+import com.example.taipeibus.data.util.nextStringSafe
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +30,7 @@ class YouBikeRepository(context: Context? = null) {
 
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IllegalStateException("YouBike API 回應異常 (HTTP ${response.code})")
+                throw IllegalStateException("YouBike API HTTP ${response.code}")
             }
             val body = response.body
             JsonReader(InputStreamReader(body.byteStream(), StandardCharsets.UTF_8)).use { reader ->
@@ -92,27 +95,29 @@ class YouBikeRepository(context: Context? = null) {
                 }
                 when (key) {
                     "area_code" -> {
-                        areaCode = reader.nextStringOrEmpty()
+                        areaCode = reader.nextStringSafe()
                         if (!YouBikeStation.isTaipeiOrNewTaipei(areaCode)) {
                             rejectedByArea = true
                         }
                     }
-                    "station_no" -> stationNo = reader.nextStringOrEmpty()
-                    "name_tw" -> nameTw = reader.nextStringOrEmpty()
+
+                    "station_no" -> stationNo = reader.nextStringSafe()
+                    "name_tw" -> nameTw = reader.nextStringSafe()
                         .removePrefix("YouBike2.0_")
                         .trim()
-                    "district_tw" -> districtTw = reader.nextStringOrEmpty()
-                    "address_tw" -> addressTw = reader.nextStringOrEmpty()
-                    "status" -> status = reader.nextIntOrDefault(0)
-                    "parking_spaces" -> parkingSpaces = reader.nextIntOrDefault(0)
-                    "available_spaces" -> availableSpaces = reader.nextIntOrDefault(0)
+
+                    "district_tw" -> districtTw = reader.nextStringSafe()
+                    "address_tw" -> addressTw = reader.nextStringSafe()
+                    "status" -> status = reader.nextIntSafe(0)
+                    "parking_spaces" -> parkingSpaces = reader.nextIntSafe(0)
+                    "available_spaces" -> availableSpaces = reader.nextIntSafe(0)
                     "available_spaces_detail" -> {
                         if (reader.peek() == JsonToken.BEGIN_OBJECT) {
                             reader.beginObject()
                             while (reader.hasNext()) {
                                 when (reader.nextName()) {
-                                    "yb2" -> yb2Ordinary = reader.nextIntOrDefault(0)
-                                    "eyb" -> eybElectric = reader.nextIntOrDefault(0)
+                                    "yb2" -> yb2Ordinary = reader.nextIntSafe(0)
+                                    "eyb" -> eybElectric = reader.nextIntSafe(0)
                                     else -> reader.skipValue()
                                 }
                             }
@@ -121,11 +126,12 @@ class YouBikeRepository(context: Context? = null) {
                             reader.skipValue()
                         }
                     }
-                    "empty_spaces" -> emptySpaces = reader.nextIntOrDefault(0)
-                    "forbidden_spaces" -> forbiddenSpaces = reader.nextIntOrDefault(0)
-                    "lat" -> lat = reader.nextDoubleOrNaN()
-                    "lng" -> lng = reader.nextDoubleOrNaN()
-                    "updated_at" -> updatedAt = reader.nextStringOrEmpty()
+
+                    "empty_spaces" -> emptySpaces = reader.nextIntSafe(0)
+                    "forbidden_spaces" -> forbiddenSpaces = reader.nextIntSafe(0)
+                    "lat" -> lat = reader.nextDoubleSafe()
+                    "lng" -> lng = reader.nextDoubleSafe()
+                    "updated_at" -> updatedAt = reader.nextStringSafe()
                     else -> reader.skipValue()
                 }
             }
@@ -160,59 +166,6 @@ class YouBikeRepository(context: Context? = null) {
                 longitude = lng,
                 updatedAt = updatedAt,
             )
-        }
-
-        private fun JsonReader.nextStringOrEmpty(): String {
-            return when (peek()) {
-                JsonToken.NULL -> {
-                    nextNull()
-                    ""
-                }
-                JsonToken.STRING, JsonToken.NUMBER -> nextString()
-                JsonToken.BOOLEAN -> nextBoolean().toString()
-                else -> {
-                    skipValue()
-                    ""
-                }
-            }
-        }
-
-        private fun JsonReader.nextIntOrDefault(default: Int): Int {
-            return when (peek()) {
-                JsonToken.NULL -> {
-                    nextNull()
-                    default
-                }
-                JsonToken.NUMBER -> try {
-                    nextInt()
-                } catch (_: Exception) {
-                    nextString().toIntOrNull() ?: default
-                }
-                JsonToken.STRING -> nextString().toIntOrNull() ?: default
-                else -> {
-                    skipValue()
-                    default
-                }
-            }
-        }
-
-        private fun JsonReader.nextDoubleOrNaN(): Double {
-            return when (peek()) {
-                JsonToken.NULL -> {
-                    nextNull()
-                    Double.NaN
-                }
-                JsonToken.NUMBER -> try {
-                    nextDouble()
-                } catch (_: Exception) {
-                    nextString().toDoubleOrNull() ?: Double.NaN
-                }
-                JsonToken.STRING -> nextString().toDoubleOrNull() ?: Double.NaN
-                else -> {
-                    skipValue()
-                    Double.NaN
-                }
-            }
         }
     }
 }

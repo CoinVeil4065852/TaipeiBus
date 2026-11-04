@@ -39,8 +39,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.taipeibus.R
 import com.example.taipeibus.data.AppSettings
 import com.example.taipeibus.data.ThemeMode
 import com.example.taipeibus.data.YouBikeColorTier
@@ -99,7 +101,7 @@ fun SettingsScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "設定",
+                        text = stringResource(R.string.settings_title),
                         fontWeight = FontWeight.Bold,
                     )
                 },
@@ -107,7 +109,7 @@ fun SettingsScreen(
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = AppIcons.ArrowBack,
-                            contentDescription = "返回地圖",
+                            contentDescription = stringResource(R.string.cd_back_to_map),
                         )
                     }
                 },
@@ -146,7 +148,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "外觀與深色模式",
+                            text = stringResource(R.string.settings_theme_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
@@ -155,7 +157,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "同步切換應用程式介面與 3D 向量地圖的淺色／深色主題。",
+                        text = stringResource(R.string.settings_theme_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -173,7 +175,7 @@ fun SettingsScreen(
                                 onClick = { onSelectThemeMode(mode) },
                                 label = {
                                     Text(
-                                        text = mode.displayLabel,
+                                        text = stringResource(mode.labelRes),
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                     )
                                 },
@@ -197,7 +199,6 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .padding(18.dp),
                 ) {
-                    // Taipei Bus toggle
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -216,12 +217,12 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "臺北市即時公車動態",
+                                    text = stringResource(R.string.settings_bus_title),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "於地圖顯示所有營運中公車位置、行駛方向與路線站牌（亦可從地圖右上角快速切換）。",
+                                    text = stringResource(R.string.settings_bus_subtitle),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -238,7 +239,6 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // YouBike toggle
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -256,7 +256,7 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "雙北 YouBike 2.0 / 2.0E 站點",
+                                text = stringResource(R.string.settings_youbike_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -270,7 +270,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "放大地圖時顯示雙北 YouBike 站點：主圓顯示一般車數、右下小圓顯示可還空位數、上方閃電顯示電輔車數，並依一般車與空位數量自動變色。",
+                        text = stringResource(R.string.settings_youbike_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -291,7 +291,7 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = tier.statusLabel,
+                                    text = stringResource(tier.labelRes),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -333,12 +333,12 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "3D 立體建築物設定",
+                                    text = stringResource(R.string.settings_3d_buildings_title),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                 )
                                 Text(
-                                    text = "自訂地圖放大時 (Zoom ≥ 13.5) 的 3D 建築物顯示、不透明度與立體高度比例。",
+                                    text = stringResource(R.string.settings_3d_buildings_subtitle),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -354,7 +354,7 @@ fun SettingsScreen(
                     if (is3dBuildingsEnabled) {
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = "建築物不透明度",
+                            text = stringResource(R.string.settings_3d_opacity_label),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -372,9 +372,12 @@ fun SettingsScreen(
                                     label = {
                                         Text(
                                             text = if (pct == AppSettings.DEFAULT_BUILDING_OPACITY_PERCENT) {
-                                                "$pct% (預設)"
+                                                stringResource(
+                                                    R.string.settings_percent_default,
+                                                    pct
+                                                )
                                             } else {
-                                                "$pct%"
+                                                stringResource(R.string.settings_percent_value, pct)
                                             },
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                         )
@@ -385,7 +388,7 @@ fun SettingsScreen(
 
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "建築物立體高度比例",
+                            text = stringResource(R.string.settings_3d_height_scale_label),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -403,9 +406,15 @@ fun SettingsScreen(
                                     label = {
                                         Text(
                                             text = if (scalePct == AppSettings.DEFAULT_BUILDING_HEIGHT_SCALE_PERCENT) {
-                                                "$scalePct% (標準)"
+                                                stringResource(
+                                                    R.string.settings_percent_standard,
+                                                    scalePct
+                                                )
                                             } else {
-                                                "$scalePct%"
+                                                stringResource(
+                                                    R.string.settings_percent_value,
+                                                    scalePct
+                                                )
                                             },
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                         )
@@ -440,7 +449,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "各項資料獨立更新頻率",
+                            text = stringResource(R.string.settings_intervals_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
@@ -449,7 +458,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "分別調整公車即時位置、站牌預估到站、YouBike 站點車位與使用者 GPS 定位的自動更新間隔。",
+                        text = stringResource(R.string.settings_intervals_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -457,8 +466,8 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     IntervalSelectorSection(
-                        title = "1. 公車即時位置更新頻率",
-                        subtitle = "全臺北市營運中公車 GPS 座標與車頭方向更新週期",
+                        title = stringResource(R.string.settings_interval_bus_title),
+                        subtitle = stringResource(R.string.settings_interval_bus_subtitle),
                         optionsSeconds = AppSettings.AVAILABLE_BUS_INTERVALS_SEC,
                         selectedSeconds = busUpdateIntervalSeconds,
                         defaultSeconds = AppSettings.DEFAULT_BUS_UPDATE_INTERVAL_SEC,
@@ -470,8 +479,8 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     IntervalSelectorSection(
-                        title = "2. 站牌預估到站時間 (ETA) 更新頻率",
-                        subtitle = "點選公車或路線時，各站牌預估進站倒數時間之更新週期",
+                        title = stringResource(R.string.settings_interval_eta_title),
+                        subtitle = stringResource(R.string.settings_interval_eta_subtitle),
                         optionsSeconds = AppSettings.AVAILABLE_ETA_INTERVALS_SEC,
                         selectedSeconds = etaUpdateIntervalSeconds,
                         defaultSeconds = AppSettings.DEFAULT_ETA_UPDATE_INTERVAL_SEC,
@@ -483,8 +492,8 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     IntervalSelectorSection(
-                        title = "3. YouBike 站點車位更新頻率",
-                        subtitle = "雙北 YouBike 2.0 / 2.0E 可借車輛與可還空位更新週期",
+                        title = stringResource(R.string.settings_interval_youbike_title),
+                        subtitle = stringResource(R.string.settings_interval_youbike_subtitle),
                         optionsSeconds = AppSettings.AVAILABLE_YOUBIKE_INTERVALS_SEC,
                         selectedSeconds = youBikeUpdateIntervalSeconds,
                         defaultSeconds = AppSettings.DEFAULT_YOUBIKE_UPDATE_INTERVAL_SEC,
@@ -496,8 +505,8 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     IntervalSelectorSection(
-                        title = "4. 使用者 GPS 定位更新頻率",
-                        subtitle = "裝置目前位置藍點與跟隨定位鏡頭之感測更新週期",
+                        title = stringResource(R.string.settings_interval_location_title),
+                        subtitle = stringResource(R.string.settings_interval_location_subtitle),
                         optionsSeconds = AppSettings.AVAILABLE_USER_LOCATION_INTERVALS_SEC,
                         selectedSeconds = userLocationUpdateIntervalSeconds,
                         defaultSeconds = AppSettings.DEFAULT_USER_LOCATION_INTERVAL_SEC,
@@ -529,7 +538,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "離線地圖圖磚管理 (OpenStreetMap 3D)",
+                            text = stringResource(R.string.settings_tiles_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
@@ -538,35 +547,47 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "手動從 OpenFreeMap 重新下載並更新大台北地區最新 OpenStreetMap 向量圖磚與 3D 建築物資料。",
+                        text = stringResource(R.string.settings_tiles_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    val sizeMb = remember(tileStatus?.fileSizeBytes) {
+                    val calculatingStr = stringResource(R.string.settings_tiles_size_calculating)
+                    val sizeMb = remember(tileStatus?.fileSizeBytes, calculatingStr) {
                         val bytes = tileStatus?.fileSizeBytes ?: 0L
-                        if (bytes > 0L) String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0)) else "計算中"
+                        if (bytes > 0L) String.format(
+                            Locale.US,
+                            "%.2f MB",
+                            bytes / (1024.0 * 1024.0)
+                        ) else calculatingStr
                     }
                     val sourceLabel = if (tileStatus?.isCustomUpdated == true) {
-                        "已手動更新之最新圖磚"
+                        stringResource(R.string.settings_tiles_source_custom)
                     } else {
-                        "應用程式內建離線圖磚"
+                        stringResource(R.string.settings_tiles_source_bundled)
                     }
                     val updatedDateText = if ((tileStatus?.isCustomUpdated == true) && (tileStatus.lastUpdatedMillis > 0L)) {
                         dateFormatter.format(Date(tileStatus.lastUpdatedMillis))
                     } else {
-                        "內建預設版本"
+                        stringResource(R.string.settings_tiles_updated_bundled_default)
                     }
 
                     Text(
-                        text = "目前狀態：$sourceLabel ($sizeMb)",
+                        text = stringResource(
+                            R.string.settings_tiles_status_format,
+                            sourceLabel,
+                            sizeMb
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                     )
                     Text(
-                        text = "上次手動更新：$updatedDateText",
+                        text = stringResource(
+                            R.string.settings_tiles_last_updated_format,
+                            updatedDateText
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -591,9 +612,14 @@ fun SettingsScreen(
                         val pct = (fraction * 100f).toInt()
                         Text(
                             text = if (tileUpdateProgress.totalTiles > 0) {
-                                "正在下載大台北 3D 圖磚：${tileUpdateProgress.completedTiles} / ${tileUpdateProgress.totalTiles} ($pct%)"
+                                stringResource(
+                                    R.string.settings_tiles_downloading_format,
+                                    tileUpdateProgress.completedTiles,
+                                    tileUpdateProgress.totalTiles,
+                                    pct,
+                                )
                             } else {
-                                "正在連線圖磚伺服器…"
+                                stringResource(R.string.settings_tiles_connecting)
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
@@ -629,7 +655,7 @@ fun SettingsScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("取消更新")
+                                Text(stringResource(R.string.settings_tiles_cancel_update))
                             }
                         } else {
                             Button(onClick = onStartManualTileUpdate) {
@@ -639,12 +665,12 @@ fun SettingsScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("手動更新地圖圖磚")
+                                Text(stringResource(R.string.settings_tiles_start_update))
                             }
 
                             if (tileStatus?.isCustomUpdated == true) {
                                 OutlinedButton(onClick = onRestoreBundledTiles) {
-                                    Text("還原內建圖磚")
+                                    Text(stringResource(R.string.settings_tiles_restore_bundled))
                                 }
                             }
                         }
@@ -690,9 +716,9 @@ private fun IntervalSelectorSection(
                     label = {
                         Text(
                             text = if (sec == defaultSeconds) {
-                                "每 $sec 秒 (預設)"
+                                stringResource(R.string.settings_interval_option_default, sec)
                             } else {
-                                "每 $sec 秒"
+                                stringResource(R.string.settings_interval_option, sec)
                             },
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                         )

@@ -1,6 +1,11 @@
 package com.example.taipeibus.data
 
 import android.content.Context
+import com.example.taipeibus.data.util.TaipeiTimeParser
+import com.example.taipeibus.data.util.nextDoubleSafe
+import com.example.taipeibus.data.util.nextFloatSafe
+import com.example.taipeibus.data.util.nextIntSafe
+import com.example.taipeibus.data.util.nextStringSafe
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.CoroutineScope
@@ -215,7 +220,6 @@ class TaipeiBusRepository(context: Context) {
                                 if (sId in stopIds && estSec != Int.MIN_VALUE) {
                                     if (mainRouteId == null || rId == mainRouteId || !result.containsKey(sId)) {
                                         val existing = result[sId]
-                                        // Prefer exact mainRouteId match or positive arriving estimate
                                         val shouldWrite = existing == null ||
                                             (mainRouteId != null && rId == mainRouteId &&
                                                 (existing.estimateSeconds < 0 || (estSec >= 0 && estSec < existing.estimateSeconds)))
@@ -591,7 +595,7 @@ class TaipeiBusRepository(context: Context) {
             dutyStatus = dutyStatus,
             busStatus = busStatus,
             dataTime = dataTime,
-            dataTimeEpochMillis = BusInfo.parseTaipeiDataTimeMillis(dataTime),
+            dataTimeEpochMillis = TaipeiTimeParser.parseTaipeiDataTimeMillis(dataTime),
         )
     }
 
@@ -672,144 +676,5 @@ class TaipeiBusRepository(context: Context) {
 
     companion object {
         private const val BASE_URL = "https://tcgbusfs.blob.core.windows.net/blobbus"
-
-        fun parseWktLines(wkt: String): List<List<Point>> {
-            val trimmed = wkt.trim()
-            val firstParen = trimmed.indexOf('(')
-            val lastParen = trimmed.lastIndexOf(')')
-            if (firstParen < 0 || lastParen <= firstParen) return emptyList()
-
-            val body = trimmed.substring(firstParen + 1, lastParen).trim()
-            if (body.isEmpty()) return emptyList()
-
-            return if (body.startsWith("(")) {
-                val segments = ArrayList<List<Point>>()
-                var depth = 0
-                var segStart = -1
-                for (i in body.indices) {
-                    when (body[i]) {
-                        '(' -> {
-                            if (depth == 0) segStart = i + 1
-                            depth++
-                        }
-                        ')' -> {
-                            depth--
-                            if (depth == 0 && segStart >= 0) {
-                                val pts = parseCoordinateList(body.substring(segStart, i))
-                                if (pts.size >= 2) segments.add(pts)
-                                segStart = -1
-                            }
-                        }
-                    }
-                }
-                segments
-            } else {
-                val pts = parseCoordinateList(body)
-                if (pts.size >= 2) listOf(pts) else emptyList()
-            }
-        }
-
-        private fun parseCoordinateList(seq: String): List<Point> {
-            val points = ArrayList<Point>(128)
-            var idx = 0
-            val len = seq.length
-            while (idx < len) {
-                val comma = seq.indexOf(',', idx)
-                val tokenEnd = if (comma < 0) len else comma
-                var s = idx
-                while (s < tokenEnd && seq[s].isWhitespace()) s++
-                var e = tokenEnd
-                while (e > s && seq[e - 1].isWhitespace()) e--
-                if (e > s) {
-                    var mid = s
-                    while (mid < e && !seq[mid].isWhitespace()) mid++
-                    if (mid < e) {
-                        val lonStr = seq.substring(s, mid)
-                        var latStart = mid
-                        while (latStart < e && seq[latStart].isWhitespace()) latStart++
-                        val latStr = seq.substring(latStart, e)
-                        val lon = lonStr.toDoubleOrNull()
-                        val lat = latStr.toDoubleOrNull()
-                        if (lon != null && lat != null) {
-                            points.add(Point.fromLngLat(lon, lat))
-                        }
-                    }
-                }
-                idx = if (comma < 0) len else comma + 1
-            }
-            return points
-        }
-    }
-}
-
-private fun JsonReader.nextStringSafe(): String {
-    return when (peek()) {
-        JsonToken.NULL -> {
-            nextNull()
-            ""
-        }
-        JsonToken.NUMBER, JsonToken.STRING -> nextString()
-        JsonToken.BOOLEAN -> nextBoolean().toString()
-        else -> {
-            skipValue()
-            ""
-        }
-    }
-}
-
-private fun JsonReader.nextIntSafe(defaultValue: Int): Int {
-    return when (peek()) {
-        JsonToken.NULL -> {
-            nextNull()
-            defaultValue
-        }
-        JsonToken.NUMBER -> try {
-            nextInt()
-        } catch (_: Exception) {
-            nextString().toIntOrNull() ?: defaultValue
-        }
-        JsonToken.STRING -> nextString().toIntOrNull() ?: defaultValue
-        else -> {
-            skipValue()
-            defaultValue
-        }
-    }
-}
-
-private fun JsonReader.nextDoubleSafe(defaultValue: Double = Double.NaN): Double {
-    return when (peek()) {
-        JsonToken.NULL -> {
-            nextNull()
-            defaultValue
-        }
-        JsonToken.NUMBER -> try {
-            nextDouble()
-        } catch (_: Exception) {
-            nextString().toDoubleOrNull() ?: defaultValue
-        }
-        JsonToken.STRING -> nextString().toDoubleOrNull() ?: defaultValue
-        else -> {
-            skipValue()
-            defaultValue
-        }
-    }
-}
-
-private fun JsonReader.nextFloatSafe(defaultValue: Float = 0f): Float {
-    return when (peek()) {
-        JsonToken.NULL -> {
-            nextNull()
-            defaultValue
-        }
-        JsonToken.NUMBER -> try {
-            nextDouble().toFloat()
-        } catch (_: Exception) {
-            nextString().toFloatOrNull() ?: defaultValue
-        }
-        JsonToken.STRING -> nextString().toFloatOrNull() ?: defaultValue
-        else -> {
-            skipValue()
-            defaultValue
-        }
     }
 }

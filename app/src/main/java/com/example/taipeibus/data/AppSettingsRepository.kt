@@ -1,15 +1,20 @@
 package com.example.taipeibus.data
 
 import android.content.Context
+import androidx.annotation.StringRes
+import com.example.taipeibus.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-enum class ThemeMode(val storageKey: String, val displayLabel: String) {
-    SYSTEM("system", "跟隨系統"),
-    LIGHT("light", "淺色模式"),
-    DARK("dark", "深色模式"),
+enum class ThemeMode(
+    val storageKey: String,
+    @param:StringRes @field:StringRes val labelRes: Int,
+) {
+    SYSTEM("system", R.string.theme_mode_system),
+    LIGHT("light", R.string.theme_mode_light),
+    DARK("dark", R.string.theme_mode_dark),
     ;
 
     companion object {

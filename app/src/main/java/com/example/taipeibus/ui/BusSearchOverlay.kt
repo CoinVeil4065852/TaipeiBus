@@ -47,16 +47,29 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.taipeibus.R
 import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusLineSearchResult
 import com.example.taipeibus.data.BusSearchResults
 import com.example.taipeibus.data.SearchFilterTab
+import com.example.taipeibus.ui.theme.BusBadgeOrange
+import com.example.taipeibus.ui.theme.BusPrimaryBlue
+import com.example.taipeibus.ui.theme.PinnedPurple
+import com.example.taipeibus.ui.theme.PinnedPurpleIconDark
+import com.example.taipeibus.ui.theme.PinnedPurpleIconLight
+import com.example.taipeibus.ui.theme.YouBikeGreenDark
+import com.example.taipeibus.ui.theme.YouBikeGreenLight
 import com.example.taipeibus.ui.theme.isAppInDarkTheme
+import com.example.taipeibus.ui.util.carTypeLabel
+import com.example.taipeibus.ui.util.directionLabel
+import com.example.taipeibus.ui.util.endpointsLabel
+import com.example.taipeibus.ui.util.formatLocationTimeDiff
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.seconds
 
@@ -108,7 +121,6 @@ fun BusSearchOverlay(
                     .padding(top = statusBarTop + 8.dp)
                     .navigationBarsPadding(),
             ) {
-                // Top Search Input Row
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -121,7 +133,7 @@ fun BusSearchOverlay(
                     }) {
                         Icon(
                             imageVector = AppIcons.ArrowBack,
-                            contentDescription = "返回地圖",
+                            contentDescription = stringResource(R.string.cd_back_to_map),
                         )
                     }
 
@@ -132,7 +144,7 @@ fun BusSearchOverlay(
                         shape = RoundedCornerShape(16.dp),
                         placeholder = {
                             Text(
-                                text = "搜尋路線 (如 307、紅30) 或車牌 (EAA-105)",
+                                text = stringResource(R.string.search_placeholder),
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -150,7 +162,7 @@ fun BusSearchOverlay(
                                 IconButton(onClick = { onQueryChange("") }) {
                                     Icon(
                                         imageVector = AppIcons.Close,
-                                        contentDescription = "清除搜尋文字",
+                                        contentDescription = stringResource(R.string.cd_clear_search_query),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
@@ -186,7 +198,6 @@ fun BusSearchOverlay(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Filter Chips Row (Standard Row for 3 bounded items per Compose performance guidelines)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -201,7 +212,7 @@ fun BusSearchOverlay(
                             onClick = { onSelectTab(tab) },
                             label = {
                                 Text(
-                                    text = tab.label,
+                                    text = stringResource(tab.labelRes),
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                 )
                             },
@@ -211,7 +222,10 @@ fun BusSearchOverlay(
                     Spacer(modifier = Modifier.weight(1f))
 
                     Text(
-                        text = "線上 $totalLiveBusesCount 輛",
+                        text = stringResource(
+                            R.string.search_online_bus_count,
+                            totalLiveBusesCount
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -246,7 +260,11 @@ fun BusSearchOverlay(
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = if (isQueryBlank) "正在載入公車路線與車牌資料…" else "找不到符合「$query」的公車路線或車牌",
+                                    text = if (isQueryBlank) {
+                                        stringResource(R.string.search_loading_catalog)
+                                    } else {
+                                        stringResource(R.string.search_no_results, query)
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -261,9 +279,12 @@ fun BusSearchOverlay(
                         ) {
                             Text(
                                 text = if (isQueryBlank) {
-                                    "熱門營運中公車路線"
+                                    stringResource(R.string.search_section_popular_lines)
                                 } else {
-                                    "公車路線 (${results.lines.size})"
+                                    stringResource(
+                                        R.string.search_section_lines_count,
+                                        results.lines.size
+                                    )
                                 },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
@@ -294,9 +315,12 @@ fun BusSearchOverlay(
                         ) {
                             Text(
                                 text = if (isQueryBlank) {
-                                    "已釘選與即時營運車牌"
+                                    stringResource(R.string.search_section_pinned_and_live_plates)
                                 } else {
-                                    "即時營運車牌 (${results.buses.size})"
+                                    stringResource(
+                                        R.string.search_section_plates_count,
+                                        results.buses.size
+                                    )
                                 },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
@@ -334,7 +358,8 @@ private fun BusLineSearchResultCard(
 ) {
     val isActive = line.activeBusCount > 0
     val isDark = isAppInDarkTheme()
-    val activeGreenText = if (isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
+    val activeGreenText = if (isDark) YouBikeGreenDark else YouBikeGreenLight
+    val endpoints = line.endpointsLabel()
 
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -359,8 +384,8 @@ private fun BusLineSearchResultCard(
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = when {
-                        line.pinnedCount > 0 -> Color(0xFF7B1FA2)
-                        isActive -> Color(0xFFE64A19)
+                        line.pinnedCount > 0 -> PinnedPurple
+                        isActive -> BusBadgeOrange
                         else -> MaterialTheme.colorScheme.surfaceVariant
                     },
                 ) {
@@ -381,7 +406,7 @@ private fun BusLineSearchResultCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = line.endpointsLabel.ifBlank { line.routeName },
+                        text = endpoints.ifBlank { line.routeName },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold,
@@ -415,7 +440,11 @@ private fun BusLineSearchResultCard(
                     },
                 ) {
                     Text(
-                        text = if (isActive) "營運中 ${line.activeBusCount} 輛" else "查看路線",
+                        text = if (isActive) {
+                            stringResource(R.string.search_line_active_count, line.activeBusCount)
+                        } else {
+                            stringResource(R.string.search_line_view_route)
+                        },
                         color = if (isActive) {
                             activeGreenText
                         } else {
@@ -430,18 +459,24 @@ private fun BusLineSearchResultCard(
 
             if ((line.goCount > 0 && line.backCount > 0) || !isActive) {
                 Spacer(modifier = Modifier.height(8.dp))
+                val goBase = if (line.destinationZh.isNotBlank()) {
+                    stringResource(R.string.bus_direction_to_compact, line.destinationZh)
+                } else {
+                    stringResource(R.string.bus_direction_outbound)
+                }
+                val backBase = if (line.departureZh.isNotBlank()) {
+                    stringResource(R.string.bus_direction_to_compact, line.departureZh)
+                } else {
+                    stringResource(R.string.bus_direction_inbound)
+                }
+
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val goLabel = buildString {
-                        append(if (line.destinationZh.isNotBlank()) "往${line.destinationZh}" else "去程")
-                        if (line.goCount > 0) append(" (${line.goCount})")
-                    }
-                    val backLabel = buildString {
-                        append(if (line.departureZh.isNotBlank()) "往${line.departureZh}" else "返程")
-                        if (line.backCount > 0) append(" (${line.backCount})")
-                    }
+                    val goLabel = if (line.goCount > 0) "$goBase (${line.goCount})" else goBase
+                    val backLabel =
+                        if (line.backCount > 0) "$backBase (${line.backCount})" else backBase
 
                     DirectionQuickPill(
                         text = goLabel,
@@ -507,14 +542,9 @@ private fun LicensePlateSearchResultCard(
                 .fillMaxWidth()
                 .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         ) {
-            // License Plate Emblem
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = if (isPinned) {
-                    Color(0xFF7B1FA2)
-                } else {
-                    Color(0xFF0D6ED5)
-                },
+                color = if (isPinned) PinnedPurple else BusPrimaryBlue,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -549,7 +579,7 @@ private fun LicensePlateSearchResultCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = bus.directionLabel,
+                        text = bus.directionLabel(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.SemiBold,
@@ -562,7 +592,11 @@ private fun LicensePlateSearchResultCard(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "${bus.speed} km/h · ${bus.carTypeLabel} · ",
+                        text = stringResource(
+                            R.string.search_plate_speed_and_type,
+                            bus.speed,
+                            bus.carTypeLabel(),
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -573,9 +607,13 @@ private fun LicensePlateSearchResultCard(
             IconButton(onClick = onTogglePin) {
                 Icon(
                     imageVector = if (isPinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
-                    contentDescription = if (isPinned) "取消釘選此車牌" else "釘選此車牌",
+                    contentDescription = if (isPinned) {
+                        stringResource(R.string.cd_unpin_plate)
+                    } else {
+                        stringResource(R.string.cd_pin_plate)
+                    },
                     tint = if (isPinned) {
-                        if (isDark) Color(0xFFEA80FC) else Color(0xFFAB47BC)
+                        if (isDark) PinnedPurpleIconDark else PinnedPurpleIconLight
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -586,9 +624,6 @@ private fun LicensePlateSearchResultCard(
     }
 }
 
-/**
- * Leaf composable isolating the 1-second timestamp tick so parent LazyColumn items never recompose.
- */
 @Composable
 private fun LivePlateAgeLabel(bus: BusInfo) {
     val nowMillis by produceState(initialValue = System.currentTimeMillis(), bus.dataTimeEpochMillis) {

@@ -2,16 +2,22 @@ package com.example.taipeibus
 
 import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusRouteMeta
-import com.example.taipeibus.data.BusSearchEngine
 import com.example.taipeibus.data.BusStop
 import com.example.taipeibus.data.EtaStatusCategory
 import com.example.taipeibus.data.SearchFilterTab
 import com.example.taipeibus.data.StopEtaInfo
-import com.example.taipeibus.data.TaipeiBusRepository
 import com.example.taipeibus.data.YouBikeColorTier
 import com.example.taipeibus.data.YouBikeRepository
-import com.example.taipeibus.ui.BusMapViewModel
-import com.example.taipeibus.ui.RenderedBusPose
+import com.example.taipeibus.data.util.TaipeiTimeParser
+import com.example.taipeibus.data.util.WktParser
+import com.example.taipeibus.domain.BusSearchEngine
+import com.example.taipeibus.map.CameraViewport
+import com.example.taipeibus.map.GeoJsonSerializer
+import com.example.taipeibus.map.GeoMathUtils
+import com.example.taipeibus.map.RenderedBusPose
+import com.example.taipeibus.ui.util.cityNameTw
+import com.example.taipeibus.ui.util.displayText
+import com.example.taipeibus.ui.util.formatLocationTimeDiff
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -26,7 +32,7 @@ import java.util.TimeZone
 class ExampleUnitTest {
     @Test
     fun parseWktLines_parsesLineStringAndMultiLineString() {
-        val single = TaipeiBusRepository.parseWktLines(
+        val single = WktParser.parseWktLines(
             "LINESTRING (121.5175 25.0462, 121.5645 25.0339, 121.5700 25.0400)",
         )
         assertEquals(1, single.size)
@@ -34,7 +40,7 @@ class ExampleUnitTest {
         assertEquals(121.5175, single[0][0].longitude(), 1e-6)
         assertEquals(25.0462, single[0][0].latitude(), 1e-6)
 
-        val multi = TaipeiBusRepository.parseWktLines(
+        val multi = WktParser.parseWktLines(
             "MULTILINESTRING ((121.50 25.04, 121.52 25.05), (121.53 25.06, 121.55 25.07))",
         )
         assertEquals(2, multi.size)
@@ -46,16 +52,16 @@ class ExampleUnitTest {
 
     @Test
     fun lerpAngleDegrees_takesShortestArcAcrossNorthWrap() {
-        assertEquals(0f, BusMapViewModel.lerpAngleDegrees(350f, 10f, 0.5f), 1e-3f)
-        assertEquals(0f, BusMapViewModel.lerpAngleDegrees(10f, 350f, 0.5f), 1e-3f)
-        val bearingEast = BusMapViewModel.computeBearingDegrees(25.04, 121.51, 25.04, 121.53)
+        assertEquals(0f, GeoMathUtils.lerpAngleDegrees(350f, 10f, 0.5f), 1e-3f)
+        assertEquals(0f, GeoMathUtils.lerpAngleDegrees(10f, 350f, 0.5f), 1e-3f)
+        val bearingEast = GeoMathUtils.computeBearingDegrees(25.04, 121.51, 25.04, 121.53)
         assertTrue(bearingEast in 88f..92f)
     }
 
     @Test
     fun parseTaipeiDataTimeMillis_matchesAsiaTaipeiAndFormatsTimeDiff() {
         val sample = "2026-11-02 21:27:06"
-        val parsed = BusInfo.parseTaipeiDataTimeMillis(sample)
+        val parsed = TaipeiTimeParser.parseTaipeiDataTimeMillis(sample)
         assertNotNull(parsed)
 
         val sdf = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
@@ -83,24 +89,24 @@ class ExampleUnitTest {
             busStatus = "0",
             dataTime = sample,
         )
-        assertEquals("剛剛", bus.formatLocationTimeDiff(parsed + 500L))
-        assertEquals("14秒前", bus.formatLocationTimeDiff(parsed + 14_000L))
-        assertEquals("2分5秒前", bus.formatLocationTimeDiff(parsed + 125_000L))
+        assertEquals("剛剛", bus.formatLocationTimeDiff(parsed + 500L, null))
+        assertEquals("14秒前", bus.formatLocationTimeDiff(parsed + 14_000L, null))
+        assertEquals("2分5秒前", bus.formatLocationTimeDiff(parsed + 125_000L, null))
     }
 
     @Test
     fun stopEtaInfo_formatsEstimatedArrivalStates() {
         val arriving = StopEtaInfo(stopId = 1, estimateSeconds = 25, goBack = "0")
         assertEquals(EtaStatusCategory.ARRIVING, arriving.category)
-        assertEquals("進站中", arriving.displayText)
+        assertEquals("進站中", arriving.displayText(null))
 
         val fiveMin = StopEtaInfo(stopId = 2, estimateSeconds = 310, goBack = "0")
         assertEquals(EtaStatusCategory.MINUTES, fiveMin.category)
-        assertEquals("約 5 分", fiveMin.displayText)
+        assertEquals("約 5 分", fiveMin.displayText(null))
 
         val notDeparted = StopEtaInfo(stopId = 3, estimateSeconds = -1, goBack = "0")
         assertEquals(EtaStatusCategory.INACTIVE, notDeparted.category)
-        assertEquals("尚未發車", notDeparted.displayText)
+        assertEquals("尚未發車", notDeparted.displayText(null))
     }
 
     @Test
@@ -138,7 +144,7 @@ class ExampleUnitTest {
             valueTransform = { RenderedBusPose(it.longitude, it.latitude, it.azimuth) },
         )
 
-        val json = BusMapViewModel.buildBusesGeoJsonString(
+        val json = GeoJsonSerializer.buildBusesGeoJsonString(
             buses = buses,
             poses = poses,
             selectedBusId = "BUS-SEL",
@@ -152,11 +158,11 @@ class ExampleUnitTest {
             it.getStringProperty("busId") to it.getNumberProperty("tier").toInt()
         }
 
-        assertEquals(BusMapViewModel.TIER_SELECTED, tierById["BUS-SEL"])
-        assertEquals(BusMapViewModel.TIER_SAME_LINE, tierById["BUS-SAME"])
-        assertEquals(BusMapViewModel.TIER_PINNED, tierById["BUS-PIN1"])
-        assertEquals(BusMapViewModel.TIER_PINNED, tierById["BUS-PIN2"])
-        assertEquals(BusMapViewModel.TIER_OTHER, tierById["BUS-OTHER"])
+        assertEquals(GeoJsonSerializer.TIER_SELECTED, tierById["BUS-SEL"])
+        assertEquals(GeoJsonSerializer.TIER_SAME_LINE, tierById["BUS-SAME"])
+        assertEquals(GeoJsonSerializer.TIER_PINNED, tierById["BUS-PIN1"])
+        assertEquals(GeoJsonSerializer.TIER_PINNED, tierById["BUS-PIN2"])
+        assertEquals(GeoJsonSerializer.TIER_OTHER, tierById["BUS-OTHER"])
 
         // Verify unused properties were stripped from Bus GeoJSON
         val sampleFeature = fc.features()!!.first()
@@ -170,7 +176,7 @@ class ExampleUnitTest {
         assertTrue(sampleFeature.hasProperty("tier"))
 
         // When onlySelectedLine = true, only buses belonging to lineKey "101" are included
-        val filteredJson = BusMapViewModel.buildBusesGeoJsonString(
+        val filteredJson = GeoJsonSerializer.buildBusesGeoJsonString(
             buses = buses,
             poses = poses,
             selectedBusId = "BUS-SEL",
@@ -184,15 +190,15 @@ class ExampleUnitTest {
         assertFalse(filteredIds.contains("BUS-PIN1"))
         assertFalse(filteredIds.contains("BUS-OTHER"))
 
-        // Viewport culling: culls normal buses outside 35% padded bounds while keeping selected, pinned, followed, and same-line
-        val tightViewport = com.example.taipeibus.ui.CameraViewport(
+        // Viewport culling: culls normal buses outside overscan bounds while keeping selected, pinned, followed, and same-line
+        val tightViewport = CameraViewport(
             minLat = 25.10,
             maxLat = 25.12,
             minLon = 121.60,
             maxLon = 121.62,
             zoom = 15.0,
         )
-        val culledJson = BusMapViewModel.buildBusesGeoJsonString(
+        val culledJson = GeoJsonSerializer.buildBusesGeoJsonString(
             buses = buses,
             poses = poses,
             selectedBusId = "BUS-SEL",
@@ -266,7 +272,7 @@ class ExampleUnitTest {
         assertEquals(2, parsed.size)
 
         val taipeiStation = parsed[0]
-        assertEquals("臺北市", taipeiStation.cityNameTw)
+        assertEquals("臺北市", taipeiStation.cityNameTw(null))
         assertEquals(21, taipeiStation.ordinaryBikes)
         assertEquals(2, taipeiStation.electricBikes)
         assertEquals(4, taipeiStation.emptySpaces)
@@ -275,7 +281,7 @@ class ExampleUnitTest {
         assertEquals("yb_d_0_21_4_2_1", taipeiStation.markerImageId(selected = true, isDarkTheme = true))
 
         val newTaipeiStation = parsed[1]
-        assertEquals("新北市", newTaipeiStation.cityNameTw)
+        assertEquals("新北市", newTaipeiStation.cityNameTw(null))
         assertEquals(0, newTaipeiStation.ordinaryBikes)
         assertEquals(3, newTaipeiStation.electricBikes)
         assertEquals(27, newTaipeiStation.emptySpaces)
@@ -412,16 +418,16 @@ class ExampleUnitTest {
     @Test
     fun zeroAllocationGeoJsonBuilders_produceValidFixedPointFeatureCollections() {
         val sb6 = StringBuilder()
-        BusMapViewModel.appendFixed6(sb6, 121.5645012)
+        GeoJsonSerializer.appendFixed6(sb6, 121.5645012)
         sb6.append(',')
-        BusMapViewModel.appendFixed6(sb6, -0.004321)
+        GeoJsonSerializer.appendFixed6(sb6, -0.004321)
         assertEquals("121.564501,-0.004321", sb6.toString())
 
         val sb1 = StringBuilder()
-        BusMapViewModel.appendFixed1(sb1, 275.46f)
+        GeoJsonSerializer.appendFixed1(sb1, 275.46f)
         assertEquals("275.5", sb1.toString())
 
-        val routeJson = BusMapViewModel.buildRouteLineGeoJsonString(
+        val routeJson = GeoJsonSerializer.buildRouteLineGeoJsonString(
             listOf(
                 listOf(
                     Point.fromLngLat(121.5175, 25.0462),
@@ -445,7 +451,7 @@ class ExampleUnitTest {
                 address = "忠孝西路一段",
             ),
         )
-        val stopsJson = BusMapViewModel.buildStopsGeoJsonString(
+        val stopsJson = GeoJsonSerializer.buildStopsGeoJsonString(
             stops = stops,
             etas = mapOf(9001 to StopEtaInfo(stopId = 9001, estimateSeconds = 180, goBack = "0")),
             selectedStopId = 9001,

@@ -1,60 +1,75 @@
 package com.example.taipeibus.data
 
+import androidx.annotation.StringRes
+import com.example.taipeibus.R
+import com.example.taipeibus.ui.theme.YouBikeLowBikesBadgeArgb
+import com.example.taipeibus.ui.theme.YouBikeLowBikesDarkTextArgb
+import com.example.taipeibus.ui.theme.YouBikeLowSpacesBadgeArgb
+import com.example.taipeibus.ui.theme.YouBikeLowSpacesDarkTextArgb
+import com.example.taipeibus.ui.theme.YouBikeNoOrdinaryBadgeArgb
+import com.example.taipeibus.ui.theme.YouBikeNoOrdinaryDarkTextArgb
+import com.example.taipeibus.ui.theme.YouBikeNoSpacesBadgeArgb
+import com.example.taipeibus.ui.theme.YouBikeNoSpacesDarkTextArgb
+import com.example.taipeibus.ui.theme.YouBikePlentyBadgeArgb
+import com.example.taipeibus.ui.theme.YouBikePlentyDarkTextArgb
+import com.example.taipeibus.ui.theme.YouBikeUnavailableBadgeArgb
+import com.example.taipeibus.ui.theme.YouBikeUnavailableDarkTextArgb
+
 /**
  * Availability color tier determined by ordinary bikes (`yb2`) and available return spaces (`empty_spaces`).
  */
 enum class YouBikeColorTier(
     val tierIndex: Int,
-    val statusLabel: String,
+    @param:StringRes @field:StringRes val labelRes: Int,
     val badgeArgb: Int,
     val darkTextArgb: Int,
 ) {
     /** Plenty of ordinary bikes (>= 4) and available return spaces (>= 4). */
     PLENTY(
         tierIndex = 0,
-        statusLabel = "一般車與空位充足",
-        badgeArgb = 0xFF2E7D32.toInt(), // Emerald Green
-        darkTextArgb = 0xFF81C784.toInt(),
+        labelRes = R.string.youbike_tier_plenty,
+        badgeArgb = YouBikePlentyBadgeArgb,
+        darkTextArgb = YouBikePlentyDarkTextArgb,
     ),
 
     /** Low ordinary bikes (1..3), with available spaces (>= 1). */
     LOW_BIKES(
         tierIndex = 1,
-        statusLabel = "一般車偏少",
-        badgeArgb = 0xFFEF6C00.toInt(), // Amber-Orange
-        darkTextArgb = 0xFFFFB74D.toInt(),
+        labelRes = R.string.youbike_tier_low_bikes,
+        badgeArgb = YouBikeLowBikesBadgeArgb,
+        darkTextArgb = YouBikeLowBikesDarkTextArgb,
     ),
 
     /** Plenty of ordinary bikes (>= 4), but low available spaces (1..3). */
     LOW_SPACES(
         tierIndex = 2,
-        statusLabel = "可還空位偏少",
-        badgeArgb = 0xFF00838F.toInt(), // Teal
-        darkTextArgb = 0xFF4DD0E1.toInt(),
+        labelRes = R.string.youbike_tier_low_spaces,
+        badgeArgb = YouBikeLowSpacesBadgeArgb,
+        darkTextArgb = YouBikeLowSpacesDarkTextArgb,
     ),
 
     /** Ordinary bikes available (> 0), but 0 empty spaces to return. */
     NO_SPACES(
         tierIndex = 3,
-        statusLabel = "車位已滿（無空位）",
-        badgeArgb = 0xFF3949AB.toInt(), // Indigo
-        darkTextArgb = 0xFF9FA8DA.toInt(),
+        labelRes = R.string.youbike_tier_no_spaces,
+        badgeArgb = YouBikeNoSpacesBadgeArgb,
+        darkTextArgb = YouBikeNoSpacesDarkTextArgb,
     ),
 
     /** 0 ordinary bikes available to rent, with return spaces (> 0). */
     NO_ORDINARY_BIKES(
         tierIndex = 4,
-        statusLabel = "無一般車可借",
-        badgeArgb = 0xFFC62828.toInt(), // Crimson Red
-        darkTextArgb = 0xFFFF8A80.toInt(),
+        labelRes = R.string.youbike_tier_no_ordinary_bikes,
+        badgeArgb = YouBikeNoOrdinaryBadgeArgb,
+        darkTextArgb = YouBikeNoOrdinaryDarkTextArgb,
     ),
 
     /** Station suspended or 0 ordinary bikes and 0 available spaces. */
     UNAVAILABLE(
         tierIndex = 5,
-        statusLabel = "暫停營運 / 無車無位",
-        badgeArgb = 0xFF546E7A.toInt(), // Slate Gray
-        darkTextArgb = 0xFFB0BEC5.toInt(),
+        labelRes = R.string.youbike_tier_unavailable,
+        badgeArgb = YouBikeUnavailableBadgeArgb,
+        darkTextArgb = YouBikeUnavailableDarkTextArgb,
     ),
     ;
 
@@ -99,13 +114,6 @@ data class YouBikeStation(
 ) {
     val isActive: Boolean
         get() = status == 1
-
-    val cityNameTw: String
-        get() = when (areaCode) {
-            AREA_CODE_TAIPEI -> "臺北市"
-            AREA_CODE_NEW_TAIPEI -> "新北市"
-            else -> areaCode
-        }
 
     val colorTier: YouBikeColorTier
         get() = YouBikeColorTier.resolve(

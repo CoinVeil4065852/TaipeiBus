@@ -1,0 +1,517 @@
+package com.example.taipeibus.ui.bus
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.taipeibus.R
+import com.example.taipeibus.data.BusRouteMeta
+import com.example.taipeibus.data.BusStop
+import com.example.taipeibus.data.EtaStatusCategory
+import com.example.taipeibus.data.SelectedBusRouteOverlay
+import com.example.taipeibus.data.StopEtaInfo
+import com.example.taipeibus.ui.AppIcons
+import com.example.taipeibus.ui.components.BaseMapBottomDrawer
+import com.example.taipeibus.ui.theme.BusBadgeOrange
+import com.example.taipeibus.ui.theme.BusFilterOrange
+import com.example.taipeibus.ui.theme.BusSameLineAmberBg
+import com.example.taipeibus.ui.theme.BusSameLineAmberDarkText
+import com.example.taipeibus.ui.theme.DirectionTabInactiveDark
+import com.example.taipeibus.ui.theme.DirectionTabInactiveLight
+import com.example.taipeibus.ui.theme.EtaArrivingRed
+import com.example.taipeibus.ui.theme.EtaMinutesBgDark
+import com.example.taipeibus.ui.theme.EtaMinutesBgLight
+import com.example.taipeibus.ui.theme.EtaMinutesTextDark
+import com.example.taipeibus.ui.theme.EtaMinutesTextLight
+import com.example.taipeibus.ui.theme.EtaSoonOrange
+import com.example.taipeibus.ui.theme.isAppInDarkTheme
+import com.example.taipeibus.ui.util.displayText
+import com.example.taipeibus.ui.util.endpointsLabel
+
+@Composable
+fun BusLineDrawer(
+    routeSelection: SelectedBusRouteOverlay,
+    allRoutes: List<BusRouteMeta>,
+    sameLineBusCount: Int,
+    isFilteringSelectedLineOnly: Boolean,
+    stopEtas: Map<Int, StopEtaInfo>,
+    selectedStopId: Int?,
+    isRouteLoading: Boolean,
+    onToggleFilterSelectedLineOnly: () -> Unit,
+    onSelectDirection: (String) -> Unit,
+    onSelectStop: (BusStop) -> Unit,
+    onFitRoute: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val stopsListState = rememberLazyListState()
+
+    // Smooth scroll vertical list to the selected stop
+    LaunchedEffect(selectedStopId, routeSelection.stops) {
+        val targetId = selectedStopId ?: return@LaunchedEffect
+        val idx = routeSelection.stops.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+            val scrollTarget = (idx - 1).coerceAtLeast(0)
+            stopsListState.animateScrollToItem(scrollTarget)
+        }
+    }
+
+    val effectiveBus = routeSelection.bus
+    val defaultRouteTitle = stringResource(R.string.bus_default_route_title)
+    val headerRouteName = effectiveBus.routeName.ifBlank { defaultRouteTitle }
+    val matchingRouteMeta = remember(effectiveBus.routeName, effectiveBus.mainRouteId, allRoutes) {
+        allRoutes.firstOrNull { it.id == effectiveBus.mainRouteId || it.nameZh == effectiveBus.routeName }
+    }
+
+    val outboundFallback = stringResource(R.string.bus_direction_outbound)
+    val inboundFallback = stringResource(R.string.bus_direction_inbound)
+    val rawGoDest = matchingRouteMeta?.destinationZh?.takeIf { it.isNotBlank() }
+        ?: effectiveBus.destinationZh.takeIf { it.isNotBlank() }
+    val rawBackDest = matchingRouteMeta?.departureZh?.takeIf { it.isNotBlank() }
+        ?: effectiveBus.departureZh.takeIf { it.isNotBlank() }
+
+    val goTabName = if (rawGoDest != null) {
+        stringResource(R.string.bus_direction_to, rawGoDest)
+    } else {
+        outboundFallback
+    }
+    val backTabName = if (rawBackDest != null) {
+        stringResource(R.string.bus_direction_to, rawBackDest)
+    } else {
+        inboundFallback
+    }
+    val isGoSelected = effectiveBus.goBack != "1"
+
+    BaseMapBottomDrawer(
+        onDismiss = onDismiss,
+        elevation = 16.dp,
+        modifier = modifier.fillMaxHeight(0.58f),
+        leadingBadge = {
+            Surface(
+                color = BusBadgeOrange,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(
+                    text = headerRouteName,
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        },
+        titleContent = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = if (isGoSelected) goTabName else backTabName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+
+                if (sameLineBusCount > 0) {
+                    Surface(
+                        color = BusSameLineAmberBg.copy(alpha = 0.20f),
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.same_line_bus_count, sameLineBusCount),
+                            color = if (isAppInDarkTheme()) BusSameLineAmberDarkText else BusFilterOrange,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+
+            val endpoints = matchingRouteMeta?.endpointsLabel() ?: effectiveBus.endpointsLabel()
+            if (endpoints.isNotBlank()) {
+                Text(
+                    text = endpoints,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        trailingActions = {
+            FilledIconButton(
+                onClick = onToggleFilterSelectedLineOnly,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = if (isFilteringSelectedLineOnly) {
+                        BusFilterOrange
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = if (isFilteringSelectedLineOnly) {
+                        Color.White
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                ),
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = AppIcons.FilterAlt,
+                    contentDescription = stringResource(
+                        if (isFilteringSelectedLineOnly) {
+                            R.string.cd_disable_filter_line_only
+                        } else {
+                            R.string.cd_enable_filter_line_only
+                        },
+                    ),
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+
+            FilledIconButton(
+                onClick = onFitRoute,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ),
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = AppIcons.ZoomOutMap,
+                    contentDescription = stringResource(R.string.cd_fit_entire_route),
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        },
+    ) {
+        // Direction Tabs
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DirectionTabButton(
+                text = goTabName,
+                isSelected = isGoSelected,
+                onClick = { onSelectDirection("0") },
+                modifier = Modifier.weight(1f),
+            )
+            DirectionTabButton(
+                text = backTabName,
+                isSelected = !isGoSelected,
+                onClick = { onSelectDirection("1") },
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        // Subtitle & Status
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = stringResource(R.string.route_stops_header_count, routeSelection.stops.size),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (isRouteLoading) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.5.dp,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.loading_short),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+            thickness = 0.5.dp,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        )
+
+        // Vertical Stops Timeline List
+        if (routeSelection.stops.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(
+                        if (isRouteLoading) R.string.route_stops_loading else R.string.route_stops_empty,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            LazyColumn(
+                state = stopsListState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                itemsIndexed(
+                    items = routeSelection.stops,
+                    key = { _, stop -> "${stop.id}_${stop.seqNo}" },
+                    contentType = { _, _ -> "vertical_route_stop" },
+                ) { index, stop ->
+                    StopVerticalTimelineItem(
+                        stop = stop,
+                        etaInfo = stopEtas[stop.id],
+                        isSelected = stop.id == selectedStopId,
+                        isFirst = index == 0,
+                        isLast = index == routeSelection.stops.lastIndex,
+                        onClick = { onSelectStop(stop) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DirectionTabButton(
+    text: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDark = isAppInDarkTheme()
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            if (isDark) DirectionTabInactiveDark else DirectionTabInactiveLight
+        },
+        contentColor = if (isSelected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        border = if (isSelected) {
+            null
+        } else {
+            BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        },
+        modifier = modifier.height(38.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 8.dp),
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StopVerticalTimelineItem(
+    stop: BusStop,
+    etaInfo: StopEtaInfo?,
+    isSelected: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
+    onClick: () -> Unit,
+) {
+    val isArriving = etaInfo?.category == EtaStatusCategory.ARRIVING
+    val isSoon = etaInfo?.category == EtaStatusCategory.SOON
+
+    val lineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val nodeColor = when {
+        isSelected -> MaterialTheme.colorScheme.primary
+        isArriving -> EtaArrivingRed
+        isSoon -> EtaSoonOrange
+        else -> MaterialTheme.colorScheme.outline
+    }
+
+    Surface(
+        onClick = onClick,
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        } else {
+            Color.Transparent
+        },
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp, horizontal = 4.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(28.dp)
+                    .height(44.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!isFirst) {
+                    Box(
+                        modifier = Modifier
+                            .width(2.dp)
+                            .height(22.dp)
+                            .align(Alignment.TopCenter)
+                            .background(lineColor),
+                    )
+                }
+                if (!isLast) {
+                    Box(
+                        modifier = Modifier
+                            .width(2.dp)
+                            .height(22.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(lineColor),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(if (isSelected || isArriving) 14.dp else 10.dp)
+                        .background(nodeColor, CircleShape)
+                        .then(
+                            if (isSelected) {
+                                Modifier.border(
+                                    2.dp,
+                                    MaterialTheme.colorScheme.surface,
+                                    CircleShape,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            Text(
+                text = "${stop.seqNo}.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.widthIn(min = 22.dp),
+            )
+
+            Text(
+                text = stop.nameZh,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            StopEtaBadge(etaInfo = etaInfo)
+        }
+    }
+}
+
+@Composable
+private fun StopEtaBadge(
+    etaInfo: StopEtaInfo?,
+) {
+    val etaText = etaInfo?.displayText() ?: stringResource(R.string.loading_short)
+    val category = etaInfo?.category
+
+    val (bgColor, textColor) = when (category) {
+        EtaStatusCategory.ARRIVING -> EtaArrivingRed to Color.White
+        EtaStatusCategory.SOON -> EtaSoonOrange to Color.White
+        EtaStatusCategory.MINUTES -> {
+            if (isAppInDarkTheme()) {
+                EtaMinutesBgDark.copy(alpha = 0.25f) to EtaMinutesTextDark
+            } else {
+                EtaMinutesBgLight to EtaMinutesTextLight
+            }
+        }
+
+        EtaStatusCategory.INACTIVE, null -> {
+            MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = bgColor,
+        modifier = Modifier.widthIn(min = 60.dp),
+    ) {
+        Text(
+            text = etaText,
+            color = textColor,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
+}
