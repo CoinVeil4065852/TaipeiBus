@@ -48,8 +48,19 @@ data class BusInfo(
     val dataTime: String,
     val dataTimeEpochMillis: Long? = parseTaipeiDataTimeMillis(dataTime),
 ) {
-    val normalizedPlate: String = BusSearchEngine.normalizePlateQuery(busId)
-    val normalizedRouteName: String = BusSearchEngine.normalizeRouteQuery(routeName)
+    @Transient
+    private var _normalizedPlate: String? = null
+    val normalizedPlate: String
+        get() = _normalizedPlate ?: BusSearchEngine.normalizePlateQuery(busId).also {
+            _normalizedPlate = it
+        }
+
+    @Transient
+    private var _normalizedRouteName: String? = null
+    val normalizedRouteName: String
+        get() = _normalizedRouteName ?: BusSearchEngine.normalizeRouteQuery(routeName).also {
+            _normalizedRouteName = it
+        }
 
     val isInactiveRoutePlaceholder: Boolean
         get() = dutyStatus == DUTY_INACTIVE_ROUTE
@@ -201,8 +212,12 @@ data class BusShapeRecord(
     val routeId: Int,
     val subRouteId: Int,
     val goBack: Int,
-    val lines: List<List<Point>>,
-)
+    val wkt: String,
+) {
+    val lines: List<List<Point>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        TaipeiBusRepository.parseWktLines(wkt)
+    }
+}
 
 data class SelectedBusRouteOverlay(
     val bus: BusInfo,

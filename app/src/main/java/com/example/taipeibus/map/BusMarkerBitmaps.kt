@@ -13,7 +13,7 @@ import com.example.taipeibus.data.YouBikeStation
 import kotlin.math.roundToInt
 
 object BusMarkerBitmaps {
-    private const val MAX_BITMAP_CACHE_ENTRIES = 600
+    private const val MAX_BITMAP_CACHE_ENTRIES = 2400
     private val bitmapCache = LruCache<String, Bitmap>(MAX_BITMAP_CACHE_ENTRIES)
 
     private inline fun getOrCreateBitmap(key: String, creator: () -> Bitmap): Bitmap {

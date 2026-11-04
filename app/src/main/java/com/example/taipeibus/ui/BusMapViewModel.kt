@@ -70,28 +70,38 @@ data class CameraViewport(
     val maxLon: Double = 122.3,
     val zoom: Double = 14.5,
 ) {
-    val paddedMinLat: Double
-    val paddedMaxLat: Double
-    val paddedMinLon: Double
-    val paddedMaxLon: Double
+    val latSpan: Double = (maxLat - minLat).coerceAtLeast(0.002)
+    val lonSpan: Double = (maxLon - minLon).coerceAtLeast(0.002)
 
-    init {
-        val latSpan = (maxLat - minLat).coerceAtLeast(0.002)
-        val lonSpan = (maxLon - minLon).coerceAtLeast(0.002)
-        val latPad = latSpan * VIEWPORT_OVERSCAN_RATIO
-        val lonPad = lonSpan * VIEWPORT_OVERSCAN_RATIO
-        paddedMinLat = minLat - latPad
-        paddedMaxLat = maxLat + latPad
-        paddedMinLon = minLon - lonPad
-        paddedMaxLon = maxLon + lonPad
-    }
+    val paddedMinLat: Double = minLat - latSpan * VIEWPORT_OVERSCAN_RATIO
+    val paddedMaxLat: Double = maxLat + latSpan * VIEWPORT_OVERSCAN_RATIO
+    val paddedMinLon: Double = minLon - lonSpan * VIEWPORT_OVERSCAN_RATIO
+    val paddedMaxLon: Double = maxLon + lonSpan * VIEWPORT_OVERSCAN_RATIO
 
     fun containsWithOverscan(lat: Double, lon: Double): Boolean {
         return lat in paddedMinLat..paddedMaxLat && lon in paddedMinLon..paddedMaxLon
     }
 
+    /**
+     * Returns true if this viewport (plus a 15% inner safety margin on all 4 edges)
+     * is completely contained within [built]'s 60%-overscanned bounds, and [built]
+     * is not more than 7x larger in area (after zooming in by > ~1.4 zoom levels).
+     */
+    fun isCoveredBy(built: CameraViewport): Boolean {
+        val marginLat = latSpan * SAFETY_MARGIN_RATIO
+        val marginLon = lonSpan * SAFETY_MARGIN_RATIO
+        val insideBounds = (minLat - marginLat) >= built.paddedMinLat &&
+                (maxLat + marginLat) <= built.paddedMaxLat &&
+                (minLon - marginLon) >= built.paddedMinLon &&
+                (maxLon + marginLon) <= built.paddedMaxLon
+        if (!insideBounds) return false
+        val areaRatio = (built.latSpan * built.lonSpan) / (latSpan * lonSpan)
+        return areaRatio <= 7.0
+    }
+
     companion object {
-        const val VIEWPORT_OVERSCAN_RATIO = 0.35
+        const val VIEWPORT_OVERSCAN_RATIO = 0.60
+        const val SAFETY_MARGIN_RATIO = 0.15
     }
 }
 
@@ -187,6 +197,9 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     private val _followedBusPoseFlow = MutableStateFlow<RenderedBusPose?>(null)
     val followedBusPoseFlow: StateFlow<RenderedBusPose?> = _followedBusPoseFlow.asStateFlow()
 
+    private val _userLocationFlow = MutableStateFlow<UserLocationState?>(null)
+    val userLocationFlow: StateFlow<UserLocationState?> = _userLocationFlow.asStateFlow()
+
     /**
      * Emits true while [animationJob] is actively interpolating bus poses, allowing
      * `BusMapScreen` to uncap MapLibre's frame rate (`setMaximumFps(0)`) during animation
@@ -200,6 +213,9 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile
     private var cameraViewport = CameraViewport()
 
+    @Volatile
+    private var lastBuiltViewport: CameraViewport? = null
+
     /**
      * Pre-serialized GeoJSON strings emitted from a background worker thread so that
      * Compose UI state doesn't recompose on animation frames and the main thread only calls
@@ -207,6 +223,9 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
      */
     private val _busesGeoJsonFlow = MutableStateFlow(EMPTY_FEATURE_COLLECTION_JSON)
     val busesGeoJsonFlow: StateFlow<String> = _busesGeoJsonFlow.asStateFlow()
+
+    private val _highlightedBusesGeoJsonFlow = MutableStateFlow(EMPTY_FEATURE_COLLECTION_JSON)
+    val highlightedBusesGeoJsonFlow: StateFlow<String> = _highlightedBusesGeoJsonFlow.asStateFlow()
 
     private val _routeLineGeoJsonFlow = MutableStateFlow(EMPTY_FEATURE_COLLECTION_JSON)
     val routeLineGeoJsonFlow: StateFlow<String> = _routeLineGeoJsonFlow.asStateFlow()
@@ -229,7 +248,9 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     private var systemDarkMode: Boolean = false
-    private var poseTracks = HashMap<String, BusPoseTrack>(4096)
+
+    @Volatile
+    private var poseTracks: Map<String, BusPoseTrack> = HashMap(4096)
     private var animationJob: Job? = null
     private var etaPollingJob: Job? = null
     private var tileUpdateJob: Job? = null
@@ -260,7 +281,8 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
     /**
      * Updates the current MapLibre camera viewport bounds and zoom level.
-     * Rebuilds the dynamic Buses GeoJSON with a 35% overscan buffer.
+     * Rebuilds the dynamic Buses GeoJSON with a 60% overscan buffer only when the new viewport
+     * is no longer covered by [lastBuiltViewport].
      * Static datasets (YouBike and Bus Stops) are NOT rebuilt on camera pan/zoom.
      */
     fun updateCameraViewport(
@@ -273,29 +295,16 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         if (!minLat.isFinite() || !maxLat.isFinite() || !minLon.isFinite() || !maxLon.isFinite() || !zoom.isFinite()) {
             return
         }
-        val normMinLat = min(minLat, maxLat)
-        val normMaxLat = max(minLat, maxLat)
-        val normMinLon = min(minLon, maxLon)
-        val normMaxLon = max(minLon, maxLon)
-
-        val prev = cameraViewport
-        val latSpan = (normMaxLat - normMinLat).coerceAtLeast(0.002)
-        val lonSpan = (normMaxLon - normMinLon).coerceAtLeast(0.002)
-        val movedSignificantly = abs(normMinLat - prev.minLat) > latSpan * 0.08 ||
-            abs(normMaxLat - prev.maxLat) > latSpan * 0.08 ||
-            abs(normMinLon - prev.minLon) > lonSpan * 0.08 ||
-            abs(normMaxLon - prev.maxLon) > lonSpan * 0.08 ||
-            abs(zoom - prev.zoom) > 0.15
-
-        cameraViewport = CameraViewport(
-            minLat = normMinLat,
-            maxLat = normMaxLat,
-            minLon = normMinLon,
-            maxLon = normMaxLon,
+        val nextViewport = CameraViewport(
+            minLat = min(minLat, maxLat),
+            maxLat = max(minLat, maxLat),
+            minLon = min(minLon, maxLon),
+            maxLon = max(minLon, maxLon),
             zoom = zoom,
         )
-
-        if (movedSignificantly) {
+        cameraViewport = nextViewport
+        val built = lastBuiltViewport
+        if (built == null || !nextViewport.isCoveredBy(built)) {
             requestBusesGeoJsonRebuild()
         }
     }
@@ -319,11 +328,14 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             geoJsonRebuildRequests.collect {
                 val state = _uiState.value
                 if (!state.isBusEnabled) {
+                    lastBuiltViewport = null
                     _busesGeoJsonFlow.value = EMPTY_FEATURE_COLLECTION_JSON
+                    _highlightedBusesGeoJsonFlow.value = EMPTY_FEATURE_COLLECTION_JSON
                     return@collect
                 }
+                val activeViewport = cameraViewport
                 val selectedLineKey = state.selectedBus?.lineKey ?: state.selectedRoute?.bus?.lineKey
-                val json = buildBusesGeoJsonFromSnapshot(
+                val (otherJson, highlightedJson) = buildSplitBusesGeoJsonFromSnapshot(
                     buses = state.buses,
                     tracks = poseTracks,
                     selectedBusId = state.selectedBus?.busId,
@@ -331,9 +343,11 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                     selectedLineKey = selectedLineKey,
                     pinnedBusIds = state.pinnedBusIds,
                     onlySelectedLine = state.isFilteringSelectedLineOnly && !selectedLineKey.isNullOrBlank(),
-                    viewport = cameraViewport,
+                    viewport = activeViewport,
                 )
-                _busesGeoJsonFlow.value = json
+                lastBuiltViewport = activeViewport
+                _busesGeoJsonFlow.value = otherJson
+                _highlightedBusesGeoJsonFlow.value = highlightedJson
             }
         }
     }
@@ -496,7 +510,9 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                 if (!busEnabled) {
                     animationJob?.cancel()
                     _isBusAnimatingFlow.value = false
+                    lastBuiltViewport = null
                     _busesGeoJsonFlow.value = EMPTY_FEATURE_COLLECTION_JSON
+                    _highlightedBusesGeoJsonFlow.value = EMPTY_FEATURE_COLLECTION_JSON
                     return@collectLatest
                 }
                 if (!inForeground) {
@@ -662,6 +678,10 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
         val updatedTracks = HashMap<String, BusPoseTrack>(newBuses.size * 4 / 3 + 1)
         val movingTracks = ArrayList<BusPoseTrack>(512)
+        val activeViewport = cameraViewport
+        val stateSnap = _uiState.value
+        val activeLineKey = stateSnap.selectedBus?.lineKey ?: stateSnap.selectedRoute?.bus?.lineKey
+        var hasVisibleMovement = false
 
         for (i in newBuses.indices) {
             val bus = newBuses[i]
@@ -703,14 +723,27 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                 updatedTracks[bus.busId] = prev
                 if (hasMoved) {
                     movingTracks.add(prev)
+                    if (!hasVisibleMovement) {
+                        val isHighlighted = bus.busId == stateSnap.selectedBus?.busId ||
+                                bus.busId == stateSnap.followingBusId ||
+                                stateSnap.pinnedBusIds.contains(bus.busId) ||
+                                (activeLineKey != null && bus.lineKey == activeLineKey)
+                        if (
+                            isHighlighted ||
+                            activeViewport.containsWithOverscan(bus.latitude, bus.longitude) ||
+                            activeViewport.containsWithOverscan(prev.currentLat, prev.currentLon)
+                        ) {
+                            hasVisibleMovement = true
+                        }
+                    }
                 }
             }
         }
         poseTracks = updatedTracks
 
-        val shouldSkipMultiFrameAnimation = movingTracks.isEmpty() ||
+        val shouldSkipMultiFrameAnimation = !hasVisibleMovement ||
             !isAppInForeground.value ||
-            cameraViewport.zoom < MIN_BUS_ANIMATION_ZOOM
+                activeViewport.zoom < MIN_BUS_ANIMATION_ZOOM
 
         if (shouldSkipMultiFrameAnimation) {
             for (i in 0 until movingTracks.size) {
@@ -785,17 +818,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                     }
 
                     if (state.isBusEnabled) {
-                        val selectedLineKey = state.selectedBus?.lineKey ?: state.selectedRoute?.bus?.lineKey
-                        _busesGeoJsonFlow.value = buildBusesGeoJsonFromSnapshot(
-                            buses = state.buses,
-                            tracks = updatedTracks,
-                            selectedBusId = state.selectedBus?.busId,
-                            followingBusId = state.followingBusId,
-                            selectedLineKey = selectedLineKey,
-                            pinnedBusIds = state.pinnedBusIds,
-                            onlySelectedLine = state.isFilteringSelectedLineOnly && !selectedLineKey.isNullOrBlank(),
-                            viewport = cameraViewport,
-                        )
+                        requestBusesGeoJsonRebuild()
                     }
 
                     if (rawFraction >= 1f) break
@@ -1266,7 +1289,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             didChange = true
             state.copy(
                 followingBusId = newFollowId,
-                isFollowingUser = if (newFollowId != null) false else state.isFollowingUser,
+                isFollowingUser = newFollowId == null && state.isFollowingUser,
             )
         }
         if (didChange) {
@@ -1318,7 +1341,15 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateUserLocation(location: UserLocationState) {
-        _uiState.update { it.copy(userLocation = location) }
+        val prev = _userLocationFlow.value
+        if (prev != null &&
+            abs(prev.latitude - location.latitude) < 1e-5 &&
+            abs(prev.longitude - location.longitude) < 1e-5 &&
+            abs(prev.bearing - location.bearing) < 2f
+        ) {
+            return
+        }
+        _userLocationFlow.value = location
     }
 
     fun toggle3dMode() {
@@ -1542,6 +1573,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         private const val MIN_BUS_ANIMATION_ZOOM = 12.5
 
         private val sharedBusGeoJsonBuilder = StringBuilder(262_144)
+        private val sharedHighlightedGeoJsonBuilder = StringBuilder(16_384)
 
         // Feature properties for Buses (minimal set for MapLibre symbol layers & click hit-testing)
         const val PROP_BUS_ID = "busId"
@@ -1645,7 +1677,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        private fun buildBusesGeoJsonFromSnapshot(
+        private fun buildSplitBusesGeoJsonFromSnapshot(
             buses: List<BusInfo>,
             tracks: Map<String, BusPoseTrack>,
             selectedBusId: String?,
@@ -1654,31 +1686,36 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             pinnedBusIds: Set<String>,
             onlySelectedLine: Boolean = false,
             viewport: CameraViewport? = null,
-        ): String {
-            if (buses.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON
+        ): Pair<String, String> {
+            if (buses.isEmpty()) {
+                return EMPTY_FEATURE_COLLECTION_JSON to EMPTY_FEATURE_COLLECTION_JSON
+            }
             synchronized(sharedBusGeoJsonBuilder) {
-                val sb = sharedBusGeoJsonBuilder
-                sb.setLength(0)
-                sb.append("""{"type":"FeatureCollection","features":[""")
-                var hasWritten = false
+                val otherSb = sharedBusGeoJsonBuilder
+                val highSb = sharedHighlightedGeoJsonBuilder
+                otherSb.setLength(0)
+                highSb.setLength(0)
+                otherSb.append("""{"type":"FeatureCollection","features":[""")
+                highSb.append("""{"type":"FeatureCollection","features":[""")
+
+                var hasOther = false
+                var hasHigh = false
+
                 for (i in buses.indices) {
                     val bus = buses[i]
                     val isSelected = bus.busId == selectedBusId
                     val isFollowed = bus.busId == followingBusId
                     val isPinned = pinnedBusIds.contains(bus.busId)
                     val isSameLine = selectedLineKey != null && bus.lineKey == selectedLineKey
-                    if (onlySelectedLine && !isSelected && !isSameLine) {
+
+                    if (onlySelectedLine && !isSelected && !isSameLine && !isPinned) {
                         continue
                     }
+
                     val track = tracks[bus.busId]
                     val lon = track?.currentLon ?: bus.longitude
                     val lat = track?.currentLat ?: bus.latitude
                     val azimuth = track?.currentAzimuth ?: bus.azimuth
-
-                    val alwaysInclude = isSelected || isFollowed || isPinned || isSameLine
-                    if (!alwaysInclude && viewport != null && !viewport.containsWithOverscan(lat, lon)) {
-                        continue
-                    }
 
                     val tier = when {
                         isSelected -> TIER_SELECTED
@@ -1687,12 +1724,28 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                         else -> TIER_OTHER
                     }
 
-                    if (hasWritten) sb.append(',')
-                    hasWritten = true
-                    appendBusFeatureJson(sb, bus, lon, lat, azimuth, tier)
+                    if (tier == TIER_OTHER) {
+                        if (!isFollowed && viewport != null && !viewport.containsWithOverscan(
+                                lat,
+                                lon
+                            )
+                        ) {
+                            continue
+                        }
+                        if (hasOther) otherSb.append(',')
+                        hasOther = true
+                        appendBusFeatureJson(otherSb, bus, lon, lat, azimuth, TIER_OTHER)
+                    } else {
+                        if (hasHigh) highSb.append(',')
+                        hasHigh = true
+                        appendBusFeatureJson(highSb, bus, lon, lat, azimuth, tier)
+                    }
                 }
-                sb.append("]}")
-                return sb.toString()
+                otherSb.append("]}")
+                highSb.append("]}")
+                val otherJson = if (hasOther) otherSb.toString() else EMPTY_FEATURE_COLLECTION_JSON
+                val highJson = if (hasHigh) highSb.toString() else EMPTY_FEATURE_COLLECTION_JSON
+                return otherJson to highJson
             }
         }
 

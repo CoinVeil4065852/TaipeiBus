@@ -650,7 +650,6 @@ class TaipeiBusRepository(context: Context) {
         var subRouteId = -1
         var goBack = -1
         var wkt = ""
-
         reader.beginObject()
         while (reader.hasNext()) {
             when (reader.nextName()) {
@@ -662,16 +661,12 @@ class TaipeiBusRepository(context: Context) {
             }
         }
         reader.endObject()
-
         if (routeId <= 0 || wkt.isBlank()) return null
-        val lines = parseWktLines(wkt)
-        if (lines.isEmpty()) return null
-
         return BusShapeRecord(
             routeId = routeId,
             subRouteId = subRouteId,
             goBack = goBack,
-            lines = lines,
+            wkt = wkt,
         )
     }
 

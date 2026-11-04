@@ -59,7 +59,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -125,7 +124,6 @@ import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
-import kotlin.math.abs
 import kotlin.time.Duration.Companion.seconds
 
 // Note: MapLibre's MapRenderer.setMaximumFps(fps) ignores values <= 0 (`if (maximumFps <= 0) return;`).
@@ -135,6 +133,7 @@ private const val MAP_FPS_UNCAPPED = Int.MAX_VALUE
 private const val MAP_FPS_IDLE_THROTTLED = 10
 
 private const val SOURCE_BUSES = "taipei-buses-source"
+private const val SOURCE_BUSES_HIGHLIGHTED = "taipei-buses-highlighted-source"
 private const val SOURCE_ROUTE_LINE = "taipei-selected-route-line-source"
 private const val SOURCE_ROUTE_STOPS = "taipei-selected-route-stops-source"
 private const val SOURCE_YOUBIKE = "taipei-youbike-source"
@@ -228,14 +227,9 @@ private class MapRenderLoopController {
 
     fun syncFps() {
         val view = mapView ?: return
-        val targetFps = if (isTouchActive || isCameraMoving || isBusAnimating) {
-            MAP_FPS_UNCAPPED
-        } else {
-            MAP_FPS_IDLE_THROTTLED
-        }
-        if (lastAppliedFps != targetFps) {
-            lastAppliedFps = targetFps
-            view.setMaximumFps(targetFps)
+        if (lastAppliedFps != MAP_FPS_UNCAPPED) {
+            lastAppliedFps = MAP_FPS_UNCAPPED
+            view.setMaximumFps(MAP_FPS_UNCAPPED)
         }
     }
 }
@@ -316,7 +310,8 @@ fun BusMapScreen(
     var styleReadyVersion by remember { mutableIntStateOf(0) }
     val styleReady = styleReadyVersion > 0
     var appliedStyleVersion by remember { mutableIntStateOf(-1) }
-    var currentCameraZoom by remember { mutableDoubleStateOf(14.5) }
+    var isZoomBelowYouBikeThreshold by remember { mutableStateOf(false) }
+    val currentIsBusEnabled by rememberUpdatedState(uiState.isBusEnabled)
     val currentOnSelectBus by rememberUpdatedState(viewModel::selectBusById)
     val currentOnSelectStop by rememberUpdatedState(viewModel::selectStop)
     val currentOnSelectRouteLine by rememberUpdatedState(viewModel::selectActiveRouteLine)
@@ -381,6 +376,8 @@ fun BusMapScreen(
             // Re-populate current GeoJSON data immediately after a style reload
             loadedStyle.getSourceAs<GeoJsonSource>(SOURCE_BUSES)
                 ?.setGeoJson(viewModel.busesGeoJsonFlow.value)
+            loadedStyle.getSourceAs<GeoJsonSource>(SOURCE_BUSES_HIGHLIGHTED)
+                ?.setGeoJson(viewModel.highlightedBusesGeoJsonFlow.value)
             loadedStyle.getSourceAs<GeoJsonSource>(SOURCE_ROUTE_LINE)
                 ?.setGeoJson(viewModel.routeLineGeoJsonFlow.value)
             loadedStyle.getSourceAs<GeoJsonSource>(SOURCE_ROUTE_STOPS)
@@ -536,6 +533,14 @@ fun BusMapScreen(
 
     LaunchedEffect(styleReadyVersion) {
         if (!styleReady) return@LaunchedEffect
+        viewModel.highlightedBusesGeoJsonFlow.collect { json ->
+            val style = mapLibreMap?.style ?: return@collect
+            style.getSourceAs<GeoJsonSource>(SOURCE_BUSES_HIGHLIGHTED)?.setGeoJson(json)
+        }
+    }
+
+    LaunchedEffect(styleReadyVersion) {
+        if (!styleReady) return@LaunchedEffect
         viewModel.routeLineGeoJsonFlow.collect { json ->
             val style = mapLibreMap?.style ?: return@collect
             style.getSourceAs<GeoJsonSource>(SOURCE_ROUTE_LINE)?.setGeoJson(json)
@@ -613,22 +618,23 @@ fun BusMapScreen(
     }
 
     // Follow user's current location when enabled
-    LaunchedEffect(styleReadyVersion, uiState.isFollowingUser, uiState.userLocation) {
+    LaunchedEffect(styleReadyVersion, uiState.isFollowingUser) {
         if (!styleReady || !uiState.isFollowingUser) return@LaunchedEffect
         val map = mapLibreMap ?: return@LaunchedEffect
-        val userLoc = uiState.userLocation ?: return@LaunchedEffect
-
-        val currentPos = map.cameraPosition
-        val targetZoom = currentPos.zoom.coerceAtLeast(15.6)
-        map.animateCamera(
-            CameraUpdateFactory.newCameraPosition(
-                CameraPosition.Builder(currentPos)
-                    .target(LatLng(userLoc.latitude, userLoc.longitude))
-                    .zoom(targetZoom)
-                    .build(),
-            ),
-            450,
-        )
+        viewModel.userLocationFlow.collect { userLoc ->
+            if (userLoc == null) return@collect
+            val currentPos = map.cameraPosition
+            val targetZoom = currentPos.zoom.coerceAtLeast(15.6)
+            map.animateCamera(
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder(currentPos)
+                        .target(LatLng(userLoc.latitude, userLoc.longitude))
+                        .zoom(targetZoom)
+                        .build(),
+                ),
+                450,
+            )
+        }
     }
 
     // Center camera on selected bus stop when clicked from map or bottom list
@@ -697,13 +703,10 @@ fun BusMapScreen(
                 if (mapLibreMap == null) {
                     view.getMapAsync { map ->
                         mapLibreMap = map
-                        currentCameraZoom = map.cameraPosition.zoom
+                        isZoomBelowYouBikeThreshold = map.cameraPosition.zoom < 13.8
                         syncCameraViewportToViewModel(map, viewModel)
 
                         var lastMoveSyncElapsedMs = 0L
-                        var lastSyncedLat = map.cameraPosition.target?.latitude ?: OfflineTileHelper.TAIPEI_MAIN_STATION_LAT
-                        var lastSyncedLon = map.cameraPosition.target?.longitude ?: OfflineTileHelper.TAIPEI_MAIN_STATION_LON
-                        var lastSyncedZoom = map.cameraPosition.zoom
 
                         map.addOnCameraMoveStartedListener { reason ->
                             renderLoopController.onCameraMoveStarted()
@@ -714,32 +717,18 @@ fun BusMapScreen(
 
                         map.addOnCameraMoveListener {
                             val now = SystemClock.elapsedRealtime()
-                            if (now - lastMoveSyncElapsedMs >= 120L) {
-                                val pos = map.cameraPosition
-                                val target = pos.target
-                                if (target != null) {
-                                    val movedEnough = abs(target.latitude - lastSyncedLat) > 0.004 ||
-                                        abs(target.longitude - lastSyncedLon) > 0.004 ||
-                                        abs(pos.zoom - lastSyncedZoom) > 0.25
-                                    if (movedEnough) {
-                                        lastMoveSyncElapsedMs = now
-                                        lastSyncedLat = target.latitude
-                                        lastSyncedLon = target.longitude
-                                        lastSyncedZoom = pos.zoom
-                                        syncCameraViewportToViewModel(map, viewModel)
-                                    }
-                                }
+                            if (now - lastMoveSyncElapsedMs >= 250L) {
+                                lastMoveSyncElapsedMs = now
+                                syncCameraViewportToViewModel(map, viewModel)
                             }
                         }
 
                         map.addOnCameraIdleListener {
                             val pos = map.cameraPosition
-                            currentCameraZoom = pos.zoom
-                            pos.target?.let {
-                                lastSyncedLat = it.latitude
-                                lastSyncedLon = it.longitude
+                            val belowThreshold = pos.zoom < 13.8
+                            if (isZoomBelowYouBikeThreshold != belowThreshold) {
+                                isZoomBelowYouBikeThreshold = belowThreshold
                             }
-                            lastSyncedZoom = pos.zoom
                             syncCameraViewportToViewModel(map, viewModel)
                             renderLoopController.onCameraIdle()
                         }
@@ -755,7 +744,7 @@ fun BusMapScreen(
                             )
 
                             // 1. Check if a bus was tapped (only when bus feature is enabled)
-                            val busFeatures = if (uiState.isBusEnabled) {
+                            val busFeatures = if (currentIsBusEnabled) {
                                 map.queryRenderedFeatures(
                                     hitBox,
                                     *ALL_BUS_CLICK_LAYERS,
@@ -874,7 +863,7 @@ fun BusMapScreen(
                 .align(Alignment.TopStart)
                 .padding(top = statusBarTop + 62.dp, start = 12.dp, end = 12.dp),
         ) {
-            if (uiState.isYouBikeEnabled && currentCameraZoom < 14.0) {
+            if (uiState.isYouBikeEnabled && isZoomBelowYouBikeThreshold) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
@@ -2257,7 +2246,11 @@ private fun StopVerticalTimelineItem(
                         .background(nodeColor, CircleShape)
                         .then(
                             if (isSelected) {
-                                Modifier.border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                Modifier.border(
+                                    2.dp,
+                                    MaterialTheme.colorScheme.surface,
+                                    CircleShape
+                                )
                             } else {
                                 Modifier
                             },
@@ -2354,13 +2347,24 @@ private fun syncCameraViewportToViewModel(
     viewModel: BusMapViewModel,
 ) {
     runCatching {
+        val pos = map.cameraPosition
+        val target = pos.target ?: return
+        val zoom = pos.zoom
         val bounds = map.projection.visibleRegion.latLngBounds
-        val zoom = map.cameraPosition.zoom
+
+        val scale = Math.pow(2.0, 14.5 - zoom.coerceIn(10.0, 18.0))
+        val maxHalfSpan = (0.036 * scale).coerceIn(0.005, 0.35)
+
+        val minLat = bounds.latitudeSouth.coerceAtLeast(target.latitude - maxHalfSpan)
+        val maxLat = bounds.latitudeNorth.coerceAtMost(target.latitude + maxHalfSpan)
+        val minLon = bounds.longitudeWest.coerceAtLeast(target.longitude - maxHalfSpan)
+        val maxLon = bounds.longitudeEast.coerceAtMost(target.longitude + maxHalfSpan)
+
         viewModel.updateCameraViewport(
-            minLat = bounds.latitudeSouth,
-            maxLat = bounds.latitudeNorth,
-            minLon = bounds.longitudeWest,
-            maxLon = bounds.longitudeEast,
+            minLat = minLat,
+            maxLat = maxLat,
+            minLon = minLon,
+            maxLon = maxLon,
             zoom = zoom,
         )
     }
@@ -2513,18 +2517,23 @@ private fun setupTransitSourcesAndLayers(
         BusMarkerBitmaps.createStationIcon(context, selected = true),
     )
 
-    val noClusterOptions = GeoJsonOptions().withCluster(false).withMaxZoom(16)
+    val busSourceOptions = GeoJsonOptions().withCluster(false).withMaxZoom(15)
+    val stationSourceOptions = GeoJsonOptions().withCluster(false).withMaxZoom(14)
+
     if (style.getSource(SOURCE_BUSES) == null) {
-        style.addSource(GeoJsonSource(SOURCE_BUSES, noClusterOptions))
+        style.addSource(GeoJsonSource(SOURCE_BUSES, busSourceOptions))
+    }
+    if (style.getSource(SOURCE_BUSES_HIGHLIGHTED) == null) {
+        style.addSource(GeoJsonSource(SOURCE_BUSES_HIGHLIGHTED, busSourceOptions))
     }
     if (style.getSource(SOURCE_ROUTE_LINE) == null) {
         style.addSource(GeoJsonSource(SOURCE_ROUTE_LINE))
     }
     if (style.getSource(SOURCE_ROUTE_STOPS) == null) {
-        style.addSource(GeoJsonSource(SOURCE_ROUTE_STOPS, noClusterOptions))
+        style.addSource(GeoJsonSource(SOURCE_ROUTE_STOPS, stationSourceOptions))
     }
     if (style.getSource(SOURCE_YOUBIKE) == null) {
-        style.addSource(GeoJsonSource(SOURCE_YOUBIKE, noClusterOptions))
+        style.addSource(GeoJsonSource(SOURCE_YOUBIKE, stationSourceOptions))
     }
 
     val labelHaloColor = if (isDarkTheme) "#111722" else "#FFFFFF"
@@ -2553,12 +2562,6 @@ private fun setupTransitSourcesAndLayers(
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
         )
-        otherIconLayer.setFilter(
-            Expression.eq(
-                Expression.get(BusMapViewModel.PROP_TIER),
-                Expression.literal(BusMapViewModel.TIER_OTHER),
-            ),
-        )
         style.addLayer(otherIconLayer)
     }
 
@@ -2571,7 +2574,7 @@ private fun setupTransitSourcesAndLayers(
                 Expression.interpolate(
                     Expression.linear(),
                     Expression.zoom(),
-                    Expression.stop(14.0f, 10f),
+                    Expression.stop(14.4f, 10f),
                     Expression.stop(16.5f, 12.5f),
                 ),
             ),
@@ -2583,13 +2586,7 @@ private fun setupTransitSourcesAndLayers(
             PropertyFactory.textAllowOverlap(true),
             PropertyFactory.textIgnorePlacement(true),
         )
-        otherLabelLayer.minZoom = 14.0f
-        otherLabelLayer.setFilter(
-            Expression.eq(
-                Expression.get(BusMapViewModel.PROP_TIER),
-                Expression.literal(BusMapViewModel.TIER_OTHER),
-            ),
-        )
+        otherLabelLayer.minZoom = 14.4f
         style.addLayer(otherLabelLayer)
     }
 
@@ -2603,7 +2600,7 @@ private fun setupTransitSourcesAndLayers(
                 Expression.interpolate(
                     Expression.linear(),
                     Expression.zoom(),
-                    Expression.stop(14.0f, 0.72f),
+                    Expression.stop(13.8f, 0.72f),
                     Expression.stop(15.5f, 0.88f),
                     Expression.stop(17.0f, 1.02f),
                 ),
@@ -2611,12 +2608,10 @@ private fun setupTransitSourcesAndLayers(
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
         )
-        youBikeLayer.minZoom = 14.0f
-        youBikeLayer.setFilter(
-            Expression.eq(
-                Expression.get(BusMapViewModel.PROP_YB_SELECTED),
-                Expression.literal(0),
-            ),
+        youBikeLayer.minZoom = 13.8f
+        youBikeLayer.filter = Expression.eq(
+            Expression.get(BusMapViewModel.PROP_YB_SELECTED),
+            Expression.literal(0),
         )
         style.addLayer(youBikeLayer)
     }
@@ -2630,11 +2625,10 @@ private fun setupTransitSourcesAndLayers(
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
         )
-        youBikeSelectedLayer.setFilter(
-            Expression.eq(
-                Expression.get(BusMapViewModel.PROP_YB_SELECTED),
-                Expression.literal(1),
-            ),
+        youBikeSelectedLayer.minZoom = 13.5f
+        youBikeSelectedLayer.filter = Expression.eq(
+            Expression.get(BusMapViewModel.PROP_YB_SELECTED),
+            Expression.literal(1),
         )
         style.addLayer(youBikeSelectedLayer)
     }
@@ -2702,11 +2696,9 @@ private fun setupTransitSourcesAndLayers(
             PropertyFactory.textHaloWidth(1.6f),
             PropertyFactory.textOptional(true),
         )
-        stopsLayer.setFilter(
-            Expression.eq(
-                Expression.get(BusMapViewModel.PROP_STOP_SELECTED),
-                Expression.literal(0),
-            ),
+        stopsLayer.filter = Expression.eq(
+            Expression.get(BusMapViewModel.PROP_STOP_SELECTED),
+            Expression.literal(0),
         )
         style.addLayer(stopsLayer)
     }
@@ -2729,18 +2721,17 @@ private fun setupTransitSourcesAndLayers(
             PropertyFactory.textAllowOverlap(true),
             PropertyFactory.textIgnorePlacement(true),
         )
-        selectedStopLayer.setFilter(
-            Expression.eq(
-                Expression.get(BusMapViewModel.PROP_STOP_SELECTED),
-                Expression.literal(1),
-            ),
+        selectedStopLayer.filter = Expression.eq(
+            Expression.get(BusMapViewModel.PROP_STOP_SELECTED),
+            Expression.literal(1),
         )
         style.addLayer(selectedStopLayer)
     }
 
     // 4. Topmost Foreground: Same-line buses (tier == 1), Pinned buses (tier == 2), Selected bus (tier == 3)
     if (style.getLayer(LAYER_SAMELINE_BUSES_ICON) == null) {
-        val sameLineIcon = SymbolLayer(LAYER_SAMELINE_BUSES_ICON, SOURCE_BUSES).withProperties(
+        val sameLineIcon =
+            SymbolLayer(LAYER_SAMELINE_BUSES_ICON, SOURCE_BUSES_HIGHLIGHTED).withProperties(
             PropertyFactory.visibility(busVis),
             PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_BUS_SAME_LINE),
             PropertyFactory.iconSize(
@@ -2758,17 +2749,16 @@ private fun setupTransitSourcesAndLayers(
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
         )
-        sameLineIcon.setFilter(
-            Expression.eq(
-                Expression.get(BusMapViewModel.PROP_TIER),
-                Expression.literal(BusMapViewModel.TIER_SAME_LINE),
-            ),
+        sameLineIcon.filter = Expression.eq(
+            Expression.get(BusMapViewModel.PROP_TIER),
+            Expression.literal(BusMapViewModel.TIER_SAME_LINE),
         )
         style.addLayer(sameLineIcon)
     }
 
     if (style.getLayer(LAYER_SAMELINE_BUSES_LABEL) == null) {
-        val sameLineLabel = SymbolLayer(LAYER_SAMELINE_BUSES_LABEL, SOURCE_BUSES).withProperties(
+        val sameLineLabel =
+            SymbolLayer(LAYER_SAMELINE_BUSES_LABEL, SOURCE_BUSES_HIGHLIGHTED).withProperties(
             PropertyFactory.visibility(busVis),
             PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_ROUTE_NAME)),
             PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
@@ -2781,17 +2771,16 @@ private fun setupTransitSourcesAndLayers(
             PropertyFactory.textAllowOverlap(true),
             PropertyFactory.textIgnorePlacement(true),
         )
-        sameLineLabel.setFilter(
-            Expression.eq(
-                Expression.get(BusMapViewModel.PROP_TIER),
-                Expression.literal(BusMapViewModel.TIER_SAME_LINE),
-            ),
+        sameLineLabel.filter = Expression.eq(
+            Expression.get(BusMapViewModel.PROP_TIER),
+            Expression.literal(BusMapViewModel.TIER_SAME_LINE),
         )
         style.addLayer(sameLineLabel)
     }
 
     if (style.getLayer(LAYER_PINNED_BUSES_ICON) == null) {
-        val pinnedIcon = SymbolLayer(LAYER_PINNED_BUSES_ICON, SOURCE_BUSES).withProperties(
+        val pinnedIcon =
+            SymbolLayer(LAYER_PINNED_BUSES_ICON, SOURCE_BUSES_HIGHLIGHTED).withProperties(
             PropertyFactory.visibility(busVis),
             PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_BUS_PINNED),
             PropertyFactory.iconSize(
@@ -2809,17 +2798,16 @@ private fun setupTransitSourcesAndLayers(
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
         )
-        pinnedIcon.setFilter(
-            Expression.eq(
-                Expression.get(BusMapViewModel.PROP_TIER),
-                Expression.literal(BusMapViewModel.TIER_PINNED),
-            ),
+        pinnedIcon.filter = Expression.eq(
+            Expression.get(BusMapViewModel.PROP_TIER),
+            Expression.literal(BusMapViewModel.TIER_PINNED),
         )
         style.addLayer(pinnedIcon)
     }
 
     if (style.getLayer(LAYER_PINNED_BUSES_LABEL) == null) {
-        val pinnedLabel = SymbolLayer(LAYER_PINNED_BUSES_LABEL, SOURCE_BUSES).withProperties(
+        val pinnedLabel =
+            SymbolLayer(LAYER_PINNED_BUSES_LABEL, SOURCE_BUSES_HIGHLIGHTED).withProperties(
             PropertyFactory.visibility(busVis),
             PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_ROUTE_NAME)),
             PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
@@ -2832,17 +2820,16 @@ private fun setupTransitSourcesAndLayers(
             PropertyFactory.textAllowOverlap(true),
             PropertyFactory.textIgnorePlacement(true),
         )
-        pinnedLabel.setFilter(
-            Expression.eq(
-                Expression.get(BusMapViewModel.PROP_TIER),
-                Expression.literal(BusMapViewModel.TIER_PINNED),
-            ),
+        pinnedLabel.filter = Expression.eq(
+            Expression.get(BusMapViewModel.PROP_TIER),
+            Expression.literal(BusMapViewModel.TIER_PINNED),
         )
         style.addLayer(pinnedLabel)
     }
 
     if (style.getLayer(LAYER_SELECTED_BUS_ICON) == null) {
-        val selectedIcon = SymbolLayer(LAYER_SELECTED_BUS_ICON, SOURCE_BUSES).withProperties(
+        val selectedIcon =
+            SymbolLayer(LAYER_SELECTED_BUS_ICON, SOURCE_BUSES_HIGHLIGHTED).withProperties(
             PropertyFactory.visibility(busVis),
             PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_BUS_SELECTED),
             PropertyFactory.iconSize(
@@ -2860,17 +2847,16 @@ private fun setupTransitSourcesAndLayers(
             PropertyFactory.iconAllowOverlap(true),
             PropertyFactory.iconIgnorePlacement(true),
         )
-        selectedIcon.setFilter(
-            Expression.eq(
-                Expression.get(BusMapViewModel.PROP_TIER),
-                Expression.literal(BusMapViewModel.TIER_SELECTED),
-            ),
+        selectedIcon.filter = Expression.eq(
+            Expression.get(BusMapViewModel.PROP_TIER),
+            Expression.literal(BusMapViewModel.TIER_SELECTED),
         )
         style.addLayer(selectedIcon)
     }
 
     if (style.getLayer(LAYER_SELECTED_BUS_LABEL) == null) {
-        val selectedLabel = SymbolLayer(LAYER_SELECTED_BUS_LABEL, SOURCE_BUSES).withProperties(
+        val selectedLabel =
+            SymbolLayer(LAYER_SELECTED_BUS_LABEL, SOURCE_BUSES_HIGHLIGHTED).withProperties(
             PropertyFactory.visibility(busVis),
             PropertyFactory.textField(Expression.get(BusMapViewModel.PROP_ROUTE_NAME)),
             PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
@@ -2883,11 +2869,9 @@ private fun setupTransitSourcesAndLayers(
             PropertyFactory.textAllowOverlap(true),
             PropertyFactory.textIgnorePlacement(true),
         )
-        selectedLabel.setFilter(
-            Expression.eq(
-                Expression.get(BusMapViewModel.PROP_TIER),
-                Expression.literal(BusMapViewModel.TIER_SELECTED),
-            ),
+        selectedLabel.filter = Expression.eq(
+            Expression.get(BusMapViewModel.PROP_TIER),
+            Expression.literal(BusMapViewModel.TIER_SELECTED),
         )
         style.addLayer(selectedLabel)
     }
