@@ -8,7 +8,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.slideInVertically
@@ -650,6 +649,7 @@ fun BusMapScreen(
                     is MapSelectionState.YouBikeSelected -> "youbike"
                 }
             },
+            contentAlignment = Alignment.BottomCenter,
             transitionSpec = {
                 val enter = slideInVertically(
                     animationSpec = spring(
@@ -667,7 +667,7 @@ fun BusMapScreen(
                     targetOffsetY = { it },
                 )
 
-                (enter togetherWith exit).using(SizeTransform(clip = false))
+                (enter togetherWith exit).using(sizeTransform = null)
             },
             label = "bottomDrawerTransition",
             modifier = Modifier
