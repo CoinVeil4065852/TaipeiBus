@@ -48,7 +48,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,8 +57,8 @@ import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusLineSearchResult
 import com.example.taipeibus.data.BusSearchResults
 import com.example.taipeibus.data.SearchFilterTab
+import com.example.taipeibus.ui.bus.TaiwanBusLicensePlateBadge
 import com.example.taipeibus.ui.theme.BusBadgeOrange
-import com.example.taipeibus.ui.theme.BusPrimaryBlue
 import com.example.taipeibus.ui.theme.PinnedPurple
 import com.example.taipeibus.ui.theme.PinnedPurpleIconDark
 import com.example.taipeibus.ui.theme.PinnedPurpleIconLight
@@ -84,6 +83,7 @@ fun BusSearchOverlay(
     onSelectTab: (SearchFilterTab) -> Unit,
     onSelectBusLine: (line: BusLineSearchResult, preferredGoBack: String?) -> Unit,
     onSelectLicensePlate: (busId: String) -> Unit,
+    onTogglePinLine: (lineKey: String) -> Unit,
     onTogglePinBus: (busId: String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -224,7 +224,7 @@ fun BusSearchOverlay(
                     Text(
                         text = stringResource(
                             R.string.search_online_bus_count,
-                            totalLiveBusesCount
+                            totalLiveBusesCount,
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -283,7 +283,7 @@ fun BusSearchOverlay(
                                 } else {
                                     stringResource(
                                         R.string.search_section_lines_count,
-                                        results.lines.size
+                                        results.lines.size,
                                     )
                                 },
                                 style = MaterialTheme.typography.labelLarge,
@@ -304,6 +304,7 @@ fun BusSearchOverlay(
                                     keyboardController?.hide()
                                     onSelectBusLine(line, goBack)
                                 },
+                                onTogglePinLine = { onTogglePinLine(line.lineKey) },
                             )
                         }
                     }
@@ -319,7 +320,7 @@ fun BusSearchOverlay(
                                 } else {
                                     stringResource(
                                         R.string.search_section_plates_count,
-                                        results.buses.size
+                                        results.buses.size,
                                     )
                                 },
                                 style = MaterialTheme.typography.labelLarge,
@@ -355,8 +356,10 @@ fun BusSearchOverlay(
 private fun BusLineSearchResultCard(
     line: BusLineSearchResult,
     onSelectLine: (preferredGoBack: String?) -> Unit,
+    onTogglePinLine: () -> Unit,
 ) {
     val isActive = line.activeBusCount > 0
+    val isPinned = line.isLinePinned || line.pinnedCount > 0
     val isDark = isAppInDarkTheme()
     val activeGreenText = if (isDark) YouBikeGreenDark else YouBikeGreenLight
     val endpoints = line.endpointsLabel()
@@ -375,7 +378,7 @@ private fun BusLineSearchResultCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 11.dp),
+                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -384,14 +387,14 @@ private fun BusLineSearchResultCard(
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = when {
-                        line.pinnedCount > 0 -> PinnedPurple
+                        isPinned -> PinnedPurple
                         isActive -> BusBadgeOrange
                         else -> MaterialTheme.colorScheme.surfaceVariant
                     },
                 ) {
                     Text(
                         text = line.routeName,
-                        color = if (isActive || line.pinnedCount > 0) {
+                        color = if (isActive || isPinned) {
                             Color.White
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -424,7 +427,7 @@ private fun BusLineSearchResultCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
 
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -455,10 +458,25 @@ private fun BusLineSearchResultCard(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
+
+                IconButton(onClick = onTogglePinLine) {
+                    Icon(
+                        imageVector = if (line.isLinePinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
+                        contentDescription = stringResource(
+                            if (line.isLinePinned) R.string.cd_unpin_line else R.string.cd_pin_line,
+                        ),
+                        tint = if (line.isLinePinned) {
+                            if (isDark) PinnedPurpleIconDark else PinnedPurpleIconLight
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
             }
 
             if ((line.goCount > 0 && line.backCount > 0) || !isActive) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 val goBase = if (line.destinationZh.isNotBlank()) {
                     stringResource(R.string.bus_direction_to_compact, line.destinationZh)
                 } else {
@@ -473,6 +491,7 @@ private fun BusLineSearchResultCard(
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(end = 8.dp),
                 ) {
                     val goLabel = if (line.goCount > 0) "$goBase (${line.goCount})" else goBase
                     val backLabel =
@@ -542,30 +561,7 @@ private fun LicensePlateSearchResultCard(
                 .fillMaxWidth()
                 .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
         ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = if (isPinned) PinnedPurple else BusPrimaryBlue,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                ) {
-                    Icon(
-                        imageVector = AppIcons.DirectionsBus,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = bus.busId,
-                        color = Color.White,
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
-                }
-            }
+            TaiwanBusLicensePlateBadge(plateNumber = bus.busId)
 
             Spacer(modifier = Modifier.width(10.dp))
 

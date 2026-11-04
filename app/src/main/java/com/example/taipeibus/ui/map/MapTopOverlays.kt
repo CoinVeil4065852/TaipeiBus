@@ -178,17 +178,18 @@ private fun MapOverlayIconButton(
 
 @Composable
 fun MapTopBannersColumn(
-    isYouBikeEnabled: Boolean,
-    isZoomBelowYouBikeThreshold: Boolean,
-    youBikeStationCount: Int,
     isFilteringSelectedLineOnly: Boolean,
     activeRouteName: String?,
     sameLineBusCount: Int,
-    isBusEnabled: Boolean,
+    pinnedLineKeys: Set<String>,
+    pinnedLineNames: Map<String, String>,
+    activeLineKey: String?,
     pinnedBusIds: Set<String>,
     busesById: Map<String, BusInfo>,
     selectedBusId: String?,
     onDisableFilterSelectedLineOnly: () -> Unit,
+    onSelectPinnedLine: (String) -> Unit,
+    onUnpinLine: (String) -> Unit,
     onSelectPinnedBus: (String) -> Unit,
     onUnpinBus: (String) -> Unit,
     onClearAllPinned: () -> Unit,
@@ -199,38 +200,6 @@ fun MapTopBannersColumn(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier,
     ) {
-        if (isYouBikeEnabled && isZoomBelowYouBikeThreshold) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                tonalElevation = 4.dp,
-                shadowElevation = 4.dp,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Icon(
-                        imageVector = AppIcons.PedalBike,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(
-                            R.string.banner_youbike_zoom_hint,
-                            youBikeStationCount
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
-        }
-
         if (isFilteringSelectedLineOnly && !activeRouteName.isNullOrBlank()) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -247,7 +216,7 @@ fun MapTopBannersColumn(
                         start = 12.dp,
                         end = 8.dp,
                         top = 5.dp,
-                        bottom = 5.dp
+                        bottom = 5.dp,
                     ),
                 ) {
                     Icon(
@@ -278,11 +247,16 @@ fun MapTopBannersColumn(
             }
         }
 
-        if (isBusEnabled && pinnedBusIds.isNotEmpty()) {
-            PinnedBusesRow(
+        if (pinnedLineKeys.isNotEmpty() || pinnedBusIds.isNotEmpty()) {
+            PinnedItemsRow(
+                pinnedLineKeys = pinnedLineKeys,
+                pinnedLineNames = pinnedLineNames,
+                activeLineKey = activeLineKey,
                 pinnedBusIds = pinnedBusIds,
                 busesById = busesById,
                 selectedBusId = selectedBusId,
+                onSelectPinnedLine = onSelectPinnedLine,
+                onUnpinLine = onUnpinLine,
                 onSelectPinnedBus = onSelectPinnedBus,
                 onUnpinBus = onUnpinBus,
                 onClearAllPinned = onClearAllPinned,
@@ -292,10 +266,15 @@ fun MapTopBannersColumn(
 }
 
 @Composable
-fun PinnedBusesRow(
+fun PinnedItemsRow(
+    pinnedLineKeys: Set<String>,
+    pinnedLineNames: Map<String, String>,
+    activeLineKey: String?,
     pinnedBusIds: Set<String>,
     busesById: Map<String, BusInfo>,
     selectedBusId: String?,
+    onSelectPinnedLine: (String) -> Unit,
+    onUnpinLine: (String) -> Unit,
     onSelectPinnedBus: (String) -> Unit,
     onUnpinBus: (String) -> Unit,
     onClearAllPinned: () -> Unit,
@@ -306,6 +285,62 @@ fun PinnedBusesRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.horizontalScroll(rememberScrollState()),
     ) {
+        pinnedLineKeys.forEach { lineKey ->
+            val routeName = pinnedLineNames[lineKey] ?: lineKey
+            val isSelected = lineKey == activeLineKey && selectedBusId == null
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (isSelected) BusSelectedDeepOrange else PinnedPurple,
+                contentColor = Color.White,
+                shadowElevation = 5.dp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { onSelectPinnedLine(lineKey) },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(
+                        start = 10.dp,
+                        end = 6.dp,
+                        top = 5.dp,
+                        bottom = 5.dp,
+                    ),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.PushPin,
+                        contentDescription = null,
+                        tint = PinnedAccentYellow,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.pinned_line_chip_label, routeName),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .clickable { onUnpinLine(lineKey) },
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Close,
+                            contentDescription = stringResource(
+                                R.string.cd_unpin_line_name,
+                                routeName,
+                            ),
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         pinnedBusIds.forEach { busId ->
             val bus = busesById[busId]
             val isSelected = busId == selectedBusId
@@ -324,7 +359,7 @@ fun PinnedBusesRow(
                         start = 10.dp,
                         end = 6.dp,
                         top = 5.dp,
-                        bottom = 5.dp
+                        bottom = 5.dp,
                     ),
                 ) {
                     Icon(
@@ -363,7 +398,7 @@ fun PinnedBusesRow(
             }
         }
 
-        if (pinnedBusIds.size > 1) {
+        if (pinnedLineKeys.size + pinnedBusIds.size > 1) {
             FilledIconButton(
                 onClick = onClearAllPinned,
                 colors = IconButtonDefaults.filledIconButtonColors(

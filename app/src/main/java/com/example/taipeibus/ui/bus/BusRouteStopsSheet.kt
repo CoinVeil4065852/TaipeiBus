@@ -3,11 +3,14 @@ package com.example.taipeibus.ui.bus
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -32,6 +36,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +53,7 @@ import com.example.taipeibus.data.SelectedBusRouteOverlay
 import com.example.taipeibus.data.StopEtaInfo
 import com.example.taipeibus.ui.AppIcons
 import com.example.taipeibus.ui.components.BaseMapBottomDrawer
+import com.example.taipeibus.ui.components.MapBottomDrawerDetent
 import com.example.taipeibus.ui.theme.BusBadgeOrange
 import com.example.taipeibus.ui.theme.BusFilterOrange
 import com.example.taipeibus.ui.theme.BusSameLineAmberBg
@@ -59,6 +66,8 @@ import com.example.taipeibus.ui.theme.EtaMinutesBgLight
 import com.example.taipeibus.ui.theme.EtaMinutesTextDark
 import com.example.taipeibus.ui.theme.EtaMinutesTextLight
 import com.example.taipeibus.ui.theme.EtaSoonOrange
+import com.example.taipeibus.ui.theme.PinnedAccentYellow
+import com.example.taipeibus.ui.theme.PinnedPurple
 import com.example.taipeibus.ui.theme.isAppInDarkTheme
 import com.example.taipeibus.ui.util.displayText
 import com.example.taipeibus.ui.util.endpointsLabel
@@ -69,10 +78,12 @@ fun BusLineDrawer(
     allRoutes: List<BusRouteMeta>,
     sameLineBusCount: Int,
     isFilteringSelectedLineOnly: Boolean,
+    isLinePinned: Boolean,
     stopEtas: Map<Int, StopEtaInfo>,
     selectedStopId: Int?,
     isRouteLoading: Boolean,
     onToggleFilterSelectedLineOnly: () -> Unit,
+    onTogglePinLine: () -> Unit,
     onSelectDirection: (String) -> Unit,
     onSelectStop: (BusStop) -> Unit,
     onFitRoute: () -> Unit,
@@ -120,62 +131,54 @@ fun BusLineDrawer(
     BaseMapBottomDrawer(
         onDismiss = onDismiss,
         expandable = true,
+        initialDetent = MapBottomDrawerDetent.FOUR_STOPS,
+        fourStopsSectionHeight = 250.dp,
+        headerFixedReserveHeight = 148.dp,
+        autoExpandTriggerKey = selectedStopId,
         elevation = 16.dp,
         modifier = modifier,
         leadingBadge = {
-            Surface(
-                color = BusBadgeOrange,
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Text(
-                    text = headerRouteName,
-                    color = Color.White,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
+            RouteNameBadge(
+                routeName = headerRouteName,
+                containerColor = if (isLinePinned) PinnedPurple else BusBadgeOrange,
+            )
         },
         titleContent = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = if (isGoSelected) goTabName else backTabName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-
-                if (sameLineBusCount > 0) {
-                    Surface(
-                        color = BusSameLineAmberBg.copy(alpha = 0.20f),
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.same_line_bus_count, sameLineBusCount),
-                            color = if (isAppInDarkTheme()) BusSameLineAmberDarkText else BusFilterOrange,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
+            Text(
+                text = if (isGoSelected) goTabName else backTabName,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
 
             val endpoints = matchingRouteMeta?.endpointsLabel() ?: effectiveBus.endpointsLabel()
             if (endpoints.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = endpoints,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+
+            if (sameLineBusCount > 0) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    color = BusSameLineAmberBg.copy(alpha = 0.20f),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.same_line_bus_count, sameLineBusCount),
+                        color = if (isAppInDarkTheme()) BusSameLineAmberDarkText else BusFilterOrange,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
             }
         },
         trailingActions = {
@@ -209,6 +212,31 @@ fun BusLineDrawer(
             }
 
             FilledIconButton(
+                onClick = onTogglePinLine,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = if (isLinePinned) {
+                        PinnedPurple
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = if (isLinePinned) {
+                        PinnedAccentYellow
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                ),
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = if (isLinePinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
+                    contentDescription = stringResource(
+                        if (isLinePinned) R.string.cd_unpin_line else R.string.cd_pin_line,
+                    ),
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+
+            FilledIconButton(
                 onClick = onFitRoute,
                 colors = IconButtonDefaults.filledIconButtonColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -223,29 +251,117 @@ fun BusLineDrawer(
                 )
             }
         },
+        expandableSection = { sectionHeight, _ ->
+            if (sectionHeight > 1.dp) {
+                ExpandableRouteStopsListSection(
+                    stops = routeSelection.stops,
+                    stopEtas = stopEtas,
+                    selectedStopId = selectedStopId,
+                    isRouteLoading = isRouteLoading,
+                    stopsListState = stopsListState,
+                    onSelectStop = onSelectStop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(sectionHeight)
+                        .clipToBounds(),
+                )
+            }
+        },
     ) {
-        // Direction Tabs
-        Row(
+        // Direction Tabs remain visible in all 3 states (COLLAPSED, FOUR_STOPS, EXPANDED)
+        RouteDirectionTabs(
+            goTabName = goTabName,
+            backTabName = backTabName,
+            isGoSelected = isGoSelected,
+            onSelectDirection = onSelectDirection,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            DirectionTabButton(
-                text = goTabName,
-                isSelected = isGoSelected,
-                onClick = { onSelectDirection("0") },
-                modifier = Modifier.weight(1f),
-            )
-            DirectionTabButton(
-                text = backTabName,
-                isSelected = !isGoSelected,
-                onClick = { onSelectDirection("1") },
-                modifier = Modifier.weight(1f),
-            )
-        }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+}
 
-        // Subtitle & Status
+/**
+ * Adaptive route name badge that scales font size and allows clean wrapping for long route names
+ * (e.g. "市民小巴12", "內科通勤專車21").
+ */
+@Composable
+fun RouteNameBadge(
+    routeName: String,
+    containerColor: Color,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val fontSize = when {
+        routeName.length >= 8 -> 13.sp
+        routeName.length >= 5 -> 16.sp
+        else -> 20.sp
+    }
+    val lineHeight = when {
+        routeName.length >= 8 -> 16.sp
+        routeName.length >= 5 -> 19.sp
+        else -> 24.sp
+    }
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+            .widthIn(min = 52.dp, max = 116.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+    ) {
+        Text(
+            text = routeName,
+            color = Color.White,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            fontWeight = FontWeight.ExtraBold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+        )
+    }
+}
+
+@Composable
+fun RouteDirectionTabs(
+    goTabName: String,
+    backTabName: String,
+    isGoSelected: Boolean,
+    onSelectDirection: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        DirectionTabButton(
+            text = goTabName,
+            isSelected = isGoSelected,
+            onClick = { onSelectDirection("0") },
+            modifier = Modifier.weight(1f),
+        )
+        DirectionTabButton(
+            text = backTabName,
+            isSelected = !isGoSelected,
+            onClick = { onSelectDirection("1") },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+fun ExpandableRouteStopsListSection(
+    stops: List<BusStop>,
+    stopEtas: Map<Int, StopEtaInfo>,
+    selectedStopId: Int?,
+    isRouteLoading: Boolean,
+    stopsListState: LazyListState,
+    onSelectStop: (BusStop) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -254,7 +370,7 @@ fun BusLineDrawer(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = stringResource(R.string.route_stops_header_count, routeSelection.stops.size),
+                text = stringResource(R.string.route_stops_header_count, stops.size),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold,
@@ -281,12 +397,10 @@ fun BusLineDrawer(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
         )
 
-        // Vertical Stops Timeline List
-        if (routeSelection.stops.isEmpty()) {
+        if (stops.isEmpty()) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                    .fillMaxSize()
                     .padding(16.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -301,13 +415,11 @@ fun BusLineDrawer(
         } else {
             LazyColumn(
                 state = stopsListState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             ) {
                 itemsIndexed(
-                    items = routeSelection.stops,
+                    items = stops,
                     key = { _, stop -> "${stop.id}_${stop.seqNo}" },
                     contentType = { _, _ -> "vertical_route_stop" },
                 ) { index, stop ->
@@ -316,7 +428,7 @@ fun BusLineDrawer(
                         etaInfo = stopEtas[stop.id],
                         isSelected = stop.id == selectedStopId,
                         isFirst = index == 0,
-                        isLast = index == routeSelection.stops.lastIndex,
+                        isLast = index == stops.lastIndex,
                         onClick = { onSelectStop(stop) },
                     )
                 }

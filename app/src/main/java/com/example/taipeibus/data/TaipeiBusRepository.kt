@@ -252,13 +252,13 @@ class TaipeiBusRepository(context: Context) {
         val meta = routesById?.get(mainRouteId)
             ?: routesByPathAttr?.get(mainRouteId)
             ?: return@withContext null
-        val (directionalStops, routeLines) = resolveStopsAndRouteLines(
+        val resolved = resolveStopsAndRouteLines(
             mainRouteId = meta.id,
             pathAttrId = meta.pathAttributeId,
             goBack = preferredGoBack,
         )
-        val anchorStop = directionalStops.firstOrNull()
-        val anchorPoint = routeLines.firstOrNull()?.firstOrNull()
+        val anchorStop = resolved.stops.firstOrNull()
+        val anchorPoint = resolved.routeLines.firstOrNull()?.firstOrNull()
         val lon = anchorStop?.longitude ?: anchorPoint?.longitude() ?: 121.5175
         val lat = anchorStop?.latitude ?: anchorPoint?.latitude() ?: 25.0462
 
@@ -285,8 +285,10 @@ class TaipeiBusRepository(context: Context) {
         )
         SelectedBusRouteOverlay(
             bus = syntheticBus,
-            routeLines = routeLines,
-            stops = directionalStops,
+            routeLines = resolved.routeLines,
+            stops = resolved.stops,
+            oppositeRouteLines = resolved.oppositeRouteLines,
+            oppositeStops = resolved.oppositeStops,
         )
     }
 
@@ -296,7 +298,7 @@ class TaipeiBusRepository(context: Context) {
         val mainRouteId = bus.mainRouteId
             ?: rawIdInt?.let { routesByPathAttr?.get(it)?.id ?: routesById?.get(it)?.id }
         val pathAttrId = bus.pathAttributeId ?: rawIdInt
-        val (directionalStops, routeLines) = resolveStopsAndRouteLines(
+        val resolved = resolveStopsAndRouteLines(
             mainRouteId = mainRouteId,
             pathAttrId = pathAttrId,
             goBack = bus.goBack,
@@ -304,16 +306,25 @@ class TaipeiBusRepository(context: Context) {
 
         SelectedBusRouteOverlay(
             bus = bus,
-            routeLines = routeLines,
-            stops = directionalStops,
+            routeLines = resolved.routeLines,
+            stops = resolved.stops,
+            oppositeRouteLines = resolved.oppositeRouteLines,
+            oppositeStops = resolved.oppositeStops,
         )
     }
+
+    private data class ResolvedDirectionalOverlayData(
+        val stops: List<BusStop>,
+        val routeLines: List<List<Point>>,
+        val oppositeStops: List<BusStop>,
+        val oppositeRouteLines: List<List<Point>>,
+    )
 
     private suspend fun resolveStopsAndRouteLines(
         mainRouteId: Int?,
         pathAttrId: Int?,
         goBack: String,
-    ): Pair<List<BusStop>, List<List<Point>>> {
+    ): ResolvedDirectionalOverlayData {
         val stopsByRoute = try {
             ensureStopsDeferred().await()
         } catch (_: Exception) {
@@ -327,17 +338,11 @@ class TaipeiBusRepository(context: Context) {
             ensureShapesDeferred().await()
         }
 
-        val goBackInt = goBack.toIntOrNull()
         val allRouteStops = if (mainRouteId != null) {
             stopsByRoute[mainRouteId].orEmpty()
         } else {
             emptyList()
         }
-        val directionalStops = if (goBack == "0" || goBack == "1") {
-            allRouteStops.filter { it.goBack == goBack }.ifEmpty { allRouteStops }
-        } else {
-            allRouteStops
-        }.sortedWith(compareBy<BusStop> { it.goBack }.thenBy { it.seqNo })
 
         val candidateShapes: List<BusShapeRecord> = buildList {
             if (pathAttrId != null) {
@@ -350,14 +355,70 @@ class TaipeiBusRepository(context: Context) {
             }
         }
 
+        val (primaryStops, primaryLines) = resolveDirectionStopsAndLines(
+            allRouteStops = allRouteStops,
+            candidateShapes = candidateShapes,
+            targetGoBack = goBack,
+            fallbackToAll = true,
+        )
+
+        val oppositeGoBack = when (goBack) {
+            "0" -> "1"
+            "1" -> "0"
+            else -> null
+        }
+        val (oppositeStops, oppositeLines) = if (oppositeGoBack != null) {
+            resolveDirectionStopsAndLines(
+                allRouteStops = allRouteStops,
+                candidateShapes = candidateShapes,
+                targetGoBack = oppositeGoBack,
+                fallbackToAll = false,
+            )
+        } else {
+            emptyList<BusStop>() to emptyList()
+        }
+
+        return ResolvedDirectionalOverlayData(
+            stops = primaryStops,
+            routeLines = primaryLines,
+            oppositeStops = oppositeStops,
+            oppositeRouteLines = oppositeLines,
+        )
+    }
+
+    private fun resolveDirectionStopsAndLines(
+        allRouteStops: List<BusStop>,
+        candidateShapes: List<BusShapeRecord>,
+        targetGoBack: String,
+        fallbackToAll: Boolean,
+    ): Pair<List<BusStop>, List<List<Point>>> {
+        val goBackInt = targetGoBack.toIntOrNull()
+        val directionalStops = if (targetGoBack == "0" || targetGoBack == "1") {
+            val filtered = allRouteStops.filter { it.goBack == targetGoBack }
+            if (filtered.isEmpty() && fallbackToAll) allRouteStops else filtered
+        } else {
+            allRouteStops
+        }.sortedWith(compareBy<BusStop> { it.goBack }.thenBy { it.seqNo })
+
         val matchedShapes = if (goBackInt != null && (goBackInt == 0 || goBackInt == 1)) {
-            candidateShapes.filter { it.goBack == goBackInt || it.goBack == 2 }
-                .ifEmpty { candidateShapes }
+            val strict = candidateShapes.filter { it.goBack == goBackInt }
+            if (strict.isNotEmpty()) {
+                strict
+            } else {
+                val withBoth = candidateShapes.filter { it.goBack == 2 }
+                if (withBoth.isNotEmpty()) {
+                    withBoth
+                } else if (fallbackToAll) {
+                    candidateShapes
+                } else {
+                    emptyList()
+                }
+            }
         } else {
             candidateShapes
         }
 
-        val routeLines: List<List<Point>> = matchedShapes
+        val rawLines: List<List<Point>> = matchedShapes
             .flatMap { it.lines }
             .filter { it.size >= 2 }
             .ifEmpty {
@@ -367,7 +428,86 @@ class TaipeiBusRepository(context: Context) {
                     emptyList()
                 }
             }
-        return directionalStops to routeLines
+
+        val orientedLines = orientLinesAlongStops(rawLines, directionalStops)
+        return directionalStops to orientedLines
+    }
+
+    /**
+     * Ensures each polyline segment points along the travel direction of [stops] (increasing seqNo)
+     * so MapLibre `symbol-placement: "line"` places `>` chevron symbols pointing in the bus travel direction.
+     */
+    private fun orientLinesAlongStops(
+        lines: List<List<Point>>,
+        stops: List<BusStop>,
+    ): List<List<Point>> {
+        if (lines.isEmpty() || stops.size < 2) return lines
+        return lines.map { segment ->
+            if (segment.size < 2) return@map segment
+            val firstPt = segment.first()
+            val lastPt = segment.last()
+            val startStopIdx = findNearestStopIndex(firstPt, stops)
+            val endStopIdx = findNearestStopIndex(lastPt, stops)
+            if (startStopIdx > endStopIdx) {
+                segment.asReversed()
+            } else if (startStopIdx == endStopIdx && stops.size >= 2) {
+                val firstStop = stops.first()
+                val lastStop = stops.last()
+                val dFirstToStart = sqDist(
+                    firstPt.longitude(),
+                    firstPt.latitude(),
+                    firstStop.longitude,
+                    firstStop.latitude
+                )
+                val dLastToStart = sqDist(
+                    lastPt.longitude(),
+                    lastPt.latitude(),
+                    firstStop.longitude,
+                    firstStop.latitude
+                )
+                val dFirstToEnd = sqDist(
+                    firstPt.longitude(),
+                    firstPt.latitude(),
+                    lastStop.longitude,
+                    lastStop.latitude
+                )
+                val dLastToEnd = sqDist(
+                    lastPt.longitude(),
+                    lastPt.latitude(),
+                    lastStop.longitude,
+                    lastStop.latitude
+                )
+                if (dLastToStart + dFirstToEnd < dFirstToStart + dLastToEnd) {
+                    segment.asReversed()
+                } else {
+                    segment
+                }
+            } else {
+                segment
+            }
+        }
+    }
+
+    private fun findNearestStopIndex(pt: Point, stops: List<BusStop>): Int {
+        var bestIdx = 0
+        var bestDist = Double.MAX_VALUE
+        val lon = pt.longitude()
+        val lat = pt.latitude()
+        for (i in stops.indices) {
+            val s = stops[i]
+            val d = sqDist(lon, lat, s.longitude, s.latitude)
+            if (d < bestDist) {
+                bestDist = d
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
+    private fun sqDist(lon1: Double, lat1: Double, lon2: Double, lat2: Double): Double {
+        val dx = lon1 - lon2
+        val dy = lat1 - lat2
+        return dx * dx + dy * dy
     }
 
     private fun loadStopsIndex(): Map<Int, List<BusStop>> {

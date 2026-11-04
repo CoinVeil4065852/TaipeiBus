@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -30,10 +29,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,30 +44,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.example.taipeibus.R
-import com.example.taipeibus.ui.AppIcons
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Expansion stops for expandable map bottom drawers (such as route stops list).
+ * Three-state expansion stops for map bottom drawers:
+ * 1. [COLLAPSED]: No bus stops list visible (0.dp expandable height).
+ * 2. [FOUR_STOPS]: 4 bus stops visible (~254.dp - 304.dp expandable height).
+ * 3. [EXPANDED]: Fully expanded (~88% of screen height).
  */
-enum class MapBottomDrawerDetent(val heightFraction: Float) {
-    PEEK(0.36f),
-    HALF(0.58f),
-    EXPANDED(0.88f),
+enum class MapBottomDrawerDetent {
+    COLLAPSED,
+    FOUR_STOPS,
+    EXPANDED,
 }
 
 /**
- * Reusable, non-blocking bottom drawer container for map selection sheets without a map-blocking scrim.
- * Gesture pulling is restricted strictly to the top pull bar so embedded lists (like route stops)
- * can be scrolled freely at any expansion height. Upward translation is clamped to 0 so the drawer
- * never detaches from the bottom screen edge.
+ * Reusable, non-blocking bottom drawer container for map selection sheets without a close button.
+ * Drawers can be dragged up/down via the pull bar or header row across three detents
+ * ([MapBottomDrawerDetent.COLLAPSED], [MapBottomDrawerDetent.FOUR_STOPS], [MapBottomDrawerDetent.EXPANDED])
+ * and pulled down past [MapBottomDrawerDetent.COLLAPSED] to dismiss.
  */
 @Composable
 fun BaseMapBottomDrawer(
@@ -78,31 +76,62 @@ fun BaseMapBottomDrawer(
     titleContent: @Composable ColumnScope.() -> Unit,
     modifier: Modifier = Modifier,
     expandable: Boolean = false,
-    initialDetent: MapBottomDrawerDetent = MapBottomDrawerDetent.HALF,
+    initialDetent: MapBottomDrawerDetent = MapBottomDrawerDetent.FOUR_STOPS,
+    fourStopsSectionHeight: Dp = 254.dp,
+    headerFixedReserveHeight: Dp = 156.dp,
+    autoExpandTriggerKey: Any? = null,
     onPullUpToExpand: (() -> Unit)? = null,
     trailingActions: @Composable RowScope.() -> Unit = {},
     elevation: Dp = 14.dp,
+    expandableSection: (@Composable ColumnScope.(sectionHeight: Dp, currentDetent: MapBottomDrawerDetent) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val windowContainerHeightPx = LocalWindowInfo.current.containerSize.height.toFloat()
-        .coerceAtLeast(1f)
+    val windowHeightPx = LocalWindowInfo.current.containerSize.height.toFloat().coerceAtLeast(1f)
+    val windowHeightDp = with(density) { windowHeightPx.toDp() }
+
+    val collapsedHeightPx = 0f
+    val fourStopsHeightPx = with(density) { fourStopsSectionHeight.toPx() }
+    val expandedSectionHeightDp = (windowHeightDp * 0.88f - headerFixedReserveHeight)
+        .coerceAtLeast(fourStopsSectionHeight + 96.dp)
+    val expandedHeightPx = with(density) { expandedSectionHeightDp.toPx() }
+        .coerceAtLeast(fourStopsHeightPx + 1f)
+
+    fun detentToHeightPx(detent: MapBottomDrawerDetent): Float = when (detent) {
+        MapBottomDrawerDetent.COLLAPSED -> collapsedHeightPx
+        MapBottomDrawerDetent.FOUR_STOPS -> fourStopsHeightPx
+        MapBottomDrawerDetent.EXPANDED -> expandedHeightPx
+    }
 
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentOnPullUpToExpand by rememberUpdatedState(onPullUpToExpand)
 
-    // For expandable sheets, track the active detent and animated height fraction.
     var currentDetent by rememberSaveable(expandable, initialDetent) {
         mutableStateOf(initialDetent)
     }
     var isDragging by remember { mutableStateOf(false) }
-    var dragHeightFraction by remember(initialDetent) {
-        mutableFloatStateOf(initialDetent.heightFraction)
+    var dragSectionHeightPx by remember(initialDetent, fourStopsHeightPx, expandedHeightPx) {
+        mutableFloatStateOf(detentToHeightPx(currentDetent))
     }
 
-    val animatedHeightFraction by animateFloatAsState(
-        targetValue = if (isDragging) dragHeightFraction else currentDetent.heightFraction,
+    // Keep dragSectionHeightPx synced when not actively dragging
+    LaunchedEffect(currentDetent, fourStopsHeightPx, expandedHeightPx) {
+        if (!isDragging) {
+            dragSectionHeightPx = detentToHeightPx(currentDetent)
+        }
+    }
+
+    // Automatically step from COLLAPSED to FOUR_STOPS when autoExpandTriggerKey becomes non-null (e.g. stop clicked)
+    LaunchedEffect(autoExpandTriggerKey) {
+        if (expandable && autoExpandTriggerKey != null && currentDetent == MapBottomDrawerDetent.COLLAPSED) {
+            currentDetent = MapBottomDrawerDetent.FOUR_STOPS
+            dragSectionHeightPx = fourStopsHeightPx
+        }
+    }
+
+    val animatedSectionHeightPx by animateFloatAsState(
+        targetValue = if (isDragging) dragSectionHeightPx else detentToHeightPx(currentDetent),
         animationSpec = if (isDragging) {
             tween(durationMillis = 0)
         } else {
@@ -111,58 +140,47 @@ fun BaseMapBottomDrawer(
                 stiffness = Spring.StiffnessMediumLow,
             )
         },
-        label = "drawerHeightFraction",
+        label = "drawerSectionHeightPx",
     )
 
     // Downward-only translation offset (in pixels, >= 0f) for pull-down-to-dismiss.
-    // Never goes negative so the bottom of the drawer never separates from the bottom screen edge.
     val dragOffsetY = remember { Animatable(0f) }
-    // Track accumulated upward pull distance on compact drawers without moving the card off the bottom edge
     var upwardPullAccumulatorPx by remember { mutableFloatStateOf(0f) }
 
-    val dismissThresholdPx = with(density) { 80.dp.toPx() }
+    val dismissThresholdPx = with(density) { 72.dp.toPx() }
     val pullUpTriggerPx = with(density) { 44.dp.toPx() }
-    val flingVelocityThreshold = with(density) { 400.dp.toPx() }
+    val flingVelocityThreshold = with(density) { 380.dp.toPx() }
 
-    fun applyPullBarDragDelta(deltaY: Float) {
+    fun applyDragDelta(deltaY: Float) {
         if (deltaY == 0f) return
         isDragging = true
 
         if (expandable) {
             val currentOffset = dragOffsetY.value
-            val minFrac = MapBottomDrawerDetent.PEEK.heightFraction
-            val maxFrac = MapBottomDrawerDetent.EXPANDED.heightFraction
 
-            // If currently pulled down below PEEK into the dismiss translation region
+            // If currently pulled down below COLLAPSED into the dismiss translation region
             if (currentOffset > 0f) {
                 val nextOffset = currentOffset + deltaY
                 if (nextOffset >= 0f) {
                     scope.launch { dragOffsetY.snapTo(nextOffset) }
                 } else {
-                    // Crossed back above 0 offset -> resume expanding heightFraction
                     val leftoverUpPx = -nextOffset
                     scope.launch { dragOffsetY.snapTo(0f) }
-                    val newFrac = (minFrac + leftoverUpPx / windowContainerHeightPx)
-                        .coerceIn(minFrac, maxFrac)
-                    dragHeightFraction = newFrac
+                    dragSectionHeightPx = leftoverUpPx.coerceIn(collapsedHeightPx, expandedHeightPx)
                 }
                 return
             }
 
-            // Adjust height fraction strictly within [PEEK, EXPANDED]
-            val deltaFraction = -deltaY / windowContainerHeightPx
-            val unclamped = dragHeightFraction + deltaFraction
-
-            if (unclamped < minFrac) {
-                dragHeightFraction = minFrac
-                val leftoverDownPx = (minFrac - unclamped) * windowContainerHeightPx
+            // Adjust expandable section height within [0, expandedHeightPx]
+            val unclampedHeight = dragSectionHeightPx - deltaY
+            if (unclampedHeight < collapsedHeightPx) {
+                dragSectionHeightPx = collapsedHeightPx
+                val leftoverDownPx = collapsedHeightPx - unclampedHeight
                 scope.launch { dragOffsetY.snapTo(leftoverDownPx.coerceAtLeast(0f)) }
             } else {
-                // Clamp strictly at maxFrac so it cannot be pulled over the limit
-                dragHeightFraction = unclamped.coerceIn(minFrac, maxFrac)
+                dragSectionHeightPx = unclampedHeight.coerceIn(collapsedHeightPx, expandedHeightPx)
             }
         } else {
-            // Compact drawer: only allow positive (downward) translation so no gap ever appears at the bottom.
             val currentOffset = dragOffsetY.value
             if (deltaY < 0f && currentOffset <= 0f) {
                 upwardPullAccumulatorPx = (upwardPullAccumulatorPx - deltaY)
@@ -185,7 +203,7 @@ fun BaseMapBottomDrawer(
         }
     }
 
-    fun settlePullBarDrag(velocityY: Float) {
+    fun settleDrag(velocityY: Float) {
         isDragging = false
         val accumulatedUpPx = upwardPullAccumulatorPx
         upwardPullAccumulatorPx = 0f
@@ -195,12 +213,10 @@ fun BaseMapBottomDrawer(
                 val offsetNow = dragOffsetY.value
                 val dismissByOffset = offsetNow > dismissThresholdPx
                 val dismissByFling =
-                    (offsetNow > 8f || dragHeightFraction <= MapBottomDrawerDetent.PEEK.heightFraction + 0.02f) &&
-                            velocityY > flingVelocityThreshold * 1.25f
+                    (offsetNow > 8f || (currentDetent == MapBottomDrawerDetent.COLLAPSED && dragSectionHeightPx <= 12f)) &&
+                            velocityY > flingVelocityThreshold * 1.15f
 
                 if (dismissByOffset || dismissByFling) {
-                    // Delegate the closing slide-out animation to parent AnimatedVisibility / AnimatedContent
-                    // so there are no competing animations.
                     currentOnDismiss()
                     return@launch
                 }
@@ -221,7 +237,7 @@ fun BaseMapBottomDrawer(
                 val currentIndex = detents.indexOf(currentDetent).coerceAtLeast(0)
                 val targetDetent = when {
                     velocityY < -flingVelocityThreshold -> {
-                        if (velocityY < -flingVelocityThreshold * 2.2f) {
+                        if (velocityY < -flingVelocityThreshold * 2.4f) {
                             MapBottomDrawerDetent.EXPANDED
                         } else {
                             detents[(currentIndex + 1).coerceAtMost(detents.lastIndex)]
@@ -233,12 +249,12 @@ fun BaseMapBottomDrawer(
                     }
 
                     else -> {
-                        detents.minByOrNull { abs(it.heightFraction - dragHeightFraction) }
-                            ?: MapBottomDrawerDetent.HALF
+                        detents.minByOrNull { abs(detentToHeightPx(it) - dragSectionHeightPx) }
+                            ?: MapBottomDrawerDetent.FOUR_STOPS
                     }
                 }
                 currentDetent = targetDetent
-                dragHeightFraction = targetDetent.heightFraction
+                dragSectionHeightPx = detentToHeightPx(targetDetent)
             } else {
                 val offsetNow = dragOffsetY.value
                 val expandAction = currentOnPullUpToExpand
@@ -255,7 +271,6 @@ fun BaseMapBottomDrawer(
                 val dismissByFling = velocityY > flingVelocityThreshold
 
                 if (dismissByOffset || dismissByFling) {
-                    // Let parent AnimatedVisibility / AnimatedContent perform the unified slide-out
                     currentOnDismiss()
                 } else if (offsetNow > 0f) {
                     dragOffsetY.animateTo(
@@ -270,8 +285,8 @@ fun BaseMapBottomDrawer(
         }
     }
 
-    val pullBarDraggableState = rememberDraggableState { deltaY ->
-        applyPullBarDragDelta(deltaY)
+    val headerDraggableState = rememberDraggableState { deltaY ->
+        applyDragDelta(deltaY)
     }
 
     val handleWidth by animateDpAsState(
@@ -288,13 +303,7 @@ fun BaseMapBottomDrawer(
         label = "handleColor",
     )
 
-    val heightModifier = if (expandable) {
-        val minFrac = MapBottomDrawerDetent.PEEK.heightFraction
-        val maxFrac = MapBottomDrawerDetent.EXPANDED.heightFraction
-        Modifier.fillMaxHeight(animatedHeightFraction.coerceIn(minFrac, maxFrac))
-    } else {
-        Modifier
-    }
+    val sectionHeightDp = with(density) { animatedSectionHeightPx.coerceAtLeast(0f).toDp() }
 
     Card(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -305,92 +314,86 @@ fun BaseMapBottomDrawer(
         elevation = CardDefaults.cardElevation(defaultElevation = elevation),
         modifier = modifier
             .fillMaxWidth()
-            .then(heightModifier)
             .offset { IntOffset(x = 0, y = dragOffsetY.value.coerceAtLeast(0f).roundToInt()) },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (expandable) Modifier.fillMaxHeight() else Modifier)
                 .navigationBarsPadding(),
         ) {
-            // Pull Bar Gesture Area (Drag is strictly limited to this pull bar)
-            Box(
+            // Pull Bar + Header Gesture Area
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .draggable(
-                        state = pullBarDraggableState,
+                        state = headerDraggableState,
                         orientation = Orientation.Vertical,
-                        onDragStopped = { velocity -> settlePullBarDrag(velocity) },
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) {
-                        if (expandable) {
-                            val next = when (currentDetent) {
-                                MapBottomDrawerDetent.PEEK -> MapBottomDrawerDetent.HALF
-                                MapBottomDrawerDetent.HALF -> MapBottomDrawerDetent.EXPANDED
-                                MapBottomDrawerDetent.EXPANDED -> MapBottomDrawerDetent.HALF
-                            }
-                            currentDetent = next
-                            dragHeightFraction = next.heightFraction
-                        } else {
-                            currentOnPullUpToExpand?.invoke()
-                        }
-                    }
-                    .padding(top = 10.dp, bottom = 8.dp),
-                contentAlignment = Alignment.Center,
+                        onDragStopped = { velocity -> settleDrag(velocity) },
+                    ),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = handleWidth, height = 4.5.dp)
-                        .background(
-                            color = handleColor,
-                            shape = RoundedCornerShape(2.5.dp),
-                        ),
-                )
-            }
-
-            // Standardized Header Row
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-            ) {
-                leadingBadge()
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    content = titleContent,
-                )
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            if (expandable) {
+                                val next = when (currentDetent) {
+                                    MapBottomDrawerDetent.COLLAPSED -> MapBottomDrawerDetent.FOUR_STOPS
+                                    MapBottomDrawerDetent.FOUR_STOPS -> MapBottomDrawerDetent.EXPANDED
+                                    MapBottomDrawerDetent.EXPANDED -> MapBottomDrawerDetent.COLLAPSED
+                                }
+                                currentDetent = next
+                                dragSectionHeightPx = detentToHeightPx(next)
+                            } else {
+                                currentOnPullUpToExpand?.invoke()
+                            }
+                        }
+                        .padding(top = 10.dp, bottom = 6.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    trailingActions()
+                    Box(
+                        modifier = Modifier
+                            .size(width = handleWidth, height = 4.5.dp)
+                            .background(
+                                color = handleColor,
+                                shape = RoundedCornerShape(2.5.dp),
+                            ),
+                    )
+                }
 
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Close,
-                            contentDescription = stringResource(R.string.cd_close),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                // Standardized Header Row (Close button removed as drawers close via gesture)
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    leadingBadge()
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        content = titleContent,
+                    )
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        content = trailingActions,
+                    )
                 }
             }
 
             content()
+
+            if (expandable && expandableSection != null) {
+                expandableSection(sectionHeightDp, currentDetent)
+            }
         }
     }
 }

@@ -120,6 +120,8 @@ data class SelectedBusRouteOverlay(
     val bus: BusInfo,
     val routeLines: List<List<Point>>,
     val stops: List<BusStop>,
+    val oppositeRouteLines: List<List<Point>> = emptyList(),
+    val oppositeStops: List<BusStop> = emptyList(),
 )
 
 enum class SearchFilterTab(
@@ -144,6 +146,7 @@ data class BusLineSearchResult(
     val sampleBackBusId: String?,
     val sampleAnyBusId: String?,
     val pinnedCount: Int,
+    val isLinePinned: Boolean = false,
 )
 
 data class BusSearchResults(

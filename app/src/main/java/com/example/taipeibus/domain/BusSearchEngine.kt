@@ -56,6 +56,7 @@ object BusSearchEngine {
         var sampleBackBusId: String? = null
         var sampleAnyBusId: String? = null
         var pinnedCount: Int = 0
+        var isLinePinned: Boolean = false
 
         fun toResult(): BusLineSearchResult {
             return BusLineSearchResult(
@@ -72,6 +73,7 @@ object BusSearchEngine {
                 sampleBackBusId = sampleBackBusId,
                 sampleAnyBusId = sampleAnyBusId,
                 pinnedCount = pinnedCount,
+                isLinePinned = isLinePinned,
             )
         }
     }
@@ -87,6 +89,7 @@ object BusSearchEngine {
         liveBuses: List<BusInfo>,
         allRoutes: List<BusRouteMeta>,
         pinnedBusIds: Set<String>,
+        pinnedLineKeys: Set<String> = emptySet(),
         maxLines: Int = 40,
         maxPlates: Int = 60,
     ): BusSearchResults {
@@ -116,7 +119,9 @@ object BusSearchEngine {
                         departureZh = meta.departureZh,
                         destinationZh = meta.destinationZh,
                         providerName = meta.providerName,
-                    )
+                    ).apply {
+                        isLinePinned = pinnedLineKeys.contains(key)
+                    }
                 }
             }
 
@@ -137,7 +142,9 @@ object BusSearchEngine {
                         departureZh = bus.departureZh,
                         destinationZh = bus.destinationZh,
                         providerName = bus.providerName,
-                    )
+                    ).apply {
+                        isLinePinned = pinnedLineKeys.contains(key)
+                    }
                 }
                 group.activeBusCount++
                 if (group.sampleAnyBusId == null) group.sampleAnyBusId = bus.busId
@@ -155,9 +162,9 @@ object BusSearchEngine {
 
             if (isBlankQuery) {
                 groupsByKey.values
-                    .filter { it.activeBusCount > 0 || it.pinnedCount > 0 }
+                    .filter { it.activeBusCount > 0 || it.pinnedCount > 0 || it.isLinePinned }
                     .sortedWith(
-                        compareByDescending<MutableLineGroup> { it.pinnedCount > 0 }
+                        compareByDescending<MutableLineGroup> { it.isLinePinned || it.pinnedCount > 0 }
                             .thenByDescending { it.activeBusCount }
                             .thenBy { it.routeName.length }
                             .thenBy { it.routeName },
@@ -175,7 +182,8 @@ object BusSearchEngine {
                 scored.sortWith { a, b ->
                     var cmp = b.score.compareTo(a.score)
                     if (cmp != 0) return@sortWith cmp
-                    cmp = (b.item.pinnedCount > 0).compareTo(a.item.pinnedCount > 0)
+                    cmp = (b.item.isLinePinned || b.item.pinnedCount > 0)
+                        .compareTo(a.item.isLinePinned || a.item.pinnedCount > 0)
                     if (cmp != 0) return@sortWith cmp
                     cmp = b.item.activeBusCount.compareTo(a.item.activeBusCount)
                     if (cmp != 0) return@sortWith cmp

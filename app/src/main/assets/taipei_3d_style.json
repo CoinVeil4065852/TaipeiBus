@@ -1477,6 +1477,7 @@
       "type": "line",
       "source": "openmaptiles",
       "source-layer": "transportation",
+      "minzoom": 11,
       "filter": [
         "all",
         [
@@ -1501,7 +1502,12 @@
         ]
       ],
       "paint": {
-        "line-color": "#bbb",
+        "line-color": "#0070BD",
+        "line-opacity": 0.75,
+        "line-dasharray": [
+          2,
+          1.2
+        ],
         "line-width": [
           "interpolate",
           [
@@ -1511,12 +1517,14 @@
           [
             "zoom"
           ],
+          11,
+          1.8,
           14,
-          0.4,
-          15,
-          0.75,
+          3.0,
+          16,
+          4.5,
           20,
-          2
+          7.0
         ]
       }
     },
@@ -1545,7 +1553,8 @@
         ]
       ],
       "paint": {
-        "line-color": "#bbb",
+        "line-color": "#005A99",
+        "line-opacity": 0.55,
         "line-dasharray": [
           0.2,
           8
@@ -2693,6 +2702,7 @@
       "type": "line",
       "source": "openmaptiles",
       "source-layer": "transportation",
+      "minzoom": 11,
       "filter": [
         "all",
         [
@@ -2718,7 +2728,7 @@
         ]
       ],
       "paint": {
-        "line-color": "#bbb",
+        "line-color": "#0070BD",
         "line-width": [
           "interpolate",
           [
@@ -2728,12 +2738,14 @@
           [
             "zoom"
           ],
+          11,
+          1.8,
           14,
-          0.4,
-          15,
-          0.75,
+          3.0,
+          16,
+          4.5,
           20,
-          2
+          7.0
         ]
       }
     },
@@ -2767,7 +2779,7 @@
         ]
       ],
       "paint": {
-        "line-color": "#bbb",
+        "line-color": "#005A99",
         "line-dasharray": [
           0.2,
           8
@@ -3806,6 +3818,7 @@
       "type": "line",
       "source": "openmaptiles",
       "source-layer": "transportation",
+      "minzoom": 11,
       "filter": [
         "all",
         [
@@ -3826,7 +3839,7 @@
         ]
       ],
       "paint": {
-        "line-color": "#bbb",
+        "line-color": "#0070BD",
         "line-width": [
           "interpolate",
           [
@@ -3836,12 +3849,14 @@
           [
             "zoom"
           ],
+          11,
+          1.8,
           14,
-          0.4,
-          15,
-          0.75,
+          3.0,
+          16,
+          4.5,
           20,
-          2
+          7.0
         ]
       }
     },
@@ -3870,7 +3885,7 @@
         ]
       ],
       "paint": {
-        "line-color": "#bbb",
+        "line-color": "#005A99",
         "line-dasharray": [
           0.2,
           8
@@ -4370,6 +4385,52 @@
             "rank"
           ],
           20
+        ],
+        [
+          "!=",
+          [
+            "get",
+            "class"
+          ],
+          "bicycle_rental"
+        ],
+        [
+          "!=",
+          [
+            "get",
+            "subclass"
+          ],
+          "bicycle_rental"
+        ],
+        [
+          "!=",
+          [
+            "get",
+            "class"
+          ],
+          "bus"
+        ],
+        [
+          "match",
+          [
+            "get",
+            "subclass"
+          ],
+          [
+            "bus_stop",
+            "bus_station",
+            "subway_entrance"
+          ],
+          false,
+          true
+        ],
+        [
+          "!=",
+          [
+            "get",
+            "class"
+          ],
+          "railway"
         ]
       ],
       "layout": {
@@ -4461,6 +4522,52 @@
             "rank"
           ],
           20
+        ],
+        [
+          "!=",
+          [
+            "get",
+            "class"
+          ],
+          "bicycle_rental"
+        ],
+        [
+          "!=",
+          [
+            "get",
+            "subclass"
+          ],
+          "bicycle_rental"
+        ],
+        [
+          "!=",
+          [
+            "get",
+            "class"
+          ],
+          "bus"
+        ],
+        [
+          "match",
+          [
+            "get",
+            "subclass"
+          ],
+          [
+            "bus_stop",
+            "bus_station",
+            "subway_entrance"
+          ],
+          false,
+          true
+        ],
+        [
+          "!=",
+          [
+            "get",
+            "class"
+          ],
+          "railway"
         ]
       ],
       "layout": {
@@ -4552,6 +4659,52 @@
             "rank"
           ],
           7
+        ],
+        [
+          "!=",
+          [
+            "get",
+            "class"
+          ],
+          "bicycle_rental"
+        ],
+        [
+          "!=",
+          [
+            "get",
+            "subclass"
+          ],
+          "bicycle_rental"
+        ],
+        [
+          "!=",
+          [
+            "get",
+            "class"
+          ],
+          "bus"
+        ],
+        [
+          "match",
+          [
+            "get",
+            "subclass"
+          ],
+          [
+            "bus_stop",
+            "bus_station",
+            "subway_entrance"
+          ],
+          false,
+          true
+        ],
+        [
+          "!=",
+          [
+            "get",
+            "class"
+          ],
+          "railway"
         ]
       ],
       "layout": {
@@ -4613,6 +4766,7 @@
       "type": "symbol",
       "source": "openmaptiles",
       "source-layer": "poi",
+      "minzoom": 12,
       "filter": [
         "match",
         [
@@ -4621,7 +4775,7 @@
         ],
         [
           "airport",
-          "bus",
+          "railway",
           "rail"
         ],
         true,
@@ -4629,14 +4783,23 @@
       ],
       "layout": {
         "icon-image": [
-          "to-string",
+          "match",
           [
             "get",
-            "class"
-          ]
+            "subclass"
+          ],
+          "subway",
+          "railway_metro",
+          "station",
+          "railway",
+          "light_rail",
+          "railway_transit_11",
+          "airport",
+          "airport_11",
+          "railway_metro"
         ],
-        "icon-size": 0.7,
-        "text-anchor": "left",
+        "icon-size": 0.9,
+        "text-anchor": "top",
         "text-field": [
           "coalesce",
           [
@@ -4654,20 +4817,86 @@
           ""
         ],
         "text-font": [
-          "Noto Sans Italic"
+          "Noto Sans Bold"
         ],
         "text-max-width": 9,
         "text-offset": [
-          0.9,
-          0
+          0,
+          0.75
         ],
-        "text-size": 12
+        "text-size": 12.5
       },
       "paint": {
-        "text-color": "#2e5a80",
+        "text-color": "#005A9C",
         "text-halo-blur": 0.5,
         "text-halo-color": "#ffffff",
-        "text-halo-width": 1
+        "text-halo-width": 1.6
+      }
+    },
+    {
+      "id": "poi_metro_entrance",
+      "type": "symbol",
+      "source": "openmaptiles",
+      "source-layer": "poi",
+      "minzoom": 15,
+      "filter": [
+        "any",
+        [
+          "==",
+          [
+            "get",
+            "subclass"
+          ],
+          "subway_entrance"
+        ],
+        [
+          "==",
+          [
+            "get",
+            "class"
+          ],
+          "entrance"
+        ]
+      ],
+      "layout": {
+        "icon-image": "entrance_11",
+        "icon-size": 0.85,
+        "text-anchor": "top",
+        "text-field": [
+          "coalesce",
+          [
+            "get",
+            "name:zh-Hant"
+          ],
+          [
+            "get",
+            "ref"
+          ],
+          [
+            "get",
+            "name:nonlatin"
+          ],
+          [
+            "get",
+            "name:zh"
+          ],
+          ""
+        ],
+        "text-font": [
+          "Noto Sans Bold"
+        ],
+        "text-max-width": 8,
+        "text-offset": [
+          0,
+          0.65
+        ],
+        "text-size": 11
+      },
+      "paint": {
+        "text-color": "#00695C",
+        "text-halo-blur": 0.4,
+        "text-halo-color": "#ffffff",
+        "text-halo-width": 1.4
       }
     },
     {

@@ -28,13 +28,17 @@ object BusMarkerBitmaps {
 
     const val IMAGE_BUS_NORMAL = "taipei-bus-top-normal"
     const val IMAGE_BUS_SAME_LINE = "taipei-bus-top-sameline"
+    const val IMAGE_BUS_SAME_LINE_OPPOSITE = "taipei-bus-top-sameline-opposite"
     const val IMAGE_BUS_PINNED = "taipei-bus-top-pinned"
     const val IMAGE_BUS_SELECTED = "taipei-bus-top-selected"
     const val IMAGE_STATION = "taipei-bus-station-icon"
     const val IMAGE_STATION_SELECTED = "taipei-bus-station-selected-icon"
+    const val IMAGE_STATION_OPPOSITE_DOT = "taipei-bus-station-opposite-dot"
+    const val IMAGE_ROUTE_DIRECTION_ARROW = "taipei-route-direction-arrow"
 
     enum class BusVisualVariant {
         NORMAL,
+        SAME_LINE_OPPOSITE,
         SAME_LINE,
         PINNED,
         SELECTED,
@@ -62,6 +66,7 @@ object BusMarkerBitmaps {
             BusVisualVariant.SELECTED -> 54f
             BusVisualVariant.PINNED -> 50f
             BusVisualVariant.SAME_LINE -> 48f
+            BusVisualVariant.SAME_LINE_OPPOSITE -> 46f
             BusVisualVariant.NORMAL -> 42f
         }
         val sizePx = (canvasDp * density).roundToInt().coerceAtLeast(48)
@@ -87,6 +92,14 @@ object BusMarkerBitmaps {
                 trimColor = Color.WHITE
                 arrowColor = Color.rgb(13, 71, 161)
                 haloColor = null
+            }
+            BusVisualVariant.SAME_LINE_OPPOSITE -> {
+                // Less-bright muted warm amber/copper matching the opposite direction path
+                bodyPrimary = Color.rgb(176, 112, 60)
+                roofPanelColor = Color.rgb(206, 148, 96)
+                trimColor = Color.rgb(245, 240, 235)
+                arrowColor = Color.rgb(142, 86, 40)
+                haloColor = Color.argb(46, 196, 128, 72)
             }
             BusVisualVariant.SAME_LINE -> {
                 bodyPrimary = Color.rgb(245, 124, 0)
@@ -362,6 +375,81 @@ object BusMarkerBitmaps {
         canvas.drawCircle(cx, cy, r * (if (selected) 0.36f else 0.30f), paint)
 
         return bitmap
+    }
+
+    /**
+     * Renders a compact less-bright dot for stops on the opposite direction of the selected bus line.
+     */
+    fun createOppositeStationDotIcon(context: Context): Bitmap {
+        val metrics = context.resources.displayMetrics
+        val cacheKey = "station_opp_dot_${metrics.densityDpi}"
+        return getOrCreateBitmap(cacheKey) {
+            val density = metrics.density
+            val sizePx = (11f * density).roundToInt().coerceAtLeast(14)
+            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).apply {
+                this.density = metrics.densityDpi
+            }
+            val canvas = Canvas(bitmap)
+            val cx = sizePx / 2f
+            val cy = sizePx / 2f
+            val r = sizePx * 0.38f
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(48, 0, 0, 0)
+            canvas.drawCircle(cx, cy + 0.5f * density, r, paint)
+
+            paint.color = Color.argb(230, 255, 255, 255)
+            canvas.drawCircle(cx, cy, r, paint)
+
+            paint.color = Color.rgb(176, 112, 60)
+            canvas.drawCircle(cx, cy, r * 0.68f, paint)
+            bitmap
+        }
+    }
+
+    /**
+     * Renders a crisp `>` directional chevron pointing right (0° along a MapLibre line when
+     * `symbol-placement` is `"line"`).
+     */
+    fun createRouteDirectionArrowIcon(context: Context): Bitmap {
+        val metrics = context.resources.displayMetrics
+        val cacheKey = "route_dir_arrow_${metrics.densityDpi}"
+        return getOrCreateBitmap(cacheKey) {
+            val density = metrics.density
+            val sizePx = (14f * density).roundToInt().coerceAtLeast(18)
+            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).apply {
+                this.density = metrics.densityDpi
+            }
+            val canvas = Canvas(bitmap)
+            val cx = sizePx / 2f
+            val cy = sizePx / 2f
+            val halfSpanY = sizePx * 0.28f
+            val halfSpanX = sizePx * 0.20f
+
+            val chevronPath = Path().apply {
+                moveTo(cx - halfSpanX, cy - halfSpanY)
+                lineTo(cx + halfSpanX, cy)
+                lineTo(cx - halfSpanX, cy + halfSpanY)
+            }
+
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+
+            // Subtle dark halo for contrast against any line color
+            paint.color = Color.argb(120, 0, 0, 0)
+            paint.strokeWidth = 3.2f * density
+            canvas.drawPath(chevronPath, paint)
+
+            // Crisp white `>` chevron
+            paint.color = Color.WHITE
+            paint.strokeWidth = 2.0f * density
+            canvas.drawPath(chevronPath, paint)
+            bitmap
+        }
     }
 
     /**

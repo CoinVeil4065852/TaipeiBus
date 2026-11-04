@@ -229,6 +229,14 @@ object MapControllerHelper {
             route.stops.forEach { stop ->
                 add(LatLng(stop.latitude, stop.longitude))
             }
+            if (isEmpty()) {
+                route.oppositeRouteLines.flatten().forEach { pt ->
+                    add(LatLng(pt.latitude(), pt.longitude()))
+                }
+                route.oppositeStops.forEach { stop ->
+                    add(LatLng(stop.latitude, stop.longitude))
+                }
+            }
         }
         if (points.size < 2) return
 

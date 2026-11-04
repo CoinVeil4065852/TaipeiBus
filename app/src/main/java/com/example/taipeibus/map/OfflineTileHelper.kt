@@ -190,6 +190,7 @@ object OfflineTileHelper {
                         id.startsWith("bridge_")
                     ) -> {
                     when {
+                        id.contains("transit_rail") -> paint.put("line-color", "#3898EC")
                         id.contains("rail") -> paint.put("line-color", "#334154")
                         id.endsWith("_casing") -> {
                             val isMajor = id.contains("motorway") ||
@@ -236,10 +237,14 @@ object OfflineTileHelper {
                             paint.put("text-halo-width", 1.4)
                         }
                         id.startsWith("poi_") || id == "airport" -> {
-                            val color = if (id == "poi_transit") "#88B6E6" else "#95A6BA"
+                            val color = when (id) {
+                                "poi_transit" -> "#64B5F6"
+                                "poi_metro_entrance" -> "#4DB6AC"
+                                else -> "#95A6BA"
+                            }
                             paint.put("text-color", color)
                             paint.put("text-halo-color", "#0E141D")
-                            paint.put("text-halo-width", 1.3)
+                            paint.put("text-halo-width", 1.4)
                         }
                     }
                 }

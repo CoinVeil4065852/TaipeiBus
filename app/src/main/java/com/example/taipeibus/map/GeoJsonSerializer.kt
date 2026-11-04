@@ -22,11 +22,15 @@ object GeoJsonSerializer {
     const val PROP_AZIMUTH = "azimuth"
     const val PROP_TIER = "tier"
 
-    // Tier constants for MapLibre layer filtering
+    // Feature property for clickable route lines
+    const val PROP_LINE_KEY = "lineKey"
+
+    // Tier constants for MapLibre layer filtering (higher value = higher click & z-order priority)
     const val TIER_OTHER = 0
-    const val TIER_SAME_LINE = 1
-    const val TIER_PINNED = 2
-    const val TIER_SELECTED = 3
+    const val TIER_SAME_LINE_OPPOSITE = 1
+    const val TIER_SAME_LINE = 2
+    const val TIER_PINNED = 3
+    const val TIER_SELECTED = 4
 
     // Feature properties for Bus Stops (minimal set)
     const val PROP_STOP_ID = "stopId"
@@ -100,7 +104,10 @@ object GeoJsonSerializer {
         selectedBusId: String?,
         followingBusId: String?,
         selectedLineKey: String?,
+        activeGoBack: String? = null,
         pinnedBusIds: Set<String>,
+        pinnedLineKeys: Set<String> = emptySet(),
+        includeOtherBuses: Boolean = true,
         onlySelectedLine: Boolean = false,
         viewport: CameraViewport? = null,
     ): Pair<String, String> {
@@ -122,10 +129,24 @@ object GeoJsonSerializer {
                 val bus = buses[i]
                 val isSelected = bus.busId == selectedBusId
                 val isFollowed = bus.busId == followingBusId
-                val isPinned = pinnedBusIds.contains(bus.busId)
+                val isPinnedBus = pinnedBusIds.contains(bus.busId)
+                val isPinnedLine = pinnedLineKeys.contains(bus.lineKey)
                 val isSameLine = selectedLineKey != null && bus.lineKey == selectedLineKey
 
-                if (onlySelectedLine && !isSelected && !isSameLine && !isPinned) {
+                if (onlySelectedLine && !isSelected && !isSameLine && !isPinnedBus && !isPinnedLine) {
+                    continue
+                }
+
+                val tier = resolveBusTier(
+                    bus = bus,
+                    isSelected = isSelected,
+                    isPinnedBus = isPinnedBus,
+                    isPinnedLine = isPinnedLine,
+                    isSameLine = isSameLine,
+                    activeGoBack = activeGoBack,
+                )
+
+                if (tier == TIER_OTHER && !includeOtherBuses) {
                     continue
                 }
 
@@ -133,13 +154,6 @@ object GeoJsonSerializer {
                 val lon = track?.currentLon ?: bus.longitude
                 val lat = track?.currentLat ?: bus.latitude
                 val azimuth = track?.currentAzimuth ?: bus.azimuth
-
-                val tier = when {
-                    isSelected -> TIER_SELECTED
-                    isPinned -> TIER_PINNED
-                    isSameLine -> TIER_SAME_LINE
-                    else -> TIER_OTHER
-                }
 
                 if (tier == TIER_OTHER) {
                     if (!isFollowed && viewport != null && !viewport.containsWithOverscan(
@@ -166,6 +180,30 @@ object GeoJsonSerializer {
         }
     }
 
+    private fun resolveBusTier(
+        bus: BusInfo,
+        isSelected: Boolean,
+        isPinnedBus: Boolean,
+        isPinnedLine: Boolean,
+        isSameLine: Boolean,
+        activeGoBack: String?,
+    ): Int {
+        return when {
+            isSelected -> TIER_SELECTED
+            isPinnedBus -> TIER_PINNED
+            isSameLine -> {
+                if (activeGoBack != null && (activeGoBack == "0" || activeGoBack == "1") && bus.goBack != activeGoBack) {
+                    TIER_SAME_LINE_OPPOSITE
+                } else {
+                    TIER_SAME_LINE
+                }
+            }
+
+            isPinnedLine -> TIER_PINNED
+            else -> TIER_OTHER
+        }
+    }
+
     /**
      * Public helper for unit tests and direct `RenderedBusPose` map serialization.
      */
@@ -174,8 +212,11 @@ object GeoJsonSerializer {
         poses: Map<String, RenderedBusPose>,
         selectedBusId: String?,
         selectedLineKey: String?,
+        activeGoBack: String? = null,
         pinnedBusIds: Set<String>,
+        pinnedLineKeys: Set<String> = emptySet(),
         onlySelectedLine: Boolean = false,
+        includeOtherBuses: Boolean = true,
         followingBusId: String? = null,
         viewport: CameraViewport? = null,
     ): String {
@@ -187,9 +228,10 @@ object GeoJsonSerializer {
             val bus = buses[i]
             val isSelected = bus.busId == selectedBusId
             val isFollowed = bus.busId == followingBusId
-            val isPinned = pinnedBusIds.contains(bus.busId)
+            val isPinnedBus = pinnedBusIds.contains(bus.busId)
+            val isPinnedLine = pinnedLineKeys.contains(bus.lineKey)
             val isSameLine = selectedLineKey != null && bus.lineKey == selectedLineKey
-            if (onlySelectedLine && !isSelected && !isSameLine) {
+            if (onlySelectedLine && !isSelected && !isSameLine && !isPinnedLine) {
                 continue
             }
             val pose = poses[bus.busId]
@@ -197,16 +239,23 @@ object GeoJsonSerializer {
             val lat = pose?.latitude ?: bus.latitude
             val azimuth = pose?.azimuth ?: bus.azimuth
 
-            val alwaysInclude = isSelected || isFollowed || isPinned || isSameLine
+            val alwaysInclude =
+                isSelected || isFollowed || isPinnedBus || isPinnedLine || isSameLine
             if (!alwaysInclude && viewport != null && !viewport.containsWithOverscan(lat, lon)) {
                 continue
             }
 
-            val tier = when {
-                isSelected -> TIER_SELECTED
-                isPinned -> TIER_PINNED
-                isSameLine -> TIER_SAME_LINE
-                else -> TIER_OTHER
+            val tier = resolveBusTier(
+                bus = bus,
+                isSelected = isSelected,
+                isPinnedBus = isPinnedBus,
+                isPinnedLine = isPinnedLine,
+                isSameLine = isSameLine,
+                activeGoBack = activeGoBack,
+            )
+
+            if (tier == TIER_OTHER && !includeOtherBuses) {
+                continue
             }
 
             if (hasWritten) sb.append(',')
@@ -240,7 +289,10 @@ object GeoJsonSerializer {
         sb.append("}}")
     }
 
-    fun buildRouteLineGeoJsonString(lines: List<List<Point>>): String {
+    fun buildRouteLineGeoJsonString(
+        lines: List<List<Point>>,
+        lineKey: String? = null,
+    ): String {
         if (lines.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON
         val sb = StringBuilder(4096)
         sb.append("""{"type":"FeatureCollection","features":[""")
@@ -250,20 +302,54 @@ object GeoJsonSerializer {
             if (segment.size < 2) continue
             if (writtenLines > 0) sb.append(',')
             writtenLines++
-            sb.append("""{"type":"Feature","geometry":{"type":"LineString","coordinates":[""")
-            for (j in segment.indices) {
-                if (j > 0) sb.append(',')
-                val pt = segment[j]
-                sb.append('[')
-                appendFixed6(sb, pt.longitude())
-                sb.append(',')
-                appendFixed6(sb, pt.latitude())
-                sb.append(']')
-            }
-            sb.append("""]},"properties":{}}""")
+            appendLineSegmentFeature(sb, segment, lineKey)
         }
         sb.append("]}")
-        return sb.toString()
+        return if (writtenLines > 0) sb.toString() else EMPTY_FEATURE_COLLECTION_JSON
+    }
+
+    fun buildMultiRoutesLineGeoJsonString(
+        routesByLineKey: Map<String, List<List<Point>>>,
+    ): String {
+        if (routesByLineKey.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON
+        val sb = StringBuilder(8192)
+        sb.append("""{"type":"FeatureCollection","features":[""")
+        var writtenLines = 0
+        for ((lineKey, lines) in routesByLineKey) {
+            for (i in lines.indices) {
+                val segment = lines[i]
+                if (segment.size < 2) continue
+                if (writtenLines > 0) sb.append(',')
+                writtenLines++
+                appendLineSegmentFeature(sb, segment, lineKey)
+            }
+        }
+        sb.append("]}")
+        return if (writtenLines > 0) sb.toString() else EMPTY_FEATURE_COLLECTION_JSON
+    }
+
+    private fun appendLineSegmentFeature(
+        sb: StringBuilder,
+        segment: List<Point>,
+        lineKey: String?,
+    ) {
+        sb.append("""{"type":"Feature","geometry":{"type":"LineString","coordinates":[""")
+        for (j in segment.indices) {
+            if (j > 0) sb.append(',')
+            val pt = segment[j]
+            sb.append('[')
+            appendFixed6(sb, pt.longitude())
+            sb.append(',')
+            appendFixed6(sb, pt.latitude())
+            sb.append(']')
+        }
+        if (!lineKey.isNullOrBlank()) {
+            sb.append("""]},"properties":{"lineKey":"""")
+            appendJsonEscaped(sb, lineKey)
+            sb.append(""""}}""")
+        } else {
+            sb.append("""]},"properties":{}}""")
+        }
     }
 
     fun buildStopsGeoJsonString(
@@ -297,6 +383,30 @@ object GeoJsonSerializer {
             }
             sb.append("""","stopSelected":""")
             sb.append(isSelected)
+            sb.append("}}")
+        }
+        sb.append("]}")
+        return sb.toString()
+    }
+
+    /**
+     * Serializes opposite-direction stops as point features without labels or ETAs (dots only).
+     */
+    fun buildOppositeStopsGeoJsonString(
+        stops: List<BusStop>,
+    ): String {
+        if (stops.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON
+        val sb = StringBuilder(stops.size * 64 + 64)
+        sb.append("""{"type":"FeatureCollection","features":[""")
+        for (i in stops.indices) {
+            val stop = stops[i]
+            if (i > 0) sb.append(',')
+            sb.append("""{"type":"Feature","geometry":{"type":"Point","coordinates":[""")
+            appendFixed6(sb, stop.longitude)
+            sb.append(',')
+            appendFixed6(sb, stop.latitude)
+            sb.append("""]},"properties":{"stopId":""")
+            sb.append(stop.id)
             sb.append("}}")
         }
         sb.append("]}")

@@ -28,6 +28,10 @@ val PinnedPurpleIconLight = Color(0xFFAB47BC)
 val PinnedPurpleIconDark = Color(0xFFEA80FC)
 val PinnedAccentYellow = Color(0xFFFFEE58)
 
+// Taiwanese Commercial Bus License Plate Colors (Green background, white border & text)
+val TaiwanBusPlateGreen = Color(0xFF1B5E20)
+val TaiwanBusPlateBorderWhite = Color(0xFFF5F5F5)
+
 // Stop ETA Status Colors
 val EtaArrivingRed = Color(0xFFD84315)
 val EtaSoonOrange = Color(0xFFEF6C00)

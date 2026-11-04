@@ -111,7 +111,7 @@ class ExampleUnitTest {
 
     @Test
     fun buildBusesGeoJsonString_assignsSelectedPinnedSameLineAndOtherTiers_andSupportsLineFilter() {
-        fun sampleBus(id: String, mainRoute: Int, name: String) = BusInfo(
+        fun sampleBus(id: String, mainRoute: Int, name: String, goBack: String = "0") = BusInfo(
             busId = id,
             routeId = mainRoute.toString(),
             mainRouteId = mainRoute,
@@ -121,7 +121,7 @@ class ExampleUnitTest {
             departureZh = "起站",
             destinationZh = "訖站",
             providerName = "客運",
-            goBack = "0",
+            goBack = goBack,
             longitude = 121.52,
             latitude = 25.04,
             speed = 30,
@@ -133,11 +133,13 @@ class ExampleUnitTest {
         )
 
         val buses = listOf(
-            sampleBus("BUS-SEL", 101, "307"),
-            sampleBus("BUS-SAME", 101, "307"),
-            sampleBus("BUS-PIN1", 202, "299"),
-            sampleBus("BUS-PIN2", 101, "307"),
-            sampleBus("BUS-OTHER", 303, "藍26"),
+            sampleBus("BUS-SEL", 101, "307", goBack = "0"),
+            sampleBus("BUS-SAME", 101, "307", goBack = "0"),
+            sampleBus("BUS-OPP", 101, "307", goBack = "1"),
+            sampleBus("BUS-PIN1", 202, "299", goBack = "0"),
+            sampleBus("BUS-PIN2", 101, "307", goBack = "0"),
+            sampleBus("BUS-PINLINE", 404, "紅30", goBack = "0"),
+            sampleBus("BUS-OTHER", 303, "藍26", goBack = "0"),
         )
         val poses = buses.associateBy(
             keySelector = { it.busId },
@@ -149,7 +151,9 @@ class ExampleUnitTest {
             poses = poses,
             selectedBusId = "BUS-SEL",
             selectedLineKey = "101",
+            activeGoBack = "0",
             pinnedBusIds = setOf("BUS-PIN1", "BUS-PIN2"),
+            pinnedLineKeys = setOf("404"),
             onlySelectedLine = false,
         )
 
@@ -160,8 +164,10 @@ class ExampleUnitTest {
 
         assertEquals(GeoJsonSerializer.TIER_SELECTED, tierById["BUS-SEL"])
         assertEquals(GeoJsonSerializer.TIER_SAME_LINE, tierById["BUS-SAME"])
+        assertEquals(GeoJsonSerializer.TIER_SAME_LINE_OPPOSITE, tierById["BUS-OPP"])
         assertEquals(GeoJsonSerializer.TIER_PINNED, tierById["BUS-PIN1"])
         assertEquals(GeoJsonSerializer.TIER_PINNED, tierById["BUS-PIN2"])
+        assertEquals(GeoJsonSerializer.TIER_PINNED, tierById["BUS-PINLINE"])
         assertEquals(GeoJsonSerializer.TIER_OTHER, tierById["BUS-OTHER"])
 
         // Verify unused properties were stripped from Bus GeoJSON
@@ -175,20 +181,41 @@ class ExampleUnitTest {
         assertTrue(sampleFeature.hasProperty("azimuth"))
         assertTrue(sampleFeature.hasProperty("tier"))
 
-        // When onlySelectedLine = true, only buses belonging to lineKey "101" are included
+        // When onlySelectedLine = true, only buses belonging to lineKey "101" or pinnedLineKeys are included
         val filteredJson = GeoJsonSerializer.buildBusesGeoJsonString(
             buses = buses,
             poses = poses,
             selectedBusId = "BUS-SEL",
             selectedLineKey = "101",
+            activeGoBack = "0",
             pinnedBusIds = setOf("BUS-PIN1", "BUS-PIN2"),
             onlySelectedLine = true,
         )
         val filteredFc = FeatureCollection.fromJson(filteredJson)
         val filteredIds = filteredFc.features()!!.map { it.getStringProperty("busId") }.toSet()
-        assertEquals(setOf("BUS-SEL", "BUS-SAME", "BUS-PIN2"), filteredIds)
+        assertEquals(setOf("BUS-SEL", "BUS-SAME", "BUS-OPP", "BUS-PIN2"), filteredIds)
         assertFalse(filteredIds.contains("BUS-PIN1"))
         assertFalse(filteredIds.contains("BUS-OTHER"))
+
+        // When includeOtherBuses = false (all-buses toggle off), selected/same-line/pinned remain visible
+        val highlightedOnlyJson = GeoJsonSerializer.buildBusesGeoJsonString(
+            buses = buses,
+            poses = poses,
+            selectedBusId = "BUS-SEL",
+            selectedLineKey = "101",
+            activeGoBack = "0",
+            pinnedBusIds = setOf("BUS-PIN1", "BUS-PIN2"),
+            pinnedLineKeys = setOf("404"),
+            onlySelectedLine = false,
+            includeOtherBuses = false,
+        )
+        val highlightedOnlyIds = FeatureCollection.fromJson(highlightedOnlyJson)
+            .features()!!.map { it.getStringProperty("busId") }.toSet()
+        assertEquals(
+            setOf("BUS-SEL", "BUS-SAME", "BUS-OPP", "BUS-PIN1", "BUS-PIN2", "BUS-PINLINE"),
+            highlightedOnlyIds,
+        )
+        assertFalse(highlightedOnlyIds.contains("BUS-OTHER"))
 
         // Viewport culling: culls normal buses outside overscan bounds while keeping selected, pinned, followed, and same-line
         val tightViewport = CameraViewport(
@@ -203,13 +230,18 @@ class ExampleUnitTest {
             poses = poses,
             selectedBusId = "BUS-SEL",
             selectedLineKey = "101",
+            activeGoBack = "0",
             pinnedBusIds = setOf("BUS-PIN1", "BUS-PIN2"),
+            pinnedLineKeys = setOf("404"),
             onlySelectedLine = false,
             viewport = tightViewport,
         )
         val culledIds = FeatureCollection.fromJson(culledJson)
             .features()!!.map { it.getStringProperty("busId") }.toSet()
-        assertEquals(setOf("BUS-SEL", "BUS-SAME", "BUS-PIN1", "BUS-PIN2"), culledIds)
+        assertEquals(
+            setOf("BUS-SEL", "BUS-SAME", "BUS-OPP", "BUS-PIN1", "BUS-PIN2", "BUS-PINLINE"),
+            culledIds,
+        )
         assertFalse(culledIds.contains("BUS-OTHER"))
     }
 

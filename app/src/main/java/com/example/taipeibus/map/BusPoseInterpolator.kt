@@ -71,6 +71,7 @@ class BusPoseInterpolator(
         selectedBusId: String?,
         followingBusIdProvider: () -> String?,
         pinnedBusIds: Set<String>,
+        pinnedLineKeys: Set<String> = emptySet(),
         activeLineKey: String?,
         isBusEnabledProvider: () -> Boolean,
         isAppInForegroundProvider: () -> Boolean,
@@ -153,11 +154,20 @@ class BusPoseInterpolator(
                         val isHighlighted = bus.busId == selectedBusId ||
                                 bus.busId == currentFollowingId ||
                                 pinnedBusIds.contains(bus.busId) ||
+                                pinnedLineKeys.contains(bus.lineKey) ||
                                 (activeLineKey != null && bus.lineKey == activeLineKey)
                         if (
                             isHighlighted ||
-                            activeViewport.containsWithOverscan(bus.latitude, bus.longitude) ||
-                            activeViewport.containsWithOverscan(prev.currentLat, prev.currentLon)
+                            (isBusEnabledProvider() && (
+                                    activeViewport.containsWithOverscan(
+                                        bus.latitude,
+                                        bus.longitude
+                                    ) ||
+                                            activeViewport.containsWithOverscan(
+                                                prev.currentLat,
+                                                prev.currentLon
+                                            )
+                                    ))
                         ) {
                             hasVisibleMovement = true
                         }
@@ -245,9 +255,7 @@ class BusPoseInterpolator(
                         }
                     }
 
-                    if (isBusEnabledProvider()) {
-                        onRebuildRequested()
-                    }
+                    onRebuildRequested()
 
                     if (rawFraction >= 1f) break
                     delay(frameDelayMs)

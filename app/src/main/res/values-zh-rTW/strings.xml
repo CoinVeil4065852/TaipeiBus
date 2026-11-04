@@ -76,7 +76,9 @@
     <string name="banner_filter_line_only">僅顯示 %1$s 路線公車 (%2$d 輛)</string>
     <string name="cd_show_all_buses">顯示全部公車</string>
     <string name="pinned_bus_chip_label">%1$s (%2$s)</string>
+    <string name="pinned_line_chip_label">%1$s 路線</string>
     <string name="cd_unpin_bus_id">取消釘選 %1$s</string>
+    <string name="cd_unpin_line_name">取消釘選路線 %1$s</string>
     <string name="cd_clear_all_pinned">清除全部釘選</string>
     <string name="loading_initial_bus_and_map">正在載入臺北市即時公車與離線地圖…</string>
     <string name="cd_close">關閉</string>
@@ -87,6 +89,8 @@
     <string name="cd_enable_filter_line_only">僅顯示此路線公車</string>
     <string name="cd_unpin_bus">取消釘選公車</string>
     <string name="cd_pin_bus">釘選公車</string>
+    <string name="cd_unpin_line">取消釘選路線</string>
+    <string name="cd_pin_line">釘選路線</string>
     <string name="cd_stop_follow_bus">停止跟隨此公車</string>
     <string name="cd_follow_bus">跟隨此公車移動</string>
     <string name="bus_inactive_route_hint">目前此路線無發車中車輛 · 顯示路線軌跡</string>
@@ -94,6 +98,7 @@
     <string name="bus_plate_prefix">車牌 %1$s</string>
     <string name="bus_car_type_bullet">· %1$s</string>
     <string name="bus_speed_bullet">· %1$d km/h</string>
+    <string name="bus_speed_format">%1$d km/h</string>
     <string name="bus_azimuth_bullet">· 方位 %1$d°</string>
     <string name="bus_located_at_format">定位於 %1$s (%2$s)</string>
     <string name="bus_default_route_title">公車路線</string>
