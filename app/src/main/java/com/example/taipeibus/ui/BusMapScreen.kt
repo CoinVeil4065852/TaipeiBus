@@ -11,9 +11,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -656,19 +653,19 @@ fun BusMapScreen(
             transitionSpec = {
                 val enter = slideInVertically(
                     animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        dampingRatio = Spring.DampingRatioNoBouncy,
                         stiffness = Spring.StiffnessMediumLow,
                     ),
                     initialOffsetY = { it },
-                ) + fadeIn(animationSpec = tween(180))
+                )
 
                 val exit = slideOutVertically(
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium,
+                        stiffness = Spring.StiffnessMediumLow,
                     ),
                     targetOffsetY = { it },
-                ) + fadeOut(animationSpec = tween(150))
+                )
 
                 (enter togetherWith exit).using(SizeTransform(clip = false))
             },
