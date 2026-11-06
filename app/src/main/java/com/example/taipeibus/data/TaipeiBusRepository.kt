@@ -220,9 +220,12 @@ class TaipeiBusRepository(context: Context) {
                                 if (sId in stopIds && estSec != Int.MIN_VALUE) {
                                     if (mainRouteId == null || rId == mainRouteId || !result.containsKey(sId)) {
                                         val existing = result[sId]
+                                        val isBetterEstimate = existing == null ||
+                                                (existing.estimateSeconds < 0 && estSec >= 0) ||
+                                                (existing.estimateSeconds >= 0 && estSec >= 0 && estSec < existing.estimateSeconds)
                                         val shouldWrite = existing == null ||
-                                            (mainRouteId != null && rId == mainRouteId &&
-                                                (existing.estimateSeconds < 0 || (estSec >= 0 && estSec < existing.estimateSeconds)))
+                                                (mainRouteId != null && rId == mainRouteId && isBetterEstimate) ||
+                                                (mainRouteId == null && isBetterEstimate)
                                         if (shouldWrite) {
                                             result[sId] = StopEtaInfo(
                                                 stopId = sId,
@@ -242,6 +245,211 @@ class TaipeiBusRepository(context: Context) {
             }
             result
         }
+    }
+
+    suspend fun getStopGroupOverlay(
+        targetStopId: Int,
+        fallbackStopNameZh: String? = null,
+    ): SelectedStopGroupOverlay? = withContext(Dispatchers.IO) {
+        ensureRoutesLoaded()
+        val byId = routesById.orEmpty()
+        val byPath = routesByPathAttr.orEmpty()
+
+        val stopsByRoute = try {
+            ensureStopsDeferred().await()
+        } catch (_: Exception) {
+            synchronized(this@TaipeiBusRepository) { stopsDeferred = null }
+            ensureStopsDeferred().await()
+        }
+        val shapeIndex = try {
+            ensureShapesDeferred().await()
+        } catch (_: Exception) {
+            synchronized(this@TaipeiBusRepository) { shapesDeferred = null }
+            ensureShapesDeferred().await()
+        }
+
+        var targetStop: BusStop? = null
+        for (routeStops in stopsByRoute.values) {
+            for (i in routeStops.indices) {
+                val s = routeStops[i]
+                if (s.id == targetStopId) {
+                    targetStop = s
+                    break
+                }
+            }
+            if (targetStop != null) break
+        }
+
+        val resolvedNameZh = targetStop?.nameZh?.takeIf { it.isNotBlank() }
+            ?: fallbackStopNameZh?.takeIf { it.isNotBlank() }
+            ?: return@withContext null
+
+        val matchingStops = ArrayList<BusStop>(32)
+        for (routeStops in stopsByRoute.values) {
+            for (i in routeStops.indices) {
+                val s = routeStops[i]
+                if (s.nameZh == resolvedNameZh) {
+                    matchingStops.add(s)
+                }
+            }
+        }
+        if (matchingStops.isEmpty()) return@withContext null
+
+        // Group same-name stops into physical pole clusters within ~24m (0.00022 deg)
+        val clusterRadiusSq = 0.00022 * 0.00022
+        val rawClusters = ArrayList<MutableList<BusStop>>(4)
+        for (i in matchingStops.indices) {
+            val stop = matchingStops[i]
+            var assigned: MutableList<BusStop>? = null
+            for (j in rawClusters.indices) {
+                val group = rawClusters[j]
+                val rep = group[0]
+                if (sqDist(
+                        stop.longitude,
+                        stop.latitude,
+                        rep.longitude,
+                        rep.latitude
+                    ) <= clusterRadiusSq
+                ) {
+                    assigned = group
+                    break
+                }
+            }
+            if (assigned != null) {
+                assigned.add(stop)
+            } else {
+                rawClusters.add(mutableListOf(stop))
+            }
+        }
+
+        // Sort clusters geographically (north-to-south, west-to-east) for stable A, B, C codes
+        rawClusters.sortWith { a, b ->
+            val aLat = a.sumOf { it.latitude } / a.size
+            val bLat = b.sumOf { it.latitude } / b.size
+            val latCmp = bLat.compareTo(aLat)
+            if (latCmp != 0) {
+                latCmp
+            } else {
+                val aLon = a.sumOf { it.longitude } / a.size
+                val bLon = b.sumOf { it.longitude } / b.size
+                aLon.compareTo(bLon)
+            }
+        }
+
+        var selectedClusterCode = "A"
+        val builtClusters = ArrayList<StopLocationCluster>(rawClusters.size)
+
+        for (clusterIdx in rawClusters.indices) {
+            val group = rawClusters[clusterIdx]
+            val code = indexToClusterCode(clusterIdx)
+            val avgLat = group.sumOf { it.latitude } / group.size
+            val avgLon = group.sumOf { it.longitude } / group.size
+            val stopIds = HashSet<Int>(group.size * 4 / 3 + 1)
+            val routeEntriesByKey = LinkedHashMap<String, StopRouteEntry>()
+            val routeLinesByLineKey = LinkedHashMap<String, List<List<Point>>>()
+            var address = ""
+
+            for (i in group.indices) {
+                val st = group[i]
+                stopIds.add(st.id)
+                if (st.id == targetStopId) {
+                    selectedClusterCode = code
+                }
+                if (address.isBlank() && st.address.isNotBlank()) {
+                    address = st.address
+                }
+
+                val meta = byId[st.routeId] ?: byPath[st.routeId]
+                val mainRouteId = meta?.id ?: st.routeId
+                val pathAttrId = meta?.pathAttributeId ?: st.routeId
+                val lineKey = mainRouteId.toString()
+                val routeName = meta?.nameZh?.takeIf { it.isNotBlank() } ?: lineKey
+                val dedupKey = "${mainRouteId}_${st.goBack}"
+
+                if (!routeEntriesByKey.containsKey(dedupKey)) {
+                    routeEntriesByKey[dedupKey] = StopRouteEntry(
+                        lineKey = lineKey,
+                        mainRouteId = mainRouteId,
+                        routeName = routeName,
+                        goBack = st.goBack,
+                        departureZh = meta?.departureZh.orEmpty(),
+                        destinationZh = meta?.destinationZh.orEmpty(),
+                        providerName = meta?.providerName.orEmpty(),
+                        stopId = st.id,
+                        seqNo = st.seqNo,
+                    )
+
+                    val allRouteStops = stopsByRoute[mainRouteId]
+                        ?: stopsByRoute[st.routeId]
+                        ?: emptyList()
+                    val candidateShapes: List<BusShapeRecord> = buildList {
+                        addAll(shapeIndex.bySubRouteId[pathAttrId].orEmpty())
+                        if (isEmpty()) {
+                            val mainShapes = shapeIndex.byRouteId[mainRouteId].orEmpty()
+                            val primary = mainShapes.filter { it.subRouteId == -1 }
+                            addAll(primary.ifEmpty { mainShapes })
+                        }
+                    }
+                    val (_, lines) = resolveDirectionStopsAndLines(
+                        allRouteStops = allRouteStops,
+                        candidateShapes = candidateShapes,
+                        targetGoBack = st.goBack,
+                        fallbackToAll = true,
+                    )
+                    if (lines.isNotEmpty()) {
+                        val existingLines = routeLinesByLineKey[lineKey].orEmpty()
+                        routeLinesByLineKey[lineKey] = existingLines + lines
+                    }
+                }
+            }
+
+            val sortedRoutes = routeEntriesByKey.values.sortedWith(
+                compareBy<StopRouteEntry> { it.routeName.length }
+                    .thenBy { it.routeName }
+                    .thenBy { it.goBack },
+            )
+
+            val topTargets = sortedRoutes.asSequence()
+                .mapNotNull { entry ->
+                    val target = if (entry.goBack == "1") entry.departureZh else entry.destinationZh
+                    target.takeIf { it.isNotBlank() }
+                }
+                .distinct()
+                .take(2)
+                .toList()
+            val directionHint = when {
+                topTargets.isNotEmpty() -> "往" + topTargets.joinToString("、")
+                address.isNotBlank() -> address
+                else -> ""
+            }
+
+            builtClusters.add(
+                StopLocationCluster(
+                    code = code,
+                    nameZh = resolvedNameZh,
+                    latitude = avgLat,
+                    longitude = avgLon,
+                    address = address,
+                    directionHint = directionHint,
+                    stopIds = stopIds,
+                    routes = sortedRoutes,
+                    routeLinesByLineKey = routeLinesByLineKey,
+                ),
+            )
+        }
+
+        SelectedStopGroupOverlay(
+            stopNameZh = resolvedNameZh,
+            selectedClusterCode = selectedClusterCode,
+            clusters = builtClusters,
+        )
+    }
+
+    private fun indexToClusterCode(index: Int): String {
+        if (index in 0..25) return ('A' + index).toString()
+        val first = ('A' + (index / 26 - 1).coerceAtLeast(0))
+        val second = ('A' + (index % 26))
+        return "$first$second"
     }
 
     suspend fun getRouteOverlayForStaticRoute(

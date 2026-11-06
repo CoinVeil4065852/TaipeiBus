@@ -210,6 +210,17 @@ object MapStyleLayerManager {
             BusMarkerBitmaps.IMAGE_ROUTE_DIRECTION_ARROW,
             BusMarkerBitmaps.createRouteDirectionArrowIcon(context),
         )
+        for (ch in 'A'..'H') {
+            val code = ch.toString()
+            style.addImage(
+                BusMarkerBitmaps.stopClusterImageId(code, selected = false),
+                BusMarkerBitmaps.createStopClusterIcon(context, code, selected = false),
+            )
+            style.addImage(
+                BusMarkerBitmaps.stopClusterImageId(code, selected = true),
+                BusMarkerBitmaps.createStopClusterIcon(context, code, selected = true),
+            )
+        }
 
         val busSourceOptions = GeoJsonOptions().withCluster(false).withMaxZoom(15)
         val stationSourceOptions = GeoJsonOptions().withCluster(false).withMaxZoom(14)
@@ -555,7 +566,7 @@ object MapStyleLayerManager {
             val stopsLayer = SymbolLayer(LAYER_ROUTE_STOPS, SOURCE_ROUTE_STOPS)
                 .withProperties(
                     PropertyFactory.visibility(Property.VISIBLE),
-                    PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_STATION),
+                    PropertyFactory.iconImage(Expression.get(GeoJsonSerializer.PROP_STOP_ICON)),
                     PropertyFactory.iconSize(
                         Expression.interpolate(
                             Expression.linear(),
@@ -589,7 +600,7 @@ object MapStyleLayerManager {
             val selectedStopLayer = SymbolLayer(LAYER_ROUTE_STOP_SELECTED, SOURCE_ROUTE_STOPS)
                 .withProperties(
                     PropertyFactory.visibility(Property.VISIBLE),
-                    PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_STATION_SELECTED),
+                    PropertyFactory.iconImage(Expression.get(GeoJsonSerializer.PROP_STOP_ICON)),
                     PropertyFactory.iconSize(1.15f),
                     PropertyFactory.iconAllowOverlap(true),
                     PropertyFactory.iconIgnorePlacement(true),

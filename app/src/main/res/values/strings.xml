@@ -103,10 +103,16 @@
     <string name="bus_located_at_format">定位於 %1$s (%2$s)</string>
     <string name="bus_default_route_title">公車路線</string>
     <string name="cd_fit_entire_route">檢視整條路線</string>
-    <string name="route_stops_header_count">沿途停靠站 (%1$d 站) · 點擊站牌定位</string>
+    <string name="route_stops_header_count">沿途停靠站 (%1$d 站) · 再點一次站牌查看站點資訊</string>
     <string name="loading_short">載入中…</string>
     <string name="route_stops_loading">正在載入站牌與即時到站時間…</string>
     <string name="route_stops_empty">暫無此方向之站牌資料</string>
+    <string name="stop_info_subtitle_routes_count">停靠 %1$d 條路線</string>
+    <string name="stop_info_subtitle_active_buses">線上 %1$d 輛</string>
+    <string name="stop_info_cluster_tab_format">%1$s 站牌 (%2$d線)</string>
+    <string name="stop_info_cluster_tab_with_hint">%1$s · %2$s</string>
+    <string name="stop_info_routes_header">停靠此站之公車路線 (%1$d 條) · 點擊切換路線</string>
+    <string name="stop_info_empty_routes">暫無停靠此站位之公車路線資料</string>
 
     <!-- YouBike Station Sheet -->
     <string name="youbike_brand_badge">YouBike</string>

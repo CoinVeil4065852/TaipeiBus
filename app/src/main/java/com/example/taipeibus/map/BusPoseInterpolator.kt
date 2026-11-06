@@ -73,6 +73,7 @@ class BusPoseInterpolator(
         pinnedBusIds: Set<String>,
         pinnedLineKeys: Set<String> = emptySet(),
         activeLineKey: String?,
+        activeStopLineKeys: Set<String> = emptySet(),
         isBusEnabledProvider: () -> Boolean,
         isAppInForegroundProvider: () -> Boolean,
         cameraViewportProvider: () -> CameraViewport,
@@ -155,18 +156,19 @@ class BusPoseInterpolator(
                                 bus.busId == currentFollowingId ||
                                 pinnedBusIds.contains(bus.busId) ||
                                 pinnedLineKeys.contains(bus.lineKey) ||
-                                (activeLineKey != null && bus.lineKey == activeLineKey)
+                                (activeLineKey != null && bus.lineKey == activeLineKey) ||
+                                activeStopLineKeys.contains(bus.lineKey)
                         if (
                             isHighlighted ||
                             (isBusEnabledProvider() && (
                                     activeViewport.containsWithOverscan(
                                         bus.latitude,
-                                        bus.longitude
+                                        bus.longitude,
                                     ) ||
-                                            activeViewport.containsWithOverscan(
-                                                prev.currentLat,
-                                                prev.currentLon
-                                            )
+                                    activeViewport.containsWithOverscan(
+                                        prev.currentLat,
+                                        prev.currentLon,
+                                    )
                                     ))
                         ) {
                             hasVisibleMovement = true

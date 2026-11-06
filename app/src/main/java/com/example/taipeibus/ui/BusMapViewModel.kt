@@ -10,9 +10,13 @@ import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusLineSearchResult
 import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.BusSearchResults
+import com.example.taipeibus.data.BusStop
 import com.example.taipeibus.data.SearchFilterTab
 import com.example.taipeibus.data.SelectedBusRouteOverlay
+import com.example.taipeibus.data.SelectedStopGroupOverlay
 import com.example.taipeibus.data.StopEtaInfo
+import com.example.taipeibus.data.StopLocationCluster
+import com.example.taipeibus.data.StopRouteEntry
 import com.example.taipeibus.data.TaipeiBusRepository
 import com.example.taipeibus.data.ThemeMode
 import com.example.taipeibus.data.YouBikeRepository
@@ -43,6 +47,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.maplibre.geojson.Point
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 
@@ -69,10 +74,23 @@ sealed interface MapSelectionState {
         val pendingBus: BusInfo? = null,
     ) : MapSelectionState
 
+    data class StopSelected(
+        val stopNameZh: String,
+        val targetStopId: Int,
+        val stopGroupOverlay: SelectedStopGroupOverlay? = null,
+    ) : MapSelectionState
+
     data class YouBikeSelected(
         val station: YouBikeStation,
     ) : MapSelectionState
 }
+
+private data class SelectionHistoryEntry(
+    val selection: MapSelectionState,
+    val selectedStopId: Int?,
+    val isFilteringSelectedLineOnly: Boolean,
+    val followingBusId: String?,
+)
 
 data class BusMapUiState(
     val isLoading: Boolean = true,
@@ -91,6 +109,8 @@ data class BusMapUiState(
     val searchResults: BusSearchResults = BusSearchResults(),
     // Unified bottom drawer selection state
     val selection: MapSelectionState = MapSelectionState.None,
+    val hasSelectionBackStack: Boolean = false,
+    val fitRouteRequestId: Int = 0,
     val isFilteringSelectedLineOnly: Boolean = false,
     val sameLineBusCount: Int = 0,
     val selectedRouteEtas: Map<Int, StopEtaInfo> = emptyMap(),
@@ -133,6 +153,44 @@ data class BusMapUiState(
             else -> null
         }
 
+    val selectedStopGroup: SelectedStopGroupOverlay?
+        get() = (selection as? MapSelectionState.StopSelected)?.stopGroupOverlay
+
+    val activeStopCluster: StopLocationCluster?
+        get() = selectedStopGroup?.activeCluster
+
+    val activeStopLineKeys: Set<String>
+        get() = activeStopCluster?.servingLineKeys ?: emptySet()
+
+    val activeStopLineDirections: Set<Pair<String, String>>
+        get() = activeStopCluster?.servingLineDirections ?: emptySet()
+
+    val activeStopBusCountsByLineDirection: Map<Pair<String, String>, Int>
+        get() {
+            val stopLineKeys = activeStopLineKeys
+            if (stopLineKeys.isEmpty() || buses.isEmpty()) return emptyMap()
+            val counts = HashMap<Pair<String, String>, Int>(stopLineKeys.size * 2 + 1)
+            for (i in buses.indices) {
+                val bus = buses[i]
+                if (stopLineKeys.contains(bus.lineKey)) {
+                    val key = bus.lineKey to bus.goBack
+                    counts[key] = (counts[key] ?: 0) + 1
+                }
+            }
+            return counts
+        }
+
+    val totalServingActiveBusCount: Int
+        get() {
+            val stopLineKeys = activeStopLineKeys
+            if (stopLineKeys.isEmpty() || buses.isEmpty()) return 0
+            var count = 0
+            for (i in buses.indices) {
+                if (stopLineKeys.contains(buses[i].lineKey)) count++
+            }
+            return count
+        }
+
     val isRouteDrawerOpen: Boolean
         get() = selection is MapSelectionState.RouteStopsOpen
 
@@ -163,8 +221,12 @@ data class BusMapUiState(
             is MapSelectionState.RouteStopsOpen ->
                 selection.routeOverlay?.bus?.routeName ?: selection.pendingBus?.routeName
 
+            is MapSelectionState.StopSelected -> selection.stopNameZh
             else -> null
         }
+
+    val canNavigateBack: Boolean
+        get() = isSettingsOpen || isSearchOpen || selection != MapSelectionState.None || hasSelectionBackStack
 
     val pinnedLineNames: Map<String, String>
         get() {
@@ -200,6 +262,8 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         scope = viewModelScope,
         onRebuildRequested = ::requestBusesGeoJsonRebuild,
     )
+
+    private val selectionBackStack = ArrayDeque<SelectionHistoryEntry>()
 
     private val _uiState = MutableStateFlow(
         BusMapUiState(
@@ -276,6 +340,105 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         loadInitialRouteCatalog()
     }
 
+    private fun pushCurrentSelectionToBackStack() {
+        val current = _uiState.value
+        val sel = current.selection
+        if (sel is MapSelectionState.None) return
+        val top = selectionBackStack.lastOrNull()
+        val entry = SelectionHistoryEntry(
+            selection = sel,
+            selectedStopId = current.selectedStopId,
+            isFilteringSelectedLineOnly = current.isFilteringSelectedLineOnly,
+            followingBusId = current.followingBusId,
+        )
+        if (top != entry) {
+            selectionBackStack.addLast(entry)
+            while (selectionBackStack.size > 16) {
+                selectionBackStack.removeFirst()
+            }
+        }
+    }
+
+    fun navigateBack(): Boolean {
+        val current = _uiState.value
+        if (current.isSettingsOpen) {
+            closeSettings()
+            return true
+        }
+        if (current.isSearchOpen) {
+            closeSearch()
+            return true
+        }
+        val previous = selectionBackStack.removeLastOrNull()
+        if (previous != null) {
+            restoreSelectionHistoryEntry(previous)
+            return true
+        }
+        if (current.selection != MapSelectionState.None) {
+            clearSelectedBus(recordHistory = false)
+            return true
+        }
+        return false
+    }
+
+    private fun restoreSelectionHistoryEntry(entry: SelectionHistoryEntry) {
+        etaPollingJob?.cancel()
+        val restoredFollowId = entry.followingBusId
+        if (restoredFollowId != null) {
+            val targetBus = _uiState.value.busesById[restoredFollowId]
+            if (targetBus != null) {
+                poseInterpolator.updateFollowedBusPoseImmediate(targetBus)
+            } else {
+                poseInterpolator.clearFollowedBusPose()
+            }
+        } else {
+            poseInterpolator.clearFollowedBusPose()
+        }
+
+        _uiState.update { state ->
+            val activeLineKey = when (val sel = entry.selection) {
+                is MapSelectionState.BusSelected -> sel.bus.lineKey
+                is MapSelectionState.RouteStopsOpen ->
+                    sel.routeOverlay?.bus?.lineKey ?: sel.pendingBus?.lineKey
+
+                else -> null
+            }
+            val sameLineCount = if (activeLineKey != null) {
+                state.buses.count { it.lineKey == activeLineKey }
+            } else {
+                0
+            }
+            state.copy(
+                selection = entry.selection,
+                hasSelectionBackStack = selectionBackStack.isNotEmpty(),
+                selectedStopId = entry.selectedStopId,
+                isFilteringSelectedLineOnly = entry.isFilteringSelectedLineOnly &&
+                        (activeLineKey != null || entry.selection is MapSelectionState.StopSelected),
+                sameLineBusCount = sameLineCount,
+                selectedRouteEtas = emptyMap(),
+                followingBusId = restoredFollowId,
+                isRouteLoading = false,
+            )
+        }
+        requestBusesGeoJsonRebuild()
+
+        when (val sel = entry.selection) {
+            is MapSelectionState.BusSelected -> {
+                sel.routeOverlay?.let { startEtaPollingForRoute(it) }
+            }
+
+            is MapSelectionState.RouteStopsOpen -> {
+                sel.routeOverlay?.let { startEtaPollingForRoute(it) }
+            }
+
+            is MapSelectionState.StopSelected -> {
+                sel.stopGroupOverlay?.let { startEtaPollingForStopGroup(it) }
+            }
+
+            else -> Unit
+        }
+    }
+
     fun setAppInForeground(inForeground: Boolean) {
         if (isAppInForeground.value == inForeground) return
         isAppInForeground.value = inForeground
@@ -308,6 +471,43 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun cameraCenterCoordinates(): Pair<Double, Double> {
+        val vp = cameraViewport
+        return ((vp.minLat + vp.maxLat) * 0.5) to ((vp.minLon + vp.maxLon) * 0.5)
+    }
+
+    private fun findNearestStopId(
+        stops: List<BusStop>,
+        targetLat: Double,
+        targetLon: Double,
+    ): Int? {
+        if (stops.isEmpty()) return null
+        val cosLat = cos(Math.toRadians(targetLat))
+        var bestStopId: Int? = null
+        var bestDistSq = Double.MAX_VALUE
+        for (i in stops.indices) {
+            val stop = stops[i]
+            val dLat = stop.latitude - targetLat
+            val dLon = (stop.longitude - targetLon) * cosLat
+            val distSq = dLat * dLat + dLon * dLon
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq
+                bestStopId = stop.id
+            }
+        }
+        return bestStopId
+    }
+
+    private fun withInitialScrollStop(
+        overlay: SelectedBusRouteOverlay?,
+        referenceLat: Double,
+        referenceLon: Double,
+    ): SelectedBusRouteOverlay? {
+        if (overlay == null) return null
+        val nearestId = findNearestStopId(overlay.stops, referenceLat, referenceLon)
+        return overlay.copy(initialScrollStopId = nearestId)
+    }
+
     private fun loadInitialRouteCatalog() {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
@@ -327,10 +527,13 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             geoJsonRebuildRequests.collect {
                 val state = _uiState.value
                 val selectedLineKey = state.activeLineKey
+                val activeStopLineKeys = state.activeStopLineKeys
+                val activeStopLineDirections = state.activeStopLineDirections
                 val hasActiveOrPinned = !selectedLineKey.isNullOrBlank() ||
                         state.selectedBus != null ||
                         state.pinnedBusIds.isNotEmpty() ||
-                        state.pinnedLineKeys.isNotEmpty()
+                        state.pinnedLineKeys.isNotEmpty() ||
+                        activeStopLineKeys.isNotEmpty()
 
                 if (!state.isBusEnabled && !hasActiveOrPinned) {
                     lastBuiltViewport = null
@@ -348,7 +551,10 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                     activeGoBack = state.activeGoBack,
                     pinnedBusIds = state.pinnedBusIds,
                     pinnedLineKeys = state.pinnedLineKeys,
-                    onlySelectedLine = state.isFilteringSelectedLineOnly && !selectedLineKey.isNullOrBlank(),
+                    activeStopLineKeys = activeStopLineKeys,
+                    activeStopLineDirections = activeStopLineDirections,
+                    onlySelectedLine = state.isFilteringSelectedLineOnly &&
+                            (!selectedLineKey.isNullOrBlank() || activeStopLineKeys.isNotEmpty()),
                     includeOtherBuses = state.isBusEnabled,
                     viewport = activeViewport,
                 )
@@ -398,6 +604,13 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                             map[lineKey] = combined
                         }
                     }
+                    val stopClusterLines = state.activeStopCluster?.routeLinesByLineKey.orEmpty()
+                    for ((lineKey, polylines) in stopClusterLines) {
+                        if (polylines.isNotEmpty()) {
+                            val existing = map[lineKey]
+                            map[lineKey] = if (existing != null) existing + polylines else polylines
+                        }
+                    }
                     map
                 }
                 .distinctUntilChanged()
@@ -411,18 +624,37 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     private fun observeStopsGeoJson() {
         viewModelScope.launch(Dispatchers.Default) {
             _uiState
-                .map { Triple(it.selectedRoute?.stops.orEmpty(), it.selectedRouteEtas, it.selectedStopId) }
-                .distinctUntilChanged()
-                .collectLatest { (stops, etas, selectedStopId) ->
-                    _stopsGeoJsonFlow.value = GeoJsonSerializer.buildStopsGeoJsonString(
-                        stops = stops,
-                        etas = etas,
-                        selectedStopId = selectedStopId,
-                        context = appContext,
+                .map { state ->
+                    StopsRenderKey(
+                        stops = state.selectedRoute?.stops.orEmpty(),
+                        etas = state.selectedRouteEtas,
+                        selectedStopId = state.selectedStopId,
+                        selectedStopGroup = state.selectedStopGroup,
                     )
+                }
+                .distinctUntilChanged()
+                .collectLatest { key ->
+                    val stopGroup = key.selectedStopGroup
+                    _stopsGeoJsonFlow.value = if (stopGroup != null) {
+                        GeoJsonSerializer.buildStopClustersGeoJsonString(stopGroup)
+                    } else {
+                        GeoJsonSerializer.buildStopsGeoJsonString(
+                            stops = key.stops,
+                            etas = key.etas,
+                            selectedStopId = key.selectedStopId,
+                            context = appContext,
+                        )
+                    }
                 }
         }
     }
+
+    private data class StopsRenderKey(
+        val stops: List<BusStop>,
+        val etas: Map<Int, StopEtaInfo>,
+        val selectedStopId: Int?,
+        val selectedStopGroup: SelectedStopGroupOverlay?,
+    )
 
     private fun observeYouBikeGeoJson() {
         viewModelScope.launch(Dispatchers.Default) {
@@ -562,7 +794,8 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                         it.activeLineKey != null ||
                                 it.selectedBus != null ||
                                 it.pinnedBusIds.isNotEmpty() ||
-                                it.pinnedLineKeys.isNotEmpty()
+                                it.pinnedLineKeys.isNotEmpty() ||
+                                it.activeStopLineKeys.isNotEmpty()
                     }
                     .distinctUntilChanged(),
                 isAppInForeground,
@@ -613,7 +846,8 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             val hasSelectedOrPinned = state.activeLineKey != null ||
                     state.selectedBus != null ||
                     state.pinnedBusIds.isNotEmpty() ||
-                    state.pinnedLineKeys.isNotEmpty()
+                    state.pinnedLineKeys.isNotEmpty() ||
+                    state.activeStopLineKeys.isNotEmpty()
             if (state.isBusEnabled || hasSelectedOrPinned) {
                 refreshBusesInternal()
             }
@@ -623,6 +857,10 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             val selectedRoute = _uiState.value.selectedRoute
             if (selectedRoute != null) {
                 refreshSelectedRouteEtas(selectedRoute)
+            }
+            val selectedStopGroup = _uiState.value.selectedStopGroup
+            if (selectedStopGroup != null) {
+                refreshSelectedStopGroupEtas(selectedStopGroup)
             }
         }
     }
@@ -694,6 +932,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                 pinnedBusIds = currentSnap.pinnedBusIds,
                 pinnedLineKeys = currentSnap.pinnedLineKeys,
                 activeLineKey = currentSnap.activeLineKey,
+                activeStopLineKeys = currentSnap.activeStopLineKeys,
                 isBusEnabledProvider = { _uiState.value.isBusEnabled },
                 isAppInForegroundProvider = { isAppInForeground.value },
                 cameraViewportProvider = { cameraViewport },
@@ -806,18 +1045,32 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         line: BusLineSearchResult,
         preferredGoBack: String? = null,
     ) {
+        val state = _uiState.value
+        val userLoc = _userLocationFlow.value ?: state.userLocation
+        val (refLat, refLon) = if (userLoc != null) {
+            userLoc.latitude to userLoc.longitude
+        } else {
+            cameraCenterCoordinates()
+        }
         selectBusLineByKey(
             lineKey = line.lineKey,
             mainRouteIdHint = line.mainRouteId,
             preferredGoBack = preferredGoBack,
+            scrollRefLat = refLat,
+            scrollRefLon = refLon,
+            shouldFitCamera = true,
         )
     }
 
     fun selectPinnedLine(lineKey: String) {
+        val (centerLat, centerLon) = cameraCenterCoordinates()
         selectBusLineByKey(
             lineKey = lineKey,
             mainRouteIdHint = lineKey.toIntOrNull(),
             preferredGoBack = null,
+            scrollRefLat = centerLat,
+            scrollRefLon = centerLon,
+            shouldFitCamera = false,
         )
     }
 
@@ -825,6 +1078,10 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         lineKey: String,
         mainRouteIdHint: Int?,
         preferredGoBack: String?,
+        scrollRefLat: Double,
+        scrollRefLon: Double,
+        shouldFitCamera: Boolean,
+        initialSelectedStopId: Int? = null,
     ) {
         val state = _uiState.value
         val goCount = state.buses.count { it.lineKey == lineKey && it.goBack == "0" }
@@ -841,6 +1098,8 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             mainRouteIdHint ?: matchingRoute?.id ?: sampleBus?.mainRouteId ?: lineKey.toIntOrNull()
 
         if (mainRouteId == null && sampleBus == null) return
+
+        pushCurrentSelectionToBackStack()
 
         val pendingPlaceholder = sampleBus?.copy(
             busId = "ROUTE-$lineKey-$goBack",
@@ -877,9 +1136,10 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                     routeOverlay = null,
                     pendingBus = pendingPlaceholder,
                 ),
+                hasSelectionBackStack = selectionBackStack.isNotEmpty(),
                 sameLineBusCount = sameLineCount,
                 selectedRouteEtas = emptyMap(),
-                selectedStopId = null,
+                selectedStopId = initialSelectedStopId,
                 followingBusId = null,
                 isFollowingUser = false,
                 isRouteLoading = true,
@@ -888,12 +1148,13 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         requestBusesGeoJsonRebuild()
 
         viewModelScope.launch {
-            val routeOverlay = resolveRouteOverlayForLineKey(
+            val rawOverlay = resolveRouteOverlayForLineKey(
                 lineKey = lineKey,
                 mainRouteId = mainRouteId,
                 goBack = goBack,
                 sampleBus = sampleBus ?: pendingPlaceholder,
             )
+            val routeOverlay = withInitialScrollStop(rawOverlay, scrollRefLat, scrollRefLon)
 
             _uiState.update { current ->
                 val updatedPinnedOverlays =
@@ -907,6 +1168,11 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                         MapSelectionState.RouteStopsOpen(routeOverlay = routeOverlay)
                     } else {
                         MapSelectionState.None
+                    },
+                    fitRouteRequestId = if (shouldFitCamera && routeOverlay != null) {
+                        current.fitRouteRequestId + 1
+                    } else {
+                        current.fitRouteRequestId
                     },
                     pinnedRoutesOverlays = updatedPinnedOverlays,
                     isRouteLoading = false,
@@ -945,14 +1211,20 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         }.getOrNull()
     }
 
-    fun selectActiveRouteLine() {
+    fun selectActiveRouteLine(fromBusCard: Boolean = false) {
         val state = _uiState.value
         val activeBus = state.selectedBus
         val activeRoute = state.selectedRoute
         if (activeBus == null && activeRoute == null) return
 
+        val (refLat, refLon) = if (fromBusCard && activeBus != null && !activeBus.isInactiveRoutePlaceholder) {
+            activeBus.latitude to activeBus.longitude
+        } else {
+            cameraCenterCoordinates()
+        }
+
         val routeOverlayForLine = activeRoute?.let { overlay ->
-            if (!overlay.bus.isInactiveRoutePlaceholder) {
+            val withPlaceholderBus = if (!overlay.bus.isInactiveRoutePlaceholder) {
                 overlay.copy(
                     bus = overlay.bus.copy(
                         busId = "ROUTE-${overlay.bus.lineKey}-${overlay.bus.goBack}",
@@ -962,6 +1234,11 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 overlay
             }
+            withInitialScrollStop(withPlaceholderBus, refLat, refLon)
+        }
+
+        if (state.selection is MapSelectionState.BusSelected) {
+            pushCurrentSelectionToBackStack()
         }
 
         poseInterpolator.clearFollowedBusPose()
@@ -971,6 +1248,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                     routeOverlay = routeOverlayForLine,
                     pendingBus = activeBus,
                 ),
+                hasSelectionBackStack = selectionBackStack.isNotEmpty(),
                 followingBusId = null,
                 isFollowingUser = false,
             )
@@ -979,7 +1257,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
         if (routeOverlayForLine == null && activeBus != null) {
             viewModelScope.launch {
-                val routeOverlay = runCatching {
+                val rawOverlay = runCatching {
                     repository.getRouteOverlayForBus(
                         activeBus.copy(
                             busId = "ROUTE-${activeBus.lineKey}-${activeBus.goBack}",
@@ -987,6 +1265,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                         ),
                     )
                 }.getOrNull()
+                val routeOverlay = withInitialScrollStop(rawOverlay, refLat, refLon)
 
                 _uiState.update { current ->
                     current.copy(
@@ -1019,6 +1298,8 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        val (centerLat, centerLon) = cameraCenterCoordinates()
+
         val resolvedMainRouteId = baseBus.mainRouteId
             ?: baseBus.lineKey.toIntOrNull()
             ?: state.allRoutes.firstOrNull { it.nameZh == baseBus.routeName }?.id
@@ -1047,7 +1328,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         requestBusesGeoJsonRebuild()
 
         viewModelScope.launch {
-            val routeOverlay = runCatching {
+            val rawOverlay = runCatching {
                 val staticOverlay = resolvedMainRouteId?.let {
                     repository.getRouteOverlayForStaticRoute(
                         mainRouteId = it,
@@ -1056,6 +1337,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 staticOverlay ?: repository.getRouteOverlayForBus(placeholderBus)
             }.getOrNull()
+            val routeOverlay = withInitialScrollStop(rawOverlay, centerLat, centerLon)
 
             _uiState.update { current ->
                 current.copy(
@@ -1077,6 +1359,10 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectBusById(busId: String) {
         val bus = _uiState.value.busesById[busId] ?: return
+        val currentSelection = _uiState.value.selection
+        if (currentSelection !is MapSelectionState.BusSelected || currentSelection.bus.busId != busId) {
+            pushCurrentSelectionToBackStack()
+        }
         val sameLineCount = _uiState.value.buses.count { it.lineKey == bus.lineKey }
         val keepFollowing = if (_uiState.value.followingBusId != null) bus.busId else null
         if (keepFollowing != null) {
@@ -1088,6 +1374,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 selection = MapSelectionState.BusSelected(bus = bus, routeOverlay = null),
+                hasSelectionBackStack = selectionBackStack.isNotEmpty(),
                 sameLineBusCount = sameLineCount,
                 selectedRouteEtas = emptyMap(),
                 selectedStopId = null,
@@ -1098,9 +1385,10 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         requestBusesGeoJsonRebuild()
 
         viewModelScope.launch {
-            val routeOverlay = runCatching {
+            val rawOverlay = runCatching {
                 repository.getRouteOverlayForBus(bus)
             }.getOrNull()
+            val routeOverlay = withInitialScrollStop(rawOverlay, bus.latitude, bus.longitude)
 
             _uiState.update { state ->
                 val sel = state.selection
@@ -1120,13 +1408,140 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun onStopItemClicked(stop: BusStop) {
+        val currentStopId = _uiState.value.selectedStopId
+        if (currentStopId == stop.id) {
+            openStopInfoCard(stopId = stop.id, fallbackNameZh = stop.nameZh)
+        } else {
+            selectStop(stop.id)
+        }
+    }
+
+    fun onMapStopClicked(stopId: Int, clusterCode: String? = null) {
+        val state = _uiState.value
+        if (state.selection is MapSelectionState.StopSelected && !clusterCode.isNullOrBlank()) {
+            selectStopCluster(clusterCode)
+            return
+        }
+        if (state.selectedStopId == stopId) {
+            val stopName = state.selectedRoute?.stops?.firstOrNull { it.id == stopId }?.nameZh
+            openStopInfoCard(stopId = stopId, fallbackNameZh = stopName)
+        } else {
+            selectStop(stopId)
+        }
+    }
+
+    fun openStopInfoCard(stopId: Int, fallbackNameZh: String? = null) {
+        val state = _uiState.value
+        val resolvedName = fallbackNameZh
+            ?: state.selectedRoute?.stops?.firstOrNull { it.id == stopId }?.nameZh
+            ?: ""
+
+        pushCurrentSelectionToBackStack()
+        etaPollingJob?.cancel()
+        poseInterpolator.clearFollowedBusPose()
+
+        _uiState.update {
+            it.copy(
+                selection = MapSelectionState.StopSelected(
+                    stopNameZh = resolvedName,
+                    targetStopId = stopId,
+                    stopGroupOverlay = null,
+                ),
+                hasSelectionBackStack = selectionBackStack.isNotEmpty(),
+                isFilteringSelectedLineOnly = false,
+                sameLineBusCount = 0,
+                selectedRouteEtas = emptyMap(),
+                selectedStopId = stopId,
+                followingBusId = null,
+                isFollowingUser = false,
+                isRouteLoading = true,
+            )
+        }
+        requestBusesGeoJsonRebuild()
+
+        viewModelScope.launch {
+            val overlay = runCatching {
+                repository.getStopGroupOverlay(
+                    targetStopId = stopId,
+                    fallbackStopNameZh = resolvedName,
+                )
+            }.getOrNull()
+
+            _uiState.update { current ->
+                val sel = current.selection
+                if (sel is MapSelectionState.StopSelected && sel.targetStopId == stopId) {
+                    if (overlay != null) {
+                        current.copy(
+                            selection = sel.copy(
+                                stopNameZh = overlay.stopNameZh,
+                                stopGroupOverlay = overlay,
+                            ),
+                            isRouteLoading = false,
+                        )
+                    } else {
+                        current.copy(isRouteLoading = false)
+                    }
+                } else {
+                    current
+                }
+            }
+
+            if (overlay != null && (_uiState.value.selection as? MapSelectionState.StopSelected)?.targetStopId == stopId) {
+                startEtaPollingForStopGroup(overlay)
+            }
+            requestBusesGeoJsonRebuild()
+        }
+    }
+
+    fun selectStopCluster(clusterCode: String) {
+        _uiState.update { state ->
+            val sel = state.selection as? MapSelectionState.StopSelected ?: return@update state
+            val group = sel.stopGroupOverlay ?: return@update state
+            if (group.selectedClusterCode == clusterCode ||
+                group.clusters.none { it.code == clusterCode }
+            ) {
+                return@update state
+            }
+            state.copy(
+                selection = sel.copy(
+                    stopGroupOverlay = group.copy(selectedClusterCode = clusterCode),
+                ),
+            )
+        }
+        requestBusesGeoJsonRebuild()
+    }
+
+    fun selectRouteFromStop(entry: StopRouteEntry) {
+        val state = _uiState.value
+        val activeCluster = state.activeStopCluster
+        val refLat = activeCluster?.latitude ?: cameraCenterCoordinates().first
+        val refLon = activeCluster?.longitude ?: cameraCenterCoordinates().second
+        selectBusLineByKey(
+            lineKey = entry.lineKey,
+            mainRouteIdHint = entry.mainRouteId,
+            preferredGoBack = entry.goBack,
+            scrollRefLat = refLat,
+            scrollRefLon = refLon,
+            shouldFitCamera = false,
+            initialSelectedStopId = entry.stopId,
+        )
+    }
+
     fun selectYouBikeStation(stationNo: String) {
         val station = _youBikeStationsByNo.value[stationNo] ?: return
+        val currentSelection = _uiState.value.selection
+        if (currentSelection !is MapSelectionState.YouBikeSelected ||
+            currentSelection.station.stationNo != stationNo
+        ) {
+            pushCurrentSelectionToBackStack()
+        }
         etaPollingJob?.cancel()
         poseInterpolator.clearFollowedBusPose()
         _uiState.update {
             it.copy(
                 selection = MapSelectionState.YouBikeSelected(station),
+                hasSelectionBackStack = selectionBackStack.isNotEmpty(),
                 isFilteringSelectedLineOnly = false,
                 sameLineBusCount = 0,
                 selectedRouteEtas = emptyMap(),
@@ -1140,9 +1555,13 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearSelectedYouBikeStation() {
+        selectionBackStack.clear()
         _uiState.update { state ->
             if (state.selection is MapSelectionState.YouBikeSelected) {
-                state.copy(selection = MapSelectionState.None)
+                state.copy(
+                    selection = MapSelectionState.None,
+                    hasSelectionBackStack = false,
+                )
             } else {
                 state
             }
@@ -1202,6 +1621,55 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun startEtaPollingForStopGroup(stopGroupOverlay: SelectedStopGroupOverlay) {
+        etaPollingJob?.cancel()
+        etaPollingJob = viewModelScope.launch {
+            combine(
+                settingsRepository.settings
+                    .map { it.etaUpdateIntervalSeconds }
+                    .distinctUntilChanged(),
+                isAppInForeground,
+            ) { intervalSec, inForeground ->
+                intervalSec to inForeground
+            }.collectLatest { (intervalSec, inForeground) ->
+                if (!inForeground) return@collectLatest
+                val intervalMs = (intervalSec * 1000L).coerceAtLeast(5_000L)
+                while (isActive && isAppInForeground.value) {
+                    val currentGroup = _uiState.value.selectedStopGroup
+                    if (currentGroup == null || currentGroup.stopNameZh != stopGroupOverlay.stopNameZh) {
+                        break
+                    }
+                    refreshSelectedStopGroupEtas(currentGroup)
+                    delay(intervalMs)
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshSelectedStopGroupEtas(stopGroupOverlay: SelectedStopGroupOverlay) {
+        val allStopIds = HashSet<Int>()
+        for (cluster in stopGroupOverlay.clusters) {
+            allStopIds.addAll(cluster.stopIds)
+        }
+        if (allStopIds.isEmpty()) return
+        val etas = runCatching {
+            repository.fetchEstimateTimesForStops(
+                mainRouteId = null,
+                stopIds = allStopIds,
+            )
+        }.getOrDefault(emptyMap())
+
+        if (etas.isNotEmpty()) {
+            _uiState.update { state ->
+                if (state.selectedStopGroup?.stopNameZh == stopGroupOverlay.stopNameZh) {
+                    state.copy(selectedRouteEtas = etas)
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
     fun selectStop(stopId: Int) {
         poseInterpolator.clearFollowedBusPose()
         _uiState.update { state ->
@@ -1214,12 +1682,18 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         requestBusesGeoJsonRebuild()
     }
 
-    fun clearSelectedBus() {
+    fun clearSelectedBus(recordHistory: Boolean = false) {
+        if (!recordHistory) {
+            selectionBackStack.clear()
+        } else {
+            pushCurrentSelectionToBackStack()
+        }
         etaPollingJob?.cancel()
         poseInterpolator.clearFollowedBusPose()
         _uiState.update {
             it.copy(
                 selection = MapSelectionState.None,
+                hasSelectionBackStack = selectionBackStack.isNotEmpty(),
                 isFilteringSelectedLineOnly = false,
                 sameLineBusCount = 0,
                 selectedRouteEtas = emptyMap(),
@@ -1233,7 +1707,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleFilterSelectedLineOnly() {
         val currentState = _uiState.value
-        if (currentState.activeLineKey == null) return
+        if (currentState.activeLineKey == null && currentState.activeStopLineKeys.isEmpty()) return
         _uiState.update {
             it.copy(isFilteringSelectedLineOnly = !it.isFilteringSelectedLineOnly)
         }
@@ -1409,6 +1883,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         _userLocationFlow.value = location
+        _uiState.update { it.copy(userLocation = location) }
     }
 
     fun toggle3dMode() {

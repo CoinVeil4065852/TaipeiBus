@@ -4,6 +4,7 @@ import android.Manifest
 import android.graphics.PointF
 import android.graphics.RectF
 import android.os.SystemClock
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -45,6 +46,7 @@ import com.example.taipeibus.map.MapControllerHelper
 import com.example.taipeibus.map.MapRenderLoopController
 import com.example.taipeibus.map.MapStyleLayerManager
 import com.example.taipeibus.ui.bus.BusLineDrawer
+import com.example.taipeibus.ui.bus.BusStopInfoSheet
 import com.example.taipeibus.ui.bus.SelectedBusInfoCard
 import com.example.taipeibus.ui.map.MapErrorBanner
 import com.example.taipeibus.ui.map.MapLoadingOverlayCard
@@ -74,6 +76,10 @@ fun BusMapScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    BackHandler(enabled = uiState.canNavigateBack) {
+        viewModel.navigateBack()
+    }
 
     remember(context) {
         MapLibre.getInstance(context.applicationContext)
@@ -115,8 +121,10 @@ fun BusMapScreen(
     val currentHasSelectedRoute by rememberUpdatedState(uiState.selectedRoute != null)
     val currentHasPinnedLines by rememberUpdatedState(uiState.pinnedLineKeys.isNotEmpty())
     val currentOnSelectBus by rememberUpdatedState(viewModel::selectBusById)
-    val currentOnSelectStop by rememberUpdatedState(viewModel::selectStop)
-    val currentOnSelectRouteLine by rememberUpdatedState(viewModel::selectActiveRouteLine)
+    val currentOnMapStopClicked by rememberUpdatedState(viewModel::onMapStopClicked)
+    val currentOnSelectRouteLine by rememberUpdatedState {
+        viewModel.selectActiveRouteLine(fromBusCard = false)
+    }
     val currentOnSelectOppositeDirection by rememberUpdatedState(viewModel::selectOppositeRouteDirection)
     val currentOnSelectPinnedLine by rememberUpdatedState(viewModel::selectPinnedLine)
     val currentOnSelectYouBike by rememberUpdatedState(viewModel::selectYouBikeStation)
@@ -409,17 +417,13 @@ fun BusMapScreen(
         }
     }
 
-    LaunchedEffect(
-        styleReadyVersion,
-        uiState.selectedRoute?.bus?.busId,
-        uiState.selectedRoute?.bus?.goBack,
-    ) {
-        if (!styleReady) return@LaunchedEffect
+    // Only auto-fit camera bounds when explicitly requested (e.g., selecting a bus line from search),
+    // never when changing direction tabs or clicking a route line on the map.
+    LaunchedEffect(styleReadyVersion, uiState.fitRouteRequestId) {
+        if (!styleReady || uiState.fitRouteRequestId <= 0) return@LaunchedEffect
         val map = mapLibreMap ?: return@LaunchedEffect
         val route = uiState.selectedRoute ?: return@LaunchedEffect
-        if (route.bus.isInactiveRoutePlaceholder) {
-            MapControllerHelper.fitRouteBounds(map, route)
-        }
+        MapControllerHelper.fitRouteBounds(map, route)
     }
 
     LaunchedEffect(styleReadyVersion, uiState.isFollowingUser) {
@@ -452,6 +456,26 @@ fun BusMapScreen(
                 CameraPosition.Builder(currentPos)
                     .target(LatLng(stop.latitude, stop.longitude))
                     .zoom(currentPos.zoom.coerceAtLeast(15.8))
+                    .build(),
+            ),
+            380,
+        )
+    }
+
+    LaunchedEffect(
+        styleReadyVersion,
+        uiState.selectedStopGroup?.stopNameZh,
+        uiState.activeStopCluster?.code,
+    ) {
+        if (!styleReady) return@LaunchedEffect
+        val cluster = uiState.activeStopCluster ?: return@LaunchedEffect
+        val map = mapLibreMap ?: return@LaunchedEffect
+        val currentPos = map.cameraPosition
+        map.animateCamera(
+            CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder(currentPos)
+                    .target(LatLng(cluster.latitude, cluster.longitude))
+                    .zoom(currentPos.zoom.coerceAtLeast(16.0))
                     .build(),
             ),
             380,
@@ -553,16 +577,19 @@ fun BusMapScreen(
                                 return@addOnMapClickListener true
                             }
 
-                            // 2. Second priority: Active route stops
+                            // 2. Second priority: Active route stops or same-name stop clusters
                             val stopFeatures = map.queryRenderedFeatures(
                                 hitBox,
                                 MapStyleLayerManager.LAYER_ROUTE_STOP_SELECTED,
                                 MapStyleLayerManager.LAYER_ROUTE_STOPS,
                             )
-                            val clickedStopId = stopFeatures.firstOrNull()
+                            val topStopFeature = stopFeatures.firstOrNull()
+                            val clickedStopId = topStopFeature
                                 ?.getNumberProperty(GeoJsonSerializer.PROP_STOP_ID)?.toInt()
+                            val clickedClusterCode = topStopFeature
+                                ?.getStringProperty(GeoJsonSerializer.PROP_STOP_CLUSTER_CODE)
                             if (clickedStopId != null) {
-                                currentOnSelectStop(clickedStopId)
+                                currentOnMapStopClicked(clickedStopId, clickedClusterCode)
                                 return@addOnMapClickListener true
                             }
 
@@ -721,6 +748,7 @@ fun BusMapScreen(
                     MapSelectionState.None -> "none"
                     is MapSelectionState.BusSelected -> "bus"
                     is MapSelectionState.RouteStopsOpen -> "route_stops"
+                    is MapSelectionState.StopSelected -> "stop_info"
                     is MapSelectionState.YouBikeSelected -> "youbike"
                 }
             },
@@ -767,13 +795,13 @@ fun BusMapScreen(
                             onToggleFilterSelectedLineOnly = viewModel::toggleFilterSelectedLineOnly,
                             onTogglePinLine = viewModel::togglePinActiveLine,
                             onSelectDirection = viewModel::selectRouteDirection,
-                            onSelectStop = { stop -> viewModel.selectStop(stop.id) },
+                            onSelectStop = viewModel::onStopItemClicked,
                             onFitRoute = {
                                 val map = mapLibreMap ?: return@BusLineDrawer
                                 viewModel.stopFollowingBus()
                                 MapControllerHelper.fitRouteBounds(map, selectedRoute)
                             },
-                            onDismiss = viewModel::clearSelectedBus,
+                            onDismiss = { viewModel.clearSelectedBus() },
                         )
                     }
                 }
@@ -799,9 +827,31 @@ fun BusMapScreen(
                             }
                         },
                         onToggleFollowBus = viewModel::toggleFollowSelectedBus,
-                        onSelectStop = { stop -> viewModel.selectStop(stop.id) },
-                        onOpenRouteDrawer = viewModel::selectActiveRouteLine,
-                        onDismiss = viewModel::clearSelectedBus,
+                        onSelectStop = viewModel::onStopItemClicked,
+                        onOpenRouteDrawer = { viewModel.selectActiveRouteLine(fromBusCard = true) },
+                        onDismiss = { viewModel.clearSelectedBus() },
+                    )
+                }
+
+                is MapSelectionState.StopSelected -> {
+                    val stopGroup =
+                        sel.stopGroupOverlay ?: com.example.taipeibus.data.SelectedStopGroupOverlay(
+                            stopNameZh = sel.stopNameZh,
+                            clusters = emptyList(),
+                            selectedClusterCode = "A",
+                        )
+                    BusStopInfoSheet(
+                        stopGroupOverlay = stopGroup,
+                        stopEtas = uiState.selectedRouteEtas,
+                        activeBusCountsByLineDirection = uiState.activeStopBusCountsByLineDirection,
+                        totalServingActiveBusCount = uiState.totalServingActiveBusCount,
+                        pinnedLineKeys = uiState.pinnedLineKeys,
+                        isFilteringSelectedLineOnly = uiState.isFilteringSelectedLineOnly,
+                        isLoading = uiState.isRouteLoading,
+                        onSelectCluster = viewModel::selectStopCluster,
+                        onSelectRouteFromStop = viewModel::selectRouteFromStop,
+                        onToggleFilterSelectedLineOnly = viewModel::toggleFilterSelectedLineOnly,
+                        onDismiss = { viewModel.clearSelectedBus() },
                     )
                 }
 

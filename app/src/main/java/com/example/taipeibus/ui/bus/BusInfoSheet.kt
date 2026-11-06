@@ -1,7 +1,6 @@
 package com.example.taipeibus.ui.bus
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -83,6 +81,21 @@ fun SelectedBusInfoCard(
     val isLiveBus = !bus.isInactiveRoutePlaceholder
     val stopsListState = rememberLazyListState()
     val stops = routeOverlay?.stops.orEmpty()
+    val initialScrollStopId = routeOverlay?.initialScrollStopId
+
+    LaunchedEffect(
+        routeOverlay?.bus?.lineKey,
+        routeOverlay?.bus?.goBack,
+        initialScrollStopId,
+        stops.size,
+    ) {
+        if (selectedStopId != null) return@LaunchedEffect
+        val targetId = initialScrollStopId ?: return@LaunchedEffect
+        val idx = stops.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+            stopsListState.scrollToItem((idx - 1).coerceAtLeast(0))
+        }
+    }
 
     LaunchedEffect(selectedStopId, stops) {
         val targetId = selectedStopId ?: return@LaunchedEffect
@@ -251,7 +264,7 @@ fun SelectedBusInfoCard(
 
 /**
  * Taiwanese commercial bus license plate badge (營業大客車綠底白字車牌):
- * Deep green rounded rectangle with crisp white border, top screw dots, and bold white monospace text.
+ * Clean green rounded rectangle with crisp white border and bold white monospace text.
  */
 @Composable
 fun TaiwanBusLicensePlateBadge(
@@ -265,25 +278,10 @@ fun TaiwanBusLicensePlateBadge(
         shadowElevation = 2.dp,
         modifier = modifier,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.width(38.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(2.5.dp)
-                        .background(TaiwanBusPlateBorderWhite.copy(alpha = 0.8f), CircleShape),
-                )
-                Box(
-                    modifier = Modifier
-                        .size(2.5.dp)
-                        .background(TaiwanBusPlateBorderWhite.copy(alpha = 0.8f), CircleShape),
-                )
-            }
             Text(
                 text = plateNumber,
                 color = Color.White,

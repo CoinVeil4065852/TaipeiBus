@@ -395,7 +395,7 @@ class ExampleUnitTest {
             ),
         )
 
-        // 1. License plate search ignores hyphens/spaces and case
+        // 1. License plate search ignores hyphens/spaces/Unicode dashes and case
         val plateHit = BusSearchEngine.search(
             query = "eaa 105",
             tab = SearchFilterTab.ALL,
@@ -405,6 +405,16 @@ class ExampleUnitTest {
         )
         assertEquals(1, plateHit.buses.size)
         assertEquals("EAA-105", plateHit.buses[0].busId)
+
+        val unicodeDashPlateHit = BusSearchEngine.search(
+            query = "KKA—0912",
+            tab = SearchFilterTab.ROUTES,
+            liveBuses = liveBuses,
+            allRoutes = allRoutes,
+            pinnedBusIds = emptySet(),
+        )
+        assertEquals(1, unicodeDashPlateHit.buses.size)
+        assertEquals("KKA-0912", unicodeDashPlateHit.buses[0].busId)
 
         // 2. Partial license plate search
         val partialPlateHit = BusSearchEngine.search(

@@ -8,30 +8,43 @@ import com.example.taipeibus.data.SearchFilterTab
 
 object BusSearchEngine {
 
+    private fun isDashOrSeparator(ch: Char): Boolean {
+        return ch == '-' ||
+                ch == '_' ||
+                ch == '－' ||
+                ch == '–' ||
+                ch == '—' ||
+                ch == '―' ||
+                ch == '‐' ||
+                ch == '‑' ||
+                ch == '−' ||
+                ch.isWhitespace()
+    }
+
     /**
-     * Strips hyphens, spaces, and underscores, and uppercases ASCII characters so
-     * "eaa-105", "EAA 105", and "EAA-105" normalize identically to "EAA105".
+     * Strips all ASCII/Unicode hyphens, dashes, spaces, and underscores, and uppercases ASCII characters
+     * so "eaa-105", "EAA 105", "EAA－105", and "eaa105" normalize identically to "EAA105".
      */
     fun normalizePlateQuery(raw: String): String {
         if (raw.isEmpty()) return ""
         val sb = StringBuilder(raw.length)
         for (i in 0 until raw.length) {
             val ch = raw[i]
-            if (ch == '-' || ch == '_' || ch.isWhitespace()) continue
+            if (isDashOrSeparator(ch)) continue
             sb.append(if (ch in 'a'..'z') (ch - 32) else ch)
         }
         return sb.toString()
     }
 
     /**
-     * Strips whitespace and lowercases ASCII characters for fast route/station matching.
+     * Strips whitespace/dashes and lowercases ASCII characters for fast route/station matching.
      */
     fun normalizeRouteQuery(raw: String): String {
         if (raw.isEmpty()) return ""
         val sb = StringBuilder(raw.length)
         for (i in 0 until raw.length) {
             val ch = raw[i]
-            if (ch.isWhitespace()) continue
+            if (isDashOrSeparator(ch)) continue
             sb.append(if (ch in 'A'..'Z') (ch + 32) else ch)
         }
         return sb.toString()
@@ -200,7 +213,8 @@ object BusSearchEngine {
             }
         }
 
-        val matchedBuses: List<BusInfo> = if (!includePlates) {
+        val effectiveIncludePlates = includePlates || (matchedLines.isEmpty() && !isBlankQuery)
+        val matchedBuses: List<BusInfo> = if (!effectiveIncludePlates) {
             emptyList()
         } else if (isBlankQuery) {
             val limit = if (tab == SearchFilterTab.ALL) 12 else maxPlates

@@ -92,6 +92,22 @@ fun BusLineDrawer(
 ) {
     val stopsListState = rememberLazyListState()
 
+    // Initial scroll to the smart target stop (nearest user, camera center, or bus)
+    LaunchedEffect(
+        routeSelection.bus.lineKey,
+        routeSelection.bus.goBack,
+        routeSelection.initialScrollStopId,
+        routeSelection.stops.size,
+    ) {
+        if (selectedStopId != null) return@LaunchedEffect
+        val targetId = routeSelection.initialScrollStopId ?: return@LaunchedEffect
+        val idx = routeSelection.stops.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+            val scrollTarget = (idx - 1).coerceAtLeast(0)
+            stopsListState.scrollToItem(scrollTarget)
+        }
+    }
+
     // Smooth scroll vertical list to the selected stop
     LaunchedEffect(selectedStopId, routeSelection.stops) {
         val targetId = selectedStopId ?: return@LaunchedEffect

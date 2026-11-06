@@ -452,6 +452,71 @@ object BusMarkerBitmaps {
         }
     }
 
+    fun stopClusterImageId(code: String, selected: Boolean): String {
+        return "taipei-stop-cluster-$code-${if (selected) 1 else 0}"
+    }
+
+    /**
+     * Renders a circular stop location badge with its cluster code ("A", "B", "C", ...) centered inside.
+     */
+    fun createStopClusterIcon(
+        context: Context,
+        code: String,
+        selected: Boolean,
+    ): Bitmap {
+        val metrics = context.resources.displayMetrics
+        val cacheKey = "stop_cluster_${metrics.densityDpi}_${code}_$selected"
+        return getOrCreateBitmap(cacheKey) {
+            val density = metrics.density
+            val baseDp = if (selected) 30f else 24f
+            val sizePx = (baseDp * density).roundToInt().coerceAtLeast(28)
+            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).apply {
+                this.density = metrics.densityDpi
+            }
+            val canvas = Canvas(bitmap)
+            val cx = sizePx / 2f
+            val cy = sizePx / 2f
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+            if (selected) {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(90, 13, 110, 213)
+                canvas.drawCircle(cx, cy, sizePx * 0.48f, paint)
+            }
+
+            val r = if (selected) sizePx * 0.38f else sizePx * 0.42f
+
+            // Drop shadow
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(80, 0, 0, 0)
+            canvas.drawCircle(cx, cy + 0.9f * density, r + 0.6f * density, paint)
+
+            // Outer white border
+            paint.color = Color.WHITE
+            canvas.drawCircle(cx, cy, r + 1.4f * density, paint)
+
+            // Inner colored circle
+            paint.color = if (selected) {
+                Color.rgb(13, 110, 213)
+            } else {
+                Color.rgb(216, 67, 21)
+            }
+            canvas.drawCircle(cx, cy, r, paint)
+
+            // Letter code ("A", "B", "C", ...)
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+                textSize = (if (selected) 12.5f else 10.5f) * density
+            }
+            val baseline = cy - (textPaint.descent() + textPaint.ascent()) * 0.5f
+            canvas.drawText(code, cx, baseline, textPaint)
+
+            bitmap
+        }
+    }
+
     /**
      * Builds or retrieves any YouBike station marker bitmaps not yet registered in [registeredIds]
      * so they can be batch-registered via `style.addImages(...)`.

@@ -3,6 +3,7 @@ package com.example.taipeibus.map
 import android.content.Context
 import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusStop
+import com.example.taipeibus.data.SelectedStopGroupOverlay
 import com.example.taipeibus.data.StopEtaInfo
 import com.example.taipeibus.data.YouBikeStation
 import com.example.taipeibus.ui.util.shortMapLabel
@@ -34,6 +35,8 @@ object GeoJsonSerializer {
 
     // Feature properties for Bus Stops (minimal set)
     const val PROP_STOP_ID = "stopId"
+    const val PROP_STOP_CLUSTER_CODE = "clusterCode"
+    const val PROP_STOP_ICON = "stopIcon"
     const val PROP_STOP_LABEL = "stopLabel"
     const val PROP_STOP_SELECTED = "stopSelected"
 
@@ -105,6 +108,8 @@ object GeoJsonSerializer {
         followingBusId: String?,
         selectedLineKey: String?,
         activeGoBack: String? = null,
+        activeStopLineKeys: Set<String> = emptySet(),
+        activeStopLineDirections: Set<Pair<String, String>> = emptySet(),
         pinnedBusIds: Set<String>,
         pinnedLineKeys: Set<String> = emptySet(),
         includeOtherBuses: Boolean = true,
@@ -131,7 +136,8 @@ object GeoJsonSerializer {
                 val isFollowed = bus.busId == followingBusId
                 val isPinnedBus = pinnedBusIds.contains(bus.busId)
                 val isPinnedLine = pinnedLineKeys.contains(bus.lineKey)
-                val isSameLine = selectedLineKey != null && bus.lineKey == selectedLineKey
+                val isSameLine = (selectedLineKey != null && bus.lineKey == selectedLineKey) ||
+                        activeStopLineKeys.contains(bus.lineKey)
 
                 if (onlySelectedLine && !isSelected && !isSameLine && !isPinnedBus && !isPinnedLine) {
                     continue
@@ -144,6 +150,7 @@ object GeoJsonSerializer {
                     isPinnedLine = isPinnedLine,
                     isSameLine = isSameLine,
                     activeGoBack = activeGoBack,
+                    activeStopLineDirections = activeStopLineDirections,
                 )
 
                 if (tier == TIER_OTHER && !includeOtherBuses) {
@@ -187,12 +194,19 @@ object GeoJsonSerializer {
         isPinnedLine: Boolean,
         isSameLine: Boolean,
         activeGoBack: String?,
+        activeStopLineDirections: Set<Pair<String, String>> = emptySet(),
     ): Int {
         return when {
             isSelected -> TIER_SELECTED
             isPinnedBus -> TIER_PINNED
             isSameLine -> {
-                if (activeGoBack != null && (activeGoBack == "0" || activeGoBack == "1") && bus.goBack != activeGoBack) {
+                if (activeStopLineDirections.isNotEmpty()) {
+                    if (activeStopLineDirections.contains(bus.lineKey to bus.goBack)) {
+                        TIER_SAME_LINE
+                    } else {
+                        TIER_SAME_LINE_OPPOSITE
+                    }
+                } else if (activeGoBack != null && (activeGoBack == "0" || activeGoBack == "1") && bus.goBack != activeGoBack) {
                     TIER_SAME_LINE_OPPOSITE
                 } else {
                     TIER_SAME_LINE
@@ -359,13 +373,18 @@ object GeoJsonSerializer {
         context: Context? = null,
     ): String {
         if (stops.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON
-        val sb = StringBuilder(stops.size * 120 + 64)
+        val sb = StringBuilder(stops.size * 140 + 64)
         sb.append("""{"type":"FeatureCollection","features":[""")
         for (i in stops.indices) {
             val stop = stops[i]
             val eta = etas[stop.id]
             val shortMapEta = eta?.shortMapLabel(context).orEmpty()
             val isSelected = if (stop.id == selectedStopId) 1 else 0
+            val iconId = if (isSelected == 1) {
+                BusMarkerBitmaps.IMAGE_STATION_SELECTED
+            } else {
+                BusMarkerBitmaps.IMAGE_STATION
+            }
 
             if (i > 0) sb.append(',')
             sb.append("""{"type":"Feature","geometry":{"type":"Point","coordinates":[""")
@@ -374,7 +393,9 @@ object GeoJsonSerializer {
             appendFixed6(sb, stop.latitude)
             sb.append("""]},"properties":{"stopId":""")
             sb.append(stop.id)
-            sb.append(""","stopLabel":"""")
+            sb.append(""","stopIcon":"""")
+            appendJsonEscaped(sb, iconId)
+            sb.append("""","stopLabel":"""")
             sb.append(stop.seqNo).append(". ")
             appendJsonEscaped(sb, stop.nameZh)
             if (shortMapEta.isNotBlank()) {
@@ -383,6 +404,48 @@ object GeoJsonSerializer {
             }
             sb.append("""","stopSelected":""")
             sb.append(isSelected)
+            sb.append("}}")
+        }
+        sb.append("]}")
+        return sb.toString()
+    }
+
+    /**
+     * Serializes same-name stop location clusters ("A", "B", "C", ...) for the Stop Info Card view.
+     */
+    fun buildStopClustersGeoJsonString(
+        overlay: SelectedStopGroupOverlay,
+    ): String {
+        val clusters = overlay.clusters
+        if (clusters.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON
+        val sb = StringBuilder(clusters.size * 160 + 64)
+        sb.append("""{"type":"FeatureCollection","features":[""")
+        val multiClusters = clusters.size > 1
+        for (i in clusters.indices) {
+            val cluster = clusters[i]
+            val isSelected = cluster.code == overlay.selectedClusterCode
+            val iconId = BusMarkerBitmaps.stopClusterImageId(cluster.code, isSelected)
+            val repStopId = cluster.stopIds.firstOrNull() ?: 0
+
+            if (i > 0) sb.append(',')
+            sb.append("""{"type":"Feature","geometry":{"type":"Point","coordinates":[""")
+            appendFixed6(sb, cluster.longitude)
+            sb.append(',')
+            appendFixed6(sb, cluster.latitude)
+            sb.append("""]},"properties":{"stopId":""")
+            sb.append(repStopId)
+            sb.append(""","clusterCode":"""")
+            appendJsonEscaped(sb, cluster.code)
+            sb.append("""","stopIcon":"""")
+            appendJsonEscaped(sb, iconId)
+            sb.append("""","stopLabel":"""")
+            if (multiClusters) {
+                appendJsonEscaped(sb, "${cluster.code} · ${cluster.nameZh}")
+            } else {
+                appendJsonEscaped(sb, cluster.nameZh)
+            }
+            sb.append("""","stopSelected":""")
+            sb.append(if (isSelected) 1 else 0)
             sb.append("}}")
         }
         sb.append("]}")

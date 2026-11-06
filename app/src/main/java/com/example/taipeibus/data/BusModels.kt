@@ -122,7 +122,45 @@ data class SelectedBusRouteOverlay(
     val stops: List<BusStop>,
     val oppositeRouteLines: List<List<Point>> = emptyList(),
     val oppositeStops: List<BusStop> = emptyList(),
+    val initialScrollStopId: Int? = null,
 )
+
+data class StopRouteEntry(
+    val lineKey: String,
+    val mainRouteId: Int,
+    val routeName: String,
+    val goBack: String,
+    val departureZh: String,
+    val destinationZh: String,
+    val providerName: String,
+    val stopId: Int,
+    val seqNo: Int,
+)
+
+data class StopLocationCluster(
+    val code: String,
+    val nameZh: String,
+    val latitude: Double,
+    val longitude: Double,
+    val address: String,
+    val directionHint: String,
+    val stopIds: Set<Int>,
+    val routes: List<StopRouteEntry>,
+    val routeLinesByLineKey: Map<String, List<List<Point>>>,
+) {
+    val servingLineKeys: Set<String> = routes.mapTo(HashSet()) { it.lineKey }
+    val servingLineDirections: Set<Pair<String, String>> =
+        routes.mapTo(HashSet()) { it.lineKey to it.goBack }
+}
+
+data class SelectedStopGroupOverlay(
+    val stopNameZh: String,
+    val selectedClusterCode: String,
+    val clusters: List<StopLocationCluster>,
+) {
+    val activeCluster: StopLocationCluster?
+        get() = clusters.firstOrNull { it.code == selectedClusterCode } ?: clusters.firstOrNull()
+}
 
 enum class SearchFilterTab(
     @param:StringRes @field:StringRes val labelRes: Int,
