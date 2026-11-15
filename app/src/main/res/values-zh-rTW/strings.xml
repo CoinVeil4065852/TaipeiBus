@@ -9,6 +9,7 @@
     <!-- SearchFilterTab -->
     <string name="search_tab_all">全部</string>
     <string name="search_tab_routes">公車路線</string>
+    <string name="search_tab_stops">公車站牌</string>
     <string name="search_tab_plates">車牌號碼</string>
 
     <!-- YouBikeColorTier -->
@@ -61,7 +62,7 @@
     <string name="city_new_taipei">新北市</string>
 
     <!-- Map Top Overlays & Controls -->
-    <string name="cd_search_bus_or_plate">搜尋公車路線或車牌</string>
+    <string name="cd_search_bus_or_plate">搜尋公車路線、站牌或車牌</string>
     <string name="cd_hide_bus_layer">隱藏公車圖層</string>
     <string name="cd_show_bus_layer">顯示公車圖層</string>
     <string name="cd_hide_metro_layer">隱藏捷運路線與站體</string>
@@ -110,11 +111,25 @@
     <string name="route_stops_loading">正在載入站牌與即時到站時間…</string>
     <string name="route_stops_empty">暫無此方向之站牌資料</string>
     <string name="stop_info_subtitle_routes_count">停靠 %1$d 條路線</string>
+    <string name="stop_info_subtitle_routes_filtered_count">符合 %1$d / %2$d 條路線</string>
     <string name="stop_info_subtitle_active_buses">線上 %1$d 輛</string>
     <string name="stop_info_cluster_tab_format">%1$s 站牌 (%2$d線)</string>
     <string name="stop_info_cluster_tab_with_hint">%1$s · %2$s</string>
     <string name="stop_info_routes_header">停靠此站之公車路線 (%1$d 條) · 點擊切換路線</string>
+    <string name="stop_info_routes_header_filtered">經過「%1$s」之路線 (%2$d / %3$d 條) · 點擊切換路線</string>
     <string name="stop_info_empty_routes">暫無停靠此站位之公車路線資料</string>
+    <string name="stop_filter_passing_button">途經站篩選</string>
+    <string name="stop_filter_passing_placeholder">搜尋欲篩選之途經站牌 (如 公館、板橋)…</string>
+    <string name="stop_filter_passing_search_banner">點選站牌以篩選「%1$s」途經該站之公車路線</string>
+    <string name="stop_filter_passing_active_label">途經：%1$s</string>
+    <string name="stop_filter_passing_candidate_chip">%1$s (%2$d)</string>
+    <string name="stop_filter_passing_stops_away">經 %1$d 站至 %2$s</string>
+    <string name="stop_filter_passing_via_stop">途經 %1$s</string>
+    <string name="stop_filter_passing_empty">此站位無經過「%1$s」的公車路線</string>
+    <string name="cd_clear_passing_stop_filter">清除途經站牌篩選</string>
+    <string name="stop_sort_by_eta_button">到站排序</string>
+    <string name="cd_enable_sort_by_eta">依預估到站時間排序路線</string>
+    <string name="cd_disable_sort_by_eta">恢復預設路線排序</string>
 
     <!-- YouBike Station Sheet -->
     <string name="youbike_brand_badge">YouBike</string>
@@ -126,13 +141,18 @@
 
     <!-- Search Overlay -->
     <string name="cd_back_to_map">返回地圖</string>
-    <string name="search_placeholder">搜尋路線 (如 307、紅30) 或車牌 (EAA-105)</string>
+    <string name="search_placeholder">搜尋路線 (307)、站牌 (臺北車站) 或車牌 (EAA-105)</string>
     <string name="cd_clear_search_query">清除搜尋文字</string>
     <string name="search_online_bus_count">線上 %1$d 輛</string>
-    <string name="search_loading_catalog">正在載入公車路線與車牌資料…</string>
-    <string name="search_no_results">找不到符合「%1$s」的公車路線或車牌</string>
+    <string name="search_loading_catalog">正在載入公車路線、站牌與車牌資料…</string>
+    <string name="search_no_results">找不到符合「%1$s」的公車路線、站牌或車牌</string>
     <string name="search_section_popular_lines">熱門營運中公車路線</string>
     <string name="search_section_lines_count">公車路線 (%1$d)</string>
+    <string name="search_section_popular_stops">熱門轉乘公車站牌</string>
+    <string name="search_section_stops_count">公車站牌 (%1$d)</string>
+    <string name="search_stop_route_count">%1$d 條路線</string>
+    <string name="search_stop_routes_preview">%1$s 等 %2$d 條路線</string>
+    <string name="search_stop_routes_list">途經路線：%1$s</string>
     <string name="search_section_pinned_and_live_plates">已釘選與即時營運車牌</string>
     <string name="search_section_plates_count">即時營運車牌 (%1$d)</string>
     <string name="search_line_active_count">營運中 %1$d 輛</string>

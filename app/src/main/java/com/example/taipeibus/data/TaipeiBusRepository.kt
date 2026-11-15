@@ -46,7 +46,12 @@ class TaipeiBusRepository(context: Context) {
     @Volatile
     private var uniqueRoutesList: List<BusRouteMeta> = emptyList()
 
+    @Volatile
+    private var uniqueStopsList: List<BusStopSearchResult> = emptyList()
+
     fun getCachedRoutes(): List<BusRouteMeta> = uniqueRoutesList
+
+    fun getCachedStops(): List<BusStopSearchResult> = uniqueStopsList
 
     private var stopsDeferred: Deferred<Map<Int, List<BusStop>>>? = null
     private var shapesDeferred: Deferred<ShapeIndex>? = null
@@ -55,6 +60,18 @@ class TaipeiBusRepository(context: Context) {
         val bySubRouteId: Map<Int, List<BusShapeRecord>>,
         val byRouteId: Map<Int, List<BusShapeRecord>>,
     )
+
+    private class StopCatalogAccumulator(
+        val representativeStopId: Int,
+        var stopNameEn: String,
+        var address: String,
+        var latSum: Double = 0.0,
+        var lonSum: Double = 0.0,
+        var coordCount: Int = 0,
+    ) {
+        val routeIds = LinkedHashSet<Int>()
+        val routeNames = LinkedHashSet<String>()
+    }
 
     data class LiveBusesPayload(
         val updateTime: String,
@@ -65,6 +82,84 @@ class TaipeiBusRepository(context: Context) {
         val unusedStops = ensureStopsDeferred()
         val unusedShapes = ensureShapesDeferred()
         if (unusedStops.isCancelled && unusedShapes.isCancelled) Unit
+    }
+
+    suspend fun ensureStopsCatalogLoaded(): List<BusStopSearchResult> =
+        withContext(Dispatchers.IO) {
+            val cached = uniqueStopsList
+            if (cached.isNotEmpty()) return@withContext cached
+            ensureRoutesLoaded()
+            val stopsByRoute = try {
+                ensureStopsDeferred().await()
+            } catch (_: Exception) {
+                synchronized(this@TaipeiBusRepository) { stopsDeferred = null }
+                ensureStopsDeferred().await()
+            }
+            buildAndCacheStopCatalog(stopsByRoute)
+        }
+
+    private fun buildAndCacheStopCatalog(
+        stopsByRoute: Map<Int, List<BusStop>>,
+    ): List<BusStopSearchResult> {
+        val existing = uniqueStopsList
+        if (existing.isNotEmpty()) return existing
+        val byId = routesById.orEmpty()
+        val byPath = routesByPathAttr.orEmpty()
+        val accByName = LinkedHashMap<String, StopCatalogAccumulator>(4096)
+
+        for (routeStops in stopsByRoute.values) {
+            for (i in routeStops.indices) {
+                val st = routeStops[i]
+                val name = st.nameZh
+                if (name.isBlank()) continue
+                val acc = accByName.getOrPut(name) {
+                    StopCatalogAccumulator(
+                        representativeStopId = st.id,
+                        stopNameEn = st.nameEn,
+                        address = st.address,
+                    )
+                }
+                if (acc.stopNameEn.isBlank() && st.nameEn.isNotBlank()) {
+                    acc.stopNameEn = st.nameEn
+                }
+                if (acc.address.isBlank() && st.address.isNotBlank()) {
+                    acc.address = st.address
+                }
+                acc.latSum += st.latitude
+                acc.lonSum += st.longitude
+                acc.coordCount++
+
+                val meta = byId[st.routeId] ?: byPath[st.routeId]
+                val mainId = meta?.id ?: st.routeId
+                val routeName = meta?.nameZh?.takeIf { it.isNotBlank() } ?: mainId.toString()
+                acc.routeIds.add(mainId)
+                acc.routeNames.add(routeName)
+            }
+        }
+
+        val built = ArrayList<BusStopSearchResult>(accByName.size)
+        for ((nameZh, acc) in accByName) {
+            if (acc.coordCount <= 0) continue
+            built.add(
+                BusStopSearchResult(
+                    stopNameZh = nameZh,
+                    stopNameEn = acc.stopNameEn,
+                    representativeStopId = acc.representativeStopId,
+                    latitude = acc.latSum / acc.coordCount,
+                    longitude = acc.lonSum / acc.coordCount,
+                    address = acc.address,
+                    routeCount = acc.routeIds.size,
+                    sampleRouteNames = acc.routeNames.take(5),
+                ),
+            )
+        }
+        built.sortWith(
+            compareByDescending<BusStopSearchResult> { it.routeCount }
+                .thenBy { it.stopNameZh.length }
+                .thenBy { it.stopNameZh },
+        )
+        uniqueStopsList = built
+        return built
     }
 
     private fun ensureStopsDeferred(): Deferred<Map<Int, List<BusStop>>> {
@@ -405,6 +500,49 @@ class TaipeiBusRepository(context: Context) {
                 val dedupKey = "${mainRouteId}_${st.goBack}"
 
                 if (!routeEntriesByKey.containsKey(dedupKey)) {
+                    val allRouteStops = stopsByRoute[mainRouteId]
+                        ?: stopsByRoute[st.routeId]
+                        ?: emptyList()
+                    val candidateShapes = selectDirectionalShapes(
+                        shapeIndex = shapeIndex,
+                        mainRouteId = mainRouteId,
+                        pathAttrId = pathAttrId,
+                        targetGoBack = st.goBack,
+                    )
+                    val (directionalStops, lines) = resolveDirectionStopsAndLines(
+                        allRouteStops = allRouteStops,
+                        candidateShapes = candidateShapes,
+                        targetGoBack = st.goBack,
+                        fallbackToAll = true,
+                    )
+
+                    val currentIdx = directionalStops.indexOfFirst { it.id == st.id }
+                        .takeIf { it >= 0 }
+                        ?: directionalStops.indexOfFirst { it.nameZh == resolvedNameZh }
+                    val subsequentOffsets = LinkedHashMap<String, Int>()
+                    if (currentIdx >= 0) {
+                        for (idx in (currentIdx + 1) until directionalStops.size) {
+                            val passName = directionalStops[idx].nameZh
+                            if (passName.isNotBlank() && passName != resolvedNameZh) {
+                                subsequentOffsets.putIfAbsent(passName, idx - currentIdx)
+                            }
+                        }
+                    }
+                    val passingNames =
+                        LinkedHashSet<String>(directionalStops.size + allRouteStops.size)
+                    for (idx in directionalStops.indices) {
+                        val passName = directionalStops[idx].nameZh
+                        if (passName.isNotBlank() && passName != resolvedNameZh) {
+                            passingNames.add(passName)
+                        }
+                    }
+                    for (idx in allRouteStops.indices) {
+                        val passName = allRouteStops[idx].nameZh
+                        if (passName.isNotBlank() && passName != resolvedNameZh) {
+                            passingNames.add(passName)
+                        }
+                    }
+
                     routeEntriesByKey[dedupKey] = StopRouteEntry(
                         lineKey = lineKey,
                         mainRouteId = mainRouteId,
@@ -415,27 +553,14 @@ class TaipeiBusRepository(context: Context) {
                         providerName = meta?.providerName.orEmpty(),
                         stopId = st.id,
                         seqNo = st.seqNo,
+                        passingStopNames = passingNames,
+                        subsequentStopOffsets = subsequentOffsets,
                     )
                     routeLookupContextByLineKey.putIfAbsent(
                         lineKey,
                         Triple(mainRouteId, pathAttrId, routeName),
                     )
 
-                    val allRouteStops = stopsByRoute[mainRouteId]
-                        ?: stopsByRoute[st.routeId]
-                        ?: emptyList()
-                    val candidateShapes = selectDirectionalShapes(
-                        shapeIndex = shapeIndex,
-                        mainRouteId = mainRouteId,
-                        pathAttrId = pathAttrId,
-                        targetGoBack = st.goBack,
-                    )
-                    val (_, lines) = resolveDirectionStopsAndLines(
-                        allRouteStops = allRouteStops,
-                        candidateShapes = candidateShapes,
-                        targetGoBack = st.goBack,
-                        fallbackToAll = true,
-                    )
                     if (lines.isNotEmpty()) {
                         val existingLines = routeLinesByLineKey[lineKey].orEmpty()
                         routeLinesByLineKey[lineKey] = existingLines + lines

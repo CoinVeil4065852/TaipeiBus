@@ -4,6 +4,8 @@ import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusLineSearchResult
 import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.BusSearchResults
+import com.example.taipeibus.data.BusStopSearchResult
+import com.example.taipeibus.data.PassingStopCandidate
 import com.example.taipeibus.data.SearchFilterTab
 
 object BusSearchEngine {
@@ -37,7 +39,8 @@ object BusSearchEngine {
     }
 
     /**
-     * Strips whitespace/dashes and lowercases ASCII characters for fast route/station matching.
+     * Strips whitespace/dashes, normalizes '臺' to '台', and lowercases ASCII characters
+     * for fast route/station matching.
      */
     fun normalizeRouteQuery(raw: String): String {
         if (raw.isEmpty()) return ""
@@ -45,7 +48,12 @@ object BusSearchEngine {
         for (i in 0 until raw.length) {
             val ch = raw[i]
             if (isDashOrSeparator(ch)) continue
-            sb.append(if (ch in 'A'..'Z') (ch + 32) else ch)
+            val mapped = when {
+                ch in 'A'..'Z' -> ch + 32
+                ch == '臺' -> '台'
+                else -> ch
+            }
+            sb.append(mapped)
         }
         return sb.toString()
     }
@@ -101,17 +109,20 @@ object BusSearchEngine {
         tab: SearchFilterTab,
         liveBuses: List<BusInfo>,
         allRoutes: List<BusRouteMeta>,
+        allStops: List<BusStopSearchResult> = emptyList(),
         pinnedBusIds: Set<String>,
         pinnedLineKeys: Set<String> = emptySet(),
         maxLines: Int = 40,
+        maxStops: Int = 40,
         maxPlates: Int = 60,
     ): BusSearchResults {
         val normRouteQ = normalizeRouteQuery(query)
         val normPlateQ = normalizePlateQuery(query)
         val isBlankQuery = normRouteQ.isEmpty() && normPlateQ.isEmpty()
 
-        val includeLines = tab != SearchFilterTab.PLATES
-        val includePlates = tab != SearchFilterTab.ROUTES
+        val includeLines = tab == SearchFilterTab.ALL || tab == SearchFilterTab.ROUTES
+        val includeStops = tab == SearchFilterTab.ALL || tab == SearchFilterTab.STOPS
+        val includePlates = tab == SearchFilterTab.ALL || tab == SearchFilterTab.PLATES
 
         val matchedLines: List<BusLineSearchResult> = if (!includeLines) {
             emptyList()
@@ -213,7 +224,46 @@ object BusSearchEngine {
             }
         }
 
-        val effectiveIncludePlates = includePlates || (matchedLines.isEmpty() && !isBlankQuery)
+        val matchedStops: List<BusStopSearchResult> = if (!includeStops || allStops.isEmpty()) {
+            emptyList()
+        } else if (isBlankQuery) {
+            val limit = if (tab == SearchFilterTab.ALL) 12 else maxStops
+            allStops
+                .sortedWith(
+                    compareByDescending<BusStopSearchResult> { it.routeCount }
+                        .thenBy { it.stopNameZh.length }
+                        .thenBy { it.stopNameZh },
+                )
+                .take(limit)
+        } else {
+            val scored = ArrayList<ScoredItem<BusStopSearchResult>>(64)
+            for (i in allStops.indices) {
+                val stop = allStops[i]
+                val s = scoreStopResult(stop, normRouteQ)
+                if (s > 0) {
+                    scored.add(ScoredItem(stop, s))
+                }
+            }
+            scored.sortWith { a, b ->
+                var cmp = b.score.compareTo(a.score)
+                if (cmp != 0) return@sortWith cmp
+                cmp = b.item.routeCount.compareTo(a.item.routeCount)
+                if (cmp != 0) return@sortWith cmp
+                cmp = a.item.stopNameZh.length.compareTo(b.item.stopNameZh.length)
+                if (cmp != 0) return@sortWith cmp
+                a.item.stopNameZh.compareTo(b.item.stopNameZh)
+            }
+            val maxAllowed = if (tab == SearchFilterTab.ALL) 20.coerceAtMost(maxStops) else maxStops
+            val limit = scored.size.coerceAtMost(maxAllowed)
+            val out = ArrayList<BusStopSearchResult>(limit)
+            for (i in 0 until limit) {
+                out.add(scored[i].item)
+            }
+            out
+        }
+
+        val effectiveIncludePlates =
+            includePlates || (matchedLines.isEmpty() && matchedStops.isEmpty() && !isBlankQuery)
         val matchedBuses: List<BusInfo> = if (!effectiveIncludePlates) {
             emptyList()
         } else if (isBlankQuery) {
@@ -258,8 +308,51 @@ object BusSearchEngine {
 
         return BusSearchResults(
             lines = matchedLines,
+            stops = matchedStops,
             buses = matchedBuses,
         )
+    }
+
+    fun filterPassingStopCandidates(
+        candidates: List<PassingStopCandidate>,
+        query: String,
+        maxResults: Int = 30,
+    ): List<PassingStopCandidate> {
+        if (candidates.isEmpty()) return emptyList()
+        val normQ = normalizeRouteQuery(query)
+        if (normQ.isEmpty()) {
+            return candidates.take(maxResults)
+        }
+        val scored = ArrayList<ScoredItem<PassingStopCandidate>>(32)
+        for (i in candidates.indices) {
+            val cand = candidates[i]
+            val s = when {
+                cand.normalizedNameZh == normQ -> 1000
+                cand.normalizedNameZh.startsWith(normQ) -> 850
+                cand.normalizedNameZh.contains(normQ) -> 680
+                else -> 0
+            }
+            if (s > 0) {
+                scored.add(ScoredItem(cand, s))
+            }
+        }
+        scored.sortWith { a, b ->
+            var cmp = b.score.compareTo(a.score)
+            if (cmp != 0) return@sortWith cmp
+            cmp = b.item.forwardRouteCount.compareTo(a.item.forwardRouteCount)
+            if (cmp != 0) return@sortWith cmp
+            cmp = b.item.routeCount.compareTo(a.item.routeCount)
+            if (cmp != 0) return@sortWith cmp
+            cmp = a.item.stopNameZh.length.compareTo(b.item.stopNameZh.length)
+            if (cmp != 0) return@sortWith cmp
+            a.item.stopNameZh.compareTo(b.item.stopNameZh)
+        }
+        val limit = scored.size.coerceAtMost(maxResults)
+        val out = ArrayList<PassingStopCandidate>(limit)
+        for (i in 0 until limit) {
+            out.add(scored[i].item)
+        }
+        return out
     }
 
     private fun scoreLineGroup(group: MutableLineGroup, normRouteQ: String): Int {
@@ -286,6 +379,25 @@ object BusSearchEngine {
                     )) -> 680
 
             group.normalizedEndpoints.contains(normRouteQ) -> 450
+            else -> 0
+        }
+    }
+
+    private fun scoreStopResult(stop: BusStopSearchResult, normRouteQ: String): Int {
+        if (normRouteQ.isEmpty()) return 0
+        return when {
+            stop.normalizedNameZh == normRouteQ ||
+                    (stop.normalizedNameEn.isNotEmpty() && stop.normalizedNameEn == normRouteQ) -> 1000
+
+            stop.normalizedNameZh.startsWith(normRouteQ) ||
+                    (stop.normalizedNameEn.isNotEmpty() && stop.normalizedNameEn.startsWith(
+                        normRouteQ
+                    )) -> 850
+
+            stop.normalizedNameZh.contains(normRouteQ) ||
+                    (stop.normalizedNameEn.isNotEmpty() && stop.normalizedNameEn.contains(normRouteQ)) -> 680
+
+            stop.normalizedAddress.isNotEmpty() && stop.normalizedAddress.contains(normRouteQ) -> 420
             else -> 0
         }
     }

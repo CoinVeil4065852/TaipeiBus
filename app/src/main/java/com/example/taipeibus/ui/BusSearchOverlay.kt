@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -60,6 +61,7 @@ import com.example.taipeibus.R
 import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusLineSearchResult
 import com.example.taipeibus.data.BusSearchResults
+import com.example.taipeibus.data.BusStopSearchResult
 import com.example.taipeibus.data.SearchFilterTab
 import com.example.taipeibus.ui.bus.TaiwanBusLicensePlateBadge
 import com.example.taipeibus.ui.theme.BusBadgeOrange
@@ -86,17 +88,20 @@ fun BusSearchOverlay(
     onQueryChange: (String) -> Unit,
     onSelectTab: (SearchFilterTab) -> Unit,
     onSelectBusLine: (line: BusLineSearchResult, preferredGoBack: String?) -> Unit,
+    onSelectStop: (stop: BusStopSearchResult) -> Unit,
     onSelectLicensePlate: (busId: String) -> Unit,
     onTogglePinLine: (lineKey: String) -> Unit,
     onTogglePinBus: (busId: String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    passingFilterOriginStopName: String? = null,
 ) {
     BackHandler(onBack = onClose)
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val isPickingPassingStop = !passingFilterOriginStopName.isNullOrBlank()
 
     var textFieldValue by remember {
         mutableStateOf(
@@ -176,7 +181,13 @@ fun BusSearchOverlay(
                         shape = RoundedCornerShape(16.dp),
                         placeholder = {
                             Text(
-                                text = stringResource(R.string.search_placeholder),
+                                text = stringResource(
+                                    if (isPickingPassingStop) {
+                                        R.string.stop_filter_passing_placeholder
+                                    } else {
+                                        R.string.search_placeholder
+                                    },
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -214,13 +225,19 @@ fun BusSearchOverlay(
                         keyboardActions = KeyboardActions(
                             onSearch = {
                                 keyboardController?.hide()
-                                val totalMatches = results.lines.size + results.buses.size
+                                val totalMatches =
+                                    results.lines.size + results.stops.size + results.buses.size
                                 if (totalMatches == 1) {
                                     val singleLine = results.lines.firstOrNull()
+                                    val singleStop = results.stops.firstOrNull()
                                     val singlePlate = results.buses.firstOrNull()
                                     when {
                                         singleLine != null -> {
                                             onSelectBusLine(singleLine, null)
+                                        }
+
+                                        singleStop != null -> {
+                                            onSelectStop(singleStop)
                                         }
 
                                         singlePlate != null -> {
@@ -239,43 +256,73 @@ fun BusSearchOverlay(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                ) {
-                    SearchFilterTab.entries.forEach { tab ->
-                        val selected = selectedTab == tab
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectTab(tab) },
-                            label = {
-                                Text(
-                                    text = stringResource(tab.labelRes),
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                )
-                            },
+                if (isPickingPassingStop) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.stop_filter_passing_search_banner,
+                                passingFilterOriginStopName,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         )
                     }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            items(
+                                items = SearchFilterTab.entries,
+                                key = { it.name },
+                            ) { tab ->
+                                val selected = selectedTab == tab
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onSelectTab(tab) },
+                                    label = {
+                                        Text(
+                                            text = stringResource(tab.labelRes),
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        )
+                                    },
+                                )
+                            }
+                        }
 
-                    Spacer(modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.width(8.dp))
 
-                    Text(
-                        text = stringResource(
-                            R.string.search_online_bus_count,
-                            totalLiveBusesCount,
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                        Text(
+                            text = stringResource(
+                                R.string.search_online_bus_count,
+                                totalLiveBusesCount,
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
 
                 val isQueryBlank = query.isBlank()
-                val hasNoMatches = results.lines.isEmpty() && results.buses.isEmpty()
+                val hasNoMatches =
+                    results.lines.isEmpty() && results.stops.isEmpty() && results.buses.isEmpty()
 
                 LazyColumn(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -350,6 +397,42 @@ fun BusSearchOverlay(
                         }
                     }
 
+                    if (results.stops.isNotEmpty()) {
+                        item(
+                            key = "section_header_stops",
+                            contentType = "section_header",
+                        ) {
+                            Text(
+                                text = if (isQueryBlank) {
+                                    stringResource(R.string.search_section_popular_stops)
+                                } else {
+                                    stringResource(
+                                        R.string.search_section_stops_count,
+                                        results.stops.size,
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
+                            )
+                        }
+
+                        items(
+                            items = results.stops,
+                            key = { "stop_${it.stopNameZh}_${it.representativeStopId}" },
+                            contentType = { "bus_stop" },
+                        ) { stop ->
+                            BusStopSearchResultCard(
+                                stop = stop,
+                                onSelectStop = {
+                                    keyboardController?.hide()
+                                    onSelectStop(stop)
+                                },
+                            )
+                        }
+                    }
+
                     if (results.buses.isNotEmpty()) {
                         item(
                             key = "section_header_plates",
@@ -388,6 +471,108 @@ fun BusSearchOverlay(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BusStopSearchResultCard(
+    stop: BusStopSearchResult,
+    onSelectStop: () -> Unit,
+) {
+    val routesPreviewText = remember(stop.sampleRouteNames) {
+        stop.sampleRouteNames.joinToString("、")
+    }
+
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onSelectStop),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(38.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = AppIcons.DirectionsBus,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stop.stopNameZh,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (routesPreviewText.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (stop.routeCount > stop.sampleRouteNames.size) {
+                            stringResource(
+                                R.string.search_stop_routes_preview,
+                                routesPreviewText,
+                                stop.routeCount,
+                            )
+                        } else {
+                            stringResource(
+                                R.string.search_stop_routes_list,
+                                routesPreviewText,
+                            )
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else if (stop.address.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stop.address,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Text(
+                    text = stringResource(R.string.search_stop_route_count, stop.routeCount),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
             }
         }
     }

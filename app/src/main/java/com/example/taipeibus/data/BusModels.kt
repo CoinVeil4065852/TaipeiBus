@@ -105,6 +105,15 @@ data class StopEtaInfo(
         }
 }
 
+fun StopEtaInfo?.etaSortRankSeconds(): Int {
+    if (this == null) return Int.MAX_VALUE - 10
+    return if (estimateSeconds >= 0) {
+        estimateSeconds
+    } else {
+        Int.MAX_VALUE - 1000 - estimateSeconds.coerceIn(-900, -1)
+    }
+}
+
 data class BusShapeRecord(
     val routeId: Int,
     val subRouteId: Int,
@@ -135,7 +144,48 @@ data class StopRouteEntry(
     val providerName: String,
     val stopId: Int,
     val seqNo: Int,
-)
+    val passingStopNames: Set<String> = emptySet(),
+    val subsequentStopOffsets: Map<String, Int> = emptyMap(),
+) {
+    fun matchesPassingStopFilter(filterQuery: String): Boolean {
+        val norm = BusSearchEngine.normalizeRouteQuery(filterQuery)
+        if (norm.isEmpty()) return true
+        if (passingStopNames.contains(filterQuery)) return true
+        return passingStopNames.any { stopName ->
+            BusSearchEngine.normalizeRouteQuery(stopName).contains(norm)
+        }
+    }
+
+    fun resolveMatchedPassingStop(filterQuery: String): Pair<String, Int?>? {
+        val norm = BusSearchEngine.normalizeRouteQuery(filterQuery)
+        if (norm.isEmpty()) return null
+        if (subsequentStopOffsets.containsKey(filterQuery)) {
+            return filterQuery to subsequentStopOffsets[filterQuery]
+        }
+        if (passingStopNames.contains(filterQuery)) {
+            return filterQuery to null
+        }
+        for ((stopName, offset) in subsequentStopOffsets) {
+            if (BusSearchEngine.normalizeRouteQuery(stopName).contains(norm)) {
+                return stopName to offset
+            }
+        }
+        for (stopName in passingStopNames) {
+            if (BusSearchEngine.normalizeRouteQuery(stopName).contains(norm)) {
+                return stopName to null
+            }
+        }
+        return null
+    }
+}
+
+data class PassingStopCandidate(
+    val stopNameZh: String,
+    val routeCount: Int,
+    val forwardRouteCount: Int = 0,
+) {
+    val normalizedNameZh: String = BusSearchEngine.normalizeRouteQuery(stopNameZh)
+}
 
 data class TaggedRoutePolyline(
     val lineKey: String,
@@ -162,6 +212,48 @@ data class StopLocationCluster(
     val servingLineKeys: Set<String> = routes.mapTo(HashSet()) { it.lineKey }
     val servingLineDirections: Set<Pair<String, String>> =
         routes.mapTo(HashSet()) { it.lineKey to it.goBack }
+
+    val passingStopCandidates: List<PassingStopCandidate> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val totalByStop = HashMap<String, MutableSet<String>>()
+        val forwardByStop = HashMap<String, MutableSet<String>>()
+        for (i in routes.indices) {
+            val r = routes[i]
+            val routeKey = "${r.mainRouteId}_${r.goBack}"
+            for (stopName in r.passingStopNames) {
+                totalByStop.getOrPut(stopName) { HashSet() }.add(routeKey)
+            }
+            for (stopName in r.subsequentStopOffsets.keys) {
+                forwardByStop.getOrPut(stopName) { HashSet() }.add(routeKey)
+            }
+        }
+        totalByStop.entries
+            .map { (stopName, routeSet) ->
+                PassingStopCandidate(
+                    stopNameZh = stopName,
+                    routeCount = routeSet.size,
+                    forwardRouteCount = forwardByStop[stopName]?.size ?: 0,
+                )
+            }
+            .sortedWith(
+                compareByDescending<PassingStopCandidate> { it.forwardRouteCount }
+                    .thenByDescending { it.routeCount }
+                    .thenBy { it.stopNameZh.length }
+                    .thenBy { it.stopNameZh },
+            )
+    }
+
+    fun filteredRoutes(passingStopFilter: String?): List<StopRouteEntry> {
+        if (passingStopFilter.isNullOrBlank()) return routes
+        val matched = routes.filter { it.matchesPassingStopFilter(passingStopFilter) }
+        return matched.sortedWith(
+            compareBy<StopRouteEntry> {
+                it.resolveMatchedPassingStop(passingStopFilter)?.second == null
+            }
+                .thenBy { it.routeName.length }
+                .thenBy { it.routeName }
+                .thenBy { it.goBack },
+        )
+    }
 }
 
 data class SelectedStopGroupOverlay(
@@ -171,6 +263,57 @@ data class SelectedStopGroupOverlay(
 ) {
     val activeCluster: StopLocationCluster?
         get() = clusters.firstOrNull { it.code == selectedClusterCode } ?: clusters.firstOrNull()
+
+    val allPassingStopCandidates: List<PassingStopCandidate> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val totalByStop = HashMap<String, MutableSet<String>>()
+        val forwardByStop = HashMap<String, MutableSet<String>>()
+        for (c in clusters) {
+            for (r in c.routes) {
+                for (stopName in r.passingStopNames) {
+                    totalByStop.getOrPut(stopName) { HashSet() }.add(r.lineKey)
+                }
+                for (stopName in r.subsequentStopOffsets.keys) {
+                    forwardByStop.getOrPut(stopName) { HashSet() }.add(r.lineKey)
+                }
+            }
+        }
+        totalByStop.entries
+            .map { (stopName, lineSet) ->
+                PassingStopCandidate(
+                    stopNameZh = stopName,
+                    routeCount = lineSet.size,
+                    forwardRouteCount = forwardByStop[stopName]?.size ?: 0,
+                )
+            }
+            .sortedWith(
+                compareByDescending<PassingStopCandidate> { it.routeCount }
+                    .thenByDescending { it.forwardRouteCount }
+                    .thenBy { it.stopNameZh.length }
+                    .thenBy { it.stopNameZh },
+            )
+    }
+
+    fun mergedPassingStopCandidatesForActiveCluster(): List<PassingStopCandidate> {
+        val active = activeCluster ?: return allPassingStopCandidates
+        if (clusters.size <= 1) return active.passingStopCandidates
+        val activeByStop = active.passingStopCandidates.associateBy { it.stopNameZh }
+        return allPassingStopCandidates
+            .map { global ->
+                val local = activeByStop[global.stopNameZh]
+                PassingStopCandidate(
+                    stopNameZh = global.stopNameZh,
+                    routeCount = local?.routeCount?.takeIf { it > 0 } ?: global.routeCount,
+                    forwardRouteCount = local?.forwardRouteCount ?: 0,
+                )
+            }
+            .sortedWith(
+                compareByDescending<PassingStopCandidate> { activeByStop.containsKey(it.stopNameZh) }
+                    .thenByDescending { it.forwardRouteCount }
+                    .thenByDescending { it.routeCount }
+                    .thenBy { it.stopNameZh.length }
+                    .thenBy { it.stopNameZh },
+            )
+    }
 }
 
 enum class SearchFilterTab(
@@ -178,6 +321,7 @@ enum class SearchFilterTab(
 ) {
     ALL(R.string.search_tab_all),
     ROUTES(R.string.search_tab_routes),
+    STOPS(R.string.search_tab_stops),
     PLATES(R.string.search_tab_plates),
 }
 
@@ -198,7 +342,23 @@ data class BusLineSearchResult(
     val isLinePinned: Boolean = false,
 )
 
+data class BusStopSearchResult(
+    val stopNameZh: String,
+    val stopNameEn: String,
+    val representativeStopId: Int,
+    val latitude: Double,
+    val longitude: Double,
+    val address: String,
+    val routeCount: Int,
+    val sampleRouteNames: List<String> = emptyList(),
+) {
+    val normalizedNameZh: String = BusSearchEngine.normalizeRouteQuery(stopNameZh)
+    val normalizedNameEn: String = BusSearchEngine.normalizeRouteQuery(stopNameEn)
+    val normalizedAddress: String = BusSearchEngine.normalizeRouteQuery(address)
+}
+
 data class BusSearchResults(
     val lines: List<BusLineSearchResult> = emptyList(),
+    val stops: List<BusStopSearchResult> = emptyList(),
     val buses: List<BusInfo> = emptyList(),
 )

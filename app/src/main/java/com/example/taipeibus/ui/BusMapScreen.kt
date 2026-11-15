@@ -882,6 +882,9 @@ fun BusMapScreen(
                         onSelectRouteFromStop = viewModel::selectRouteFromStop,
                         onToggleFilterSelectedLineOnly = viewModel::toggleFilterSelectedLineOnly,
                         onDismiss = { viewModel.clearSelectedBus() },
+                        passingStopFilter = uiState.stopPassingFilter,
+                        onOpenPassingStopFilterSearch = viewModel::openPassingStopFilterSearch,
+                        onClearPassingStopFilter = { viewModel.updateStopPassingFilter(null) },
                     )
                 }
 
@@ -911,10 +914,12 @@ fun BusMapScreen(
                 onQueryChange = viewModel::updateSearchQuery,
                 onSelectTab = viewModel::selectSearchFilterTab,
                 onSelectBusLine = viewModel::selectBusLineFromSearch,
+                onSelectStop = viewModel::selectStopFromSearch,
                 onSelectLicensePlate = viewModel::selectLicensePlateFromSearch,
                 onTogglePinLine = viewModel::togglePinLine,
                 onTogglePinBus = viewModel::togglePinBus,
                 onClose = viewModel::closeSearch,
+                passingFilterOriginStopName = uiState.passingFilterOriginStopName,
             )
         }
 

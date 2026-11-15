@@ -3,12 +3,17 @@ package com.example.taipeibus
 import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.BusStop
+import com.example.taipeibus.data.BusStopSearchResult
 import com.example.taipeibus.data.EtaStatusCategory
+import com.example.taipeibus.data.PassingStopCandidate
 import com.example.taipeibus.data.SearchFilterTab
 import com.example.taipeibus.data.StopEtaInfo
+import com.example.taipeibus.data.StopLocationCluster
+import com.example.taipeibus.data.StopRouteEntry
 import com.example.taipeibus.data.TaggedRoutePolyline
 import com.example.taipeibus.data.YouBikeColorTier
 import com.example.taipeibus.data.YouBikeRepository
+import com.example.taipeibus.data.etaSortRankSeconds
 import com.example.taipeibus.data.util.TaipeiTimeParser
 import com.example.taipeibus.data.util.WktParser
 import com.example.taipeibus.data.util.nextDoubleSafe
@@ -27,6 +32,7 @@ import com.google.gson.stream.JsonReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.maplibre.geojson.FeatureCollection
@@ -114,6 +120,15 @@ class ExampleUnitTest {
         val notDeparted = StopEtaInfo(stopId = 3, estimateSeconds = -1, goBack = "0")
         assertEquals(EtaStatusCategory.INACTIVE, notDeparted.category)
         assertEquals("尚未發車", notDeparted.displayText(null))
+
+        val lastBusPassed = StopEtaInfo(stopId = 4, estimateSeconds = -3, goBack = "0")
+        val unknownEta: StopEtaInfo? = null
+        val sortedByEta = listOf(unknownEta, lastBusPassed, fiveMin, notDeparted, arriving)
+            .sortedBy { it.etaSortRankSeconds() }
+        assertEquals(
+            listOf(arriving, fiveMin, notDeparted, lastBusPassed, unknownEta),
+            sortedByEta,
+        )
     }
 
     @Test
@@ -462,6 +477,112 @@ class ExampleUnitTest {
         assertEquals(1, inactiveLine.lines.size)
         assertEquals("市民小巴9", inactiveLine.lines[0].routeName)
         assertEquals(0, inactiveLine.lines[0].activeBusCount)
+    }
+
+    @Test
+    fun busSearchEngine_searchesStationsAndFiltersPassingRoutes() {
+        val sampleStops = listOf(
+            BusStopSearchResult(
+                stopNameZh = "臺北車站(忠孝)",
+                stopNameEn = "Taipei Main Station (Zhongxiao)",
+                representativeStopId = 1001,
+                longitude = 121.5175,
+                latitude = 25.0462,
+                routeCount = 24,
+                sampleRouteNames = listOf("307", "299", "262", "藍1"),
+                address = "忠孝西路一段",
+            ),
+            BusStopSearchResult(
+                stopNameZh = "捷運公館站",
+                stopNameEn = "MRT Gongguan Sta.",
+                representativeStopId = 2002,
+                longitude = 121.5342,
+                latitude = 25.0148,
+                routeCount = 18,
+                sampleRouteNames = listOf("羅斯福路幹線", "672", "208"),
+                address = "羅斯福路四段",
+            ),
+        )
+
+        val stopHits = BusSearchEngine.search(
+            query = "台北車站",
+            tab = SearchFilterTab.STOPS,
+            liveBuses = emptyList(),
+            allRoutes = emptyList(),
+            allStops = sampleStops,
+            pinnedBusIds = emptySet(),
+        )
+        assertEquals(1, stopHits.stops.size)
+        assertEquals("臺北車站(忠孝)", stopHits.stops[0].stopNameZh)
+
+        val route307 = StopRouteEntry(
+            lineKey = "101",
+            mainRouteId = 101,
+            routeName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
+            goBack = "0",
+            stopId = 5001,
+            seqNo = 10,
+            passingStopNames = setOf("臺北車站(忠孝)", "西門市場", "板橋公車站"),
+            subsequentStopOffsets = mapOf("西門市場" to 2, "板橋公車站" to 12),
+        )
+        val route299 = StopRouteEntry(
+            lineKey = "202",
+            mainRouteId = 202,
+            routeName = "299",
+            departureZh = "永春高中",
+            destinationZh = "輔仁大學",
+            providerName = "大都會客運",
+            goBack = "0",
+            stopId = 5002,
+            seqNo = 8,
+            passingStopNames = setOf("臺北車站(忠孝)", "捷運新埔站"),
+            subsequentStopOffsets = mapOf("捷運新埔站" to 6),
+        )
+        val route262 = StopRouteEntry(
+            lineKey = "303",
+            mainRouteId = 303,
+            routeName = "262",
+            departureZh = "宏國德霖科技大學",
+            destinationZh = "民生社區",
+            providerName = "大都會客運",
+            goBack = "1",
+            stopId = 5003,
+            seqNo = 15,
+            passingStopNames = setOf("西門市場", "臺北車站(忠孝)"),
+            subsequentStopOffsets = emptyMap(), // already passed 西門市場 earlier in this direction
+        )
+
+        val cluster = StopLocationCluster(
+            code = "A",
+            nameZh = "臺北車站(忠孝)",
+            latitude = 25.0462,
+            longitude = 121.5175,
+            address = "忠孝西路一段",
+            directionHint = "往板橋",
+            stopIds = setOf(5001, 5002, 5003),
+            routes = listOf(route262, route299, route307),
+            routeLinesByLineKey = emptyMap(),
+        )
+
+        // Filtering by "西門" matches 307 (2 stops ahead) and 262 (via stop), sorting forward match 307 first
+        val ximenFiltered = cluster.filteredRoutes("西門")
+        assertEquals(listOf("307", "262"), ximenFiltered.map { it.routeName })
+        assertEquals("西門市場" to 2, route307.resolveMatchedPassingStop("西門"))
+        assertEquals("西門市場" to null, route262.resolveMatchedPassingStop("西門"))
+        assertNull(route299.resolveMatchedPassingStop("西門"))
+
+        // Candidate stop filtering normalizes 臺/台 and ranks prefix matches
+        val candidates = listOf(
+            PassingStopCandidate(stopNameZh = "西門市場", routeCount = 2, forwardRouteCount = 1),
+            PassingStopCandidate(stopNameZh = "板橋公車站", routeCount = 1, forwardRouteCount = 1),
+            PassingStopCandidate(stopNameZh = "臺北郵局", routeCount = 3, forwardRouteCount = 2),
+        )
+        val matchedCandidates = BusSearchEngine.filterPassingStopCandidates(candidates, "台北")
+        assertEquals(1, matchedCandidates.size)
+        assertEquals("臺北郵局", matchedCandidates[0].stopNameZh)
     }
 
     @Test

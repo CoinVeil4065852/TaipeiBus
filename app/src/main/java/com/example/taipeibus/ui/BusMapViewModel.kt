@@ -11,6 +11,7 @@ import com.example.taipeibus.data.BusLineSearchResult
 import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.BusSearchResults
 import com.example.taipeibus.data.BusStop
+import com.example.taipeibus.data.BusStopSearchResult
 import com.example.taipeibus.data.MetroGeoJsonBundle
 import com.example.taipeibus.data.MetroRepository
 import com.example.taipeibus.data.SearchFilterTab
@@ -81,6 +82,7 @@ sealed interface MapSelectionState {
         val stopNameZh: String,
         val targetStopId: Int,
         val stopGroupOverlay: SelectedStopGroupOverlay? = null,
+        val passingStopFilter: String? = null,
     ) : MapSelectionState
 
     data class YouBikeSelected(
@@ -121,8 +123,10 @@ data class BusMapUiState(
     val buses: List<BusInfo> = emptyList(),
     val busesById: Map<String, BusInfo> = emptyMap(),
     val allRoutes: List<BusRouteMeta> = emptyList(),
+    val allStops: List<BusStopSearchResult> = emptyList(),
     // Search overlay state
     val isSearchOpen: Boolean = false,
+    val isPickingPassingStopFilter: Boolean = false,
     val searchQuery: String = "",
     val searchFilterTab: SearchFilterTab = SearchFilterTab.ALL,
     val searchResults: BusSearchResults = BusSearchResults(),
@@ -176,14 +180,35 @@ data class BusMapUiState(
     val selectedStopGroup: SelectedStopGroupOverlay?
         get() = (selection as? MapSelectionState.StopSelected)?.stopGroupOverlay
 
+    val stopPassingFilter: String?
+        get() = (selection as? MapSelectionState.StopSelected)?.passingStopFilter
+
+    val passingFilterOriginStopName: String?
+        get() = if (isPickingPassingStopFilter) {
+            (selection as? MapSelectionState.StopSelected)?.stopNameZh
+        } else {
+            null
+        }
+
     val activeStopCluster: StopLocationCluster?
         get() = selectedStopGroup?.activeCluster
 
+    val activeStopFilteredRoutes: List<StopRouteEntry>
+        get() = activeStopCluster?.filteredRoutes(stopPassingFilter).orEmpty()
+
     val activeStopLineKeys: Set<String>
-        get() = activeStopCluster?.servingLineKeys ?: emptySet()
+        get() {
+            val cluster = activeStopCluster ?: return emptySet()
+            if (stopPassingFilter.isNullOrBlank()) return cluster.servingLineKeys
+            return activeStopFilteredRoutes.mapTo(HashSet()) { it.lineKey }
+        }
 
     val activeStopLineDirections: Set<Pair<String, String>>
-        get() = activeStopCluster?.servingLineDirections ?: emptySet()
+        get() {
+            val cluster = activeStopCluster ?: return emptySet()
+            if (stopPassingFilter.isNullOrBlank()) return cluster.servingLineDirections
+            return activeStopFilteredRoutes.mapTo(HashSet()) { it.lineKey to it.goBack }
+        }
 
     val activeStopBusCountsByLineDirection: Map<Pair<String, String>, Int>
         get() {
@@ -610,6 +635,14 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                     recomputeSearchResults()
                 }
             }
+            runCatching {
+                repository.ensureStopsCatalogLoaded()
+            }.onSuccess { stops ->
+                _uiState.update { it.copy(allStops = stops) }
+                if (_uiState.value.isSearchOpen) {
+                    recomputeSearchResults()
+                }
+            }
         }
     }
 
@@ -684,11 +717,18 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                             stopServingLines = emptyList(),
                         )
                     } else {
+                        val rawServing = state.activeStopCluster?.servingRouteLines.orEmpty()
+                        val filteredServing = if (state.stopPassingFilter.isNullOrBlank()) {
+                            rawServing
+                        } else {
+                            val allowedDirs = state.activeStopLineDirections
+                            rawServing.filter { (it.lineKey to it.goBack) in allowedDirs }
+                        }
                         PrimaryRouteRenderKey(
                             routeLines = emptyList(),
                             lineKey = null,
                             goBack = null,
-                            stopServingLines = state.activeStopCluster?.servingRouteLines.orEmpty(),
+                            stopServingLines = filteredServing,
                         )
                     }
                 }
@@ -724,12 +764,19 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                             stopOppositeLines = emptyList(),
                         )
                     } else {
+                        val rawOpp = state.activeStopCluster?.oppositeRouteLines.orEmpty()
+                        val filteredOpp = if (state.stopPassingFilter.isNullOrBlank()) {
+                            rawOpp
+                        } else {
+                            val allowedKeys = state.activeStopLineKeys
+                            rawOpp.filter { it.lineKey in allowedKeys }
+                        }
                         OppositeRouteRenderKey(
                             oppositeRouteLines = emptyList(),
                             lineKey = null,
                             goBack = null,
                             oppositeStops = emptyList(),
-                            stopOppositeLines = state.activeStopCluster?.oppositeRouteLines.orEmpty(),
+                            stopOppositeLines = filteredOpp,
                         )
                     }
                 }
@@ -1144,12 +1191,35 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Search Overlay Actions ----
 
     fun openSearch() {
-        _uiState.update { it.copy(isSearchOpen = true) }
+        _uiState.update {
+            it.copy(
+                isSearchOpen = true,
+                isPickingPassingStopFilter = false,
+            )
+        }
+        recomputeSearchResults()
+    }
+
+    fun openPassingStopFilterSearch() {
+        val currentStopSel = _uiState.value.selection as? MapSelectionState.StopSelected ?: return
+        _uiState.update {
+            it.copy(
+                isSearchOpen = true,
+                isPickingPassingStopFilter = true,
+                searchFilterTab = SearchFilterTab.STOPS,
+                searchQuery = currentStopSel.passingStopFilter.orEmpty(),
+            )
+        }
         recomputeSearchResults()
     }
 
     fun closeSearch() {
-        _uiState.update { it.copy(isSearchOpen = false) }
+        _uiState.update {
+            it.copy(
+                isSearchOpen = false,
+                isPickingPassingStopFilter = false,
+            )
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -1158,6 +1228,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectSearchFilterTab(tab: SearchFilterTab) {
+        if (_uiState.value.isPickingPassingStopFilter) return
         if (_uiState.value.searchFilterTab == tab) return
         _uiState.update { it.copy(searchFilterTab = tab) }
         recomputeSearchResults()
@@ -1167,23 +1238,127 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         searchComputeJob?.cancel()
         val snapshotState = _uiState.value
         val query = snapshotState.searchQuery
-        val tab = snapshotState.searchFilterTab
+        val isPickingPassingStop = snapshotState.isPickingPassingStopFilter
+        val stopGroup = snapshotState.selectedStopGroup
+        val tab = if (isPickingPassingStop) SearchFilterTab.STOPS else snapshotState.searchFilterTab
         val buses = snapshotState.buses
         val allRoutes = snapshotState.allRoutes
+        val allStops = snapshotState.allStops
         val pinnedIds = snapshotState.pinnedBusIds
         val pinnedLines = snapshotState.pinnedLineKeys
 
         searchComputeJob = viewModelScope.launch(Dispatchers.Default) {
+            val resolvedStops = if (allStops.isNotEmpty()) {
+                allStops
+            } else {
+                val cached = repository.getCachedStops()
+                if (cached.isNotEmpty()) {
+                    _uiState.update { it.copy(allStops = cached) }
+                    cached
+                } else {
+                    val loaded =
+                        runCatching { repository.ensureStopsCatalogLoaded() }.getOrDefault(emptyList())
+                    if (loaded.isNotEmpty()) {
+                        _uiState.update { it.copy(allStops = loaded) }
+                    }
+                    loaded
+                }
+            }
+            val effectiveStops =
+                if (isPickingPassingStop && stopGroup != null && stopGroup.clusters.isNotEmpty()) {
+                    buildPassingStopSearchResultsForGroup(stopGroup, resolvedStops)
+                } else {
+                    resolvedStops
+                }
             val computed = BusSearchEngine.search(
                 query = query,
                 tab = tab,
-                liveBuses = buses,
-                allRoutes = allRoutes,
+                liveBuses = if (isPickingPassingStop) emptyList() else buses,
+                allRoutes = if (isPickingPassingStop) emptyList() else allRoutes,
+                allStops = effectiveStops,
                 pinnedBusIds = pinnedIds,
                 pinnedLineKeys = pinnedLines,
+                maxStops = if (isPickingPassingStop) 120 else 40,
             )
             _uiState.update { it.copy(searchResults = computed) }
         }
+    }
+
+    private fun buildPassingStopSearchResultsForGroup(
+        stopGroup: SelectedStopGroupOverlay,
+        catalogStops: List<BusStopSearchResult>,
+    ): List<BusStopSearchResult> {
+        val catalogByName = HashMap<String, BusStopSearchResult>(catalogStops.size * 4 / 3 + 1)
+        for (i in catalogStops.indices) {
+            val st = catalogStops[i]
+            catalogByName[st.stopNameZh] = st
+        }
+
+        val routeNamesByStop = HashMap<String, LinkedHashSet<String>>()
+        val candidates = stopGroup.mergedPassingStopCandidatesForActiveCluster()
+        val activeCluster = stopGroup.activeCluster
+        val orderedClusters = if (activeCluster != null) {
+            listOf(activeCluster) + stopGroup.clusters.filter { it.code != activeCluster.code }
+        } else {
+            stopGroup.clusters
+        }
+
+        for (cluster in orderedClusters) {
+            for (route in cluster.routes) {
+                for (stopName in route.passingStopNames) {
+                    if (stopName == stopGroup.stopNameZh) continue
+                    routeNamesByStop.getOrPut(stopName) { LinkedHashSet() }.add(route.routeName)
+                }
+            }
+        }
+
+        val results = ArrayList<BusStopSearchResult>(candidates.size)
+        for (i in candidates.indices) {
+            val cand = candidates[i]
+            if (cand.stopNameZh == stopGroup.stopNameZh) continue
+            val catalogEntry = catalogByName[cand.stopNameZh]
+            val routeNames = routeNamesByStop[cand.stopNameZh]?.toList().orEmpty()
+            results.add(
+                BusStopSearchResult(
+                    stopNameZh = cand.stopNameZh,
+                    stopNameEn = catalogEntry?.stopNameEn.orEmpty(),
+                    representativeStopId = catalogEntry?.representativeStopId ?: 0,
+                    longitude = catalogEntry?.longitude ?: (activeCluster?.longitude ?: 0.0),
+                    latitude = catalogEntry?.latitude ?: (activeCluster?.latitude ?: 0.0),
+                    routeCount = routeNames.size.coerceAtLeast(cand.routeCount),
+                    sampleRouteNames = routeNames.take(5),
+                    address = catalogEntry?.address.orEmpty(),
+                ),
+            )
+        }
+        return results
+    }
+
+    fun selectStopFromSearch(stop: BusStopSearchResult) {
+        if (_uiState.value.isPickingPassingStopFilter) {
+            _uiState.update {
+                it.copy(
+                    isSearchOpen = false,
+                    isPickingPassingStopFilter = false,
+                    searchQuery = "",
+                )
+            }
+            updateStopPassingFilter(stop.stopNameZh)
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isSearchOpen = false,
+                isPickingPassingStopFilter = false,
+                isFollowingUser = false,
+                followingBusId = null,
+            )
+        }
+        openStopInfoCard(
+            stopId = stop.representativeStopId,
+            fallbackNameZh = stop.stopNameZh,
+            moveCameraToLatLon = stop.latitude to stop.longitude,
+        )
     }
 
     fun selectLicensePlateFromSearch(busId: String) {
@@ -1699,7 +1874,11 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun openStopInfoCard(stopId: Int, fallbackNameZh: String? = null) {
+    fun openStopInfoCard(
+        stopId: Int,
+        fallbackNameZh: String? = null,
+        moveCameraToLatLon: Pair<Double, Double>? = null,
+    ) {
         val state = _uiState.value
         val resolvedName = fallbackNameZh
             ?: state.selectedRoute?.stops?.firstOrNull { it.id == stopId }?.nameZh
@@ -1715,8 +1894,19 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                     stopNameZh = resolvedName,
                     targetStopId = stopId,
                     stopGroupOverlay = null,
+                    passingStopFilter = null,
                 ),
                 hasSelectionBackStack = selectionBackStack.isNotEmpty(),
+                cameraCommand = if (moveCameraToLatLon != null) {
+                    MapCameraCommand.MoveToPoint(
+                        requestId = nextCameraCommandId++,
+                        latitude = moveCameraToLatLon.first,
+                        longitude = moveCameraToLatLon.second,
+                        minZoom = 16.0,
+                    )
+                } else {
+                    it.cameraCommand
+                },
                 isFilteringSelectedLineOnly = false,
                 sameLineBusCount = 0,
                 selectedRouteEtas = emptyMap(),
@@ -1757,9 +1947,59 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
             if (overlay != null && (_uiState.value.selection as? MapSelectionState.StopSelected)?.targetStopId == stopId) {
                 startEtaPollingForStopGroup(overlay)
+                if (_uiState.value.isSearchOpen && _uiState.value.isPickingPassingStopFilter) {
+                    recomputeSearchResults()
+                }
             }
             requestBusesGeoJsonRebuild()
         }
+    }
+
+    fun updateStopPassingFilter(filterStopName: String?) {
+        val normalizedFilter = filterStopName?.trim()?.takeIf { it.isNotEmpty() }
+        _uiState.update { state ->
+            val sel = state.selection as? MapSelectionState.StopSelected ?: return@update state
+            val group = sel.stopGroupOverlay
+            val updatedGroup =
+                if (group != null && normalizedFilter != null && group.clusters.size > 1) {
+                    val active = group.activeCluster
+                    val activeHasMatch =
+                        active?.filteredRoutes(normalizedFilter)?.isNotEmpty() == true
+                    val activeHasForward = active?.routes?.any {
+                        it.resolveMatchedPassingStop(normalizedFilter)?.second != null
+                    } == true
+                    if (!activeHasMatch || !activeHasForward) {
+                        val bestCluster = group.clusters.maxByOrNull { cluster ->
+                            val forwardCount = cluster.routes.count {
+                                it.resolveMatchedPassingStop(normalizedFilter)?.second != null
+                            }
+                            val totalCount = cluster.filteredRoutes(normalizedFilter).size
+                            forwardCount * 1000 + totalCount
+                        }
+                        if (bestCluster != null &&
+                            bestCluster.filteredRoutes(normalizedFilter).isNotEmpty() &&
+                            (!activeHasMatch || bestCluster.routes.any {
+                                it.resolveMatchedPassingStop(normalizedFilter)?.second != null
+                            })
+                        ) {
+                            group.copy(selectedClusterCode = bestCluster.code)
+                        } else {
+                            group
+                        }
+                    } else {
+                        group
+                    }
+                } else {
+                    group
+                }
+            state.copy(
+                selection = sel.copy(
+                    stopGroupOverlay = updatedGroup,
+                    passingStopFilter = normalizedFilter,
+                ),
+            )
+        }
+        requestBusesGeoJsonRebuild()
     }
 
     fun selectStopCluster(clusterCode: String) {
