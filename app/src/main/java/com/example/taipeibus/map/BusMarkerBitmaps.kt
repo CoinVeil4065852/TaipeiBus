@@ -35,6 +35,8 @@ object BusMarkerBitmaps {
     const val IMAGE_STATION_SELECTED = "taipei-bus-station-selected-icon"
     const val IMAGE_STATION_OPPOSITE_DOT = "taipei-bus-station-opposite-dot"
     const val IMAGE_ROUTE_DIRECTION_ARROW = "taipei-route-direction-arrow"
+    const val IMAGE_METRO_STATION = "taipei-metro-station-icon"
+    const val IMAGE_METRO_EXIT_PREFIX = "taipei-metro-exit-"
 
     enum class BusVisualVariant {
         NORMAL,
@@ -94,33 +96,36 @@ object BusMarkerBitmaps {
                 haloColor = null
             }
             BusVisualVariant.SAME_LINE_OPPOSITE -> {
-                // Less-bright muted warm amber/copper matching the opposite direction path
-                bodyPrimary = Color.rgb(176, 112, 60)
-                roofPanelColor = Color.rgb(206, 148, 96)
-                trimColor = Color.rgb(245, 240, 235)
-                arrowColor = Color.rgb(142, 86, 40)
-                haloColor = Color.argb(46, 196, 128, 72)
+                // Same coral-terracotta hue family as active direction & opposite path, less bright/desaturated
+                bodyPrimary = Color.rgb(166, 77, 50)
+                roofPanelColor = Color.rgb(198, 113, 86)
+                trimColor = Color.rgb(245, 236, 232)
+                arrowColor = Color.rgb(127, 55, 34)
+                haloColor = Color.argb(60, 178, 90, 64)
             }
             BusVisualVariant.SAME_LINE -> {
-                bodyPrimary = Color.rgb(245, 124, 0)
-                roofPanelColor = Color.rgb(255, 179, 0)
+                // Vivid electric coral-vermilion: matches highlighted path hue while popping prominently above it
+                bodyPrimary = Color.rgb(255, 61, 0)
+                roofPanelColor = Color.rgb(255, 117, 57)
                 trimColor = Color.WHITE
-                arrowColor = Color.rgb(230, 81, 0)
-                haloColor = Color.argb(72, 255, 152, 0)
+                arrowColor = Color.rgb(213, 0, 0)
+                haloColor = Color.argb(98, 255, 87, 34)
             }
             BusVisualVariant.PINNED -> {
-                bodyPrimary = Color.rgb(123, 31, 162)
-                roofPanelColor = Color.rgb(171, 71, 188)
-                trimColor = Color.rgb(255, 238, 88)
-                arrowColor = Color.rgb(106, 27, 154)
-                haloColor = Color.argb(90, 156, 39, 176)
+                // Distinct royal violet-indigo body with luminous amethyst roof & golden-amber crown rim
+                bodyPrimary = Color.rgb(98, 0, 234)
+                roofPanelColor = Color.rgb(157, 70, 255)
+                trimColor = Color.rgb(255, 213, 79)
+                arrowColor = Color.rgb(74, 20, 140)
+                haloColor = Color.argb(104, 124, 77, 255)
             }
             BusVisualVariant.SELECTED -> {
-                bodyPrimary = Color.rgb(216, 67, 21)
-                roofPanelColor = Color.rgb(255, 112, 67)
-                trimColor = Color.WHITE
-                arrowColor = Color.rgb(191, 54, 12)
-                haloColor = Color.argb(96, 255, 61, 0)
+                // High-impact scarlet-vermilion with warm ivory-gold rim & bright glow
+                bodyPrimary = Color.rgb(229, 28, 0)
+                roofPanelColor = Color.rgb(255, 87, 34)
+                trimColor = Color.rgb(255, 248, 225)
+                arrowColor = Color.rgb(183, 28, 28)
+                haloColor = Color.argb(124, 255, 61, 0)
             }
         }
 
@@ -399,11 +404,142 @@ object BusMarkerBitmaps {
             paint.color = Color.argb(48, 0, 0, 0)
             canvas.drawCircle(cx, cy + 0.5f * density, r, paint)
 
-            paint.color = Color.argb(230, 255, 255, 255)
+            paint.color = Color.argb(232, 255, 255, 255)
             canvas.drawCircle(cx, cy, r, paint)
 
-            paint.color = Color.rgb(176, 112, 60)
+            paint.color = Color.rgb(181, 110, 87)
             canvas.drawCircle(cx, cy, r * 0.68f, paint)
+            bitmap
+        }
+    }
+
+    fun createMetroStationIcon(context: Context): Bitmap {
+        val metrics = context.resources.displayMetrics
+        val cacheKey = "metro_station_${metrics.densityDpi}"
+        return getOrCreateBitmap(cacheKey) {
+            val density = metrics.density
+            val sizePx = (20f * density).roundToInt().coerceAtLeast(24)
+            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888).apply {
+                this.density = metrics.densityDpi
+            }
+            val canvas = Canvas(bitmap)
+            val cx = sizePx / 2f
+            val cy = sizePx / 2f
+            val half = sizePx * 0.40f
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+            // Subtle drop shadow
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(72, 0, 0, 0)
+            canvas.drawRoundRect(
+                RectF(cx - half, cy - half + 0.8f * density, cx + half, cy + half + 0.8f * density),
+                4.5f * density,
+                4.5f * density,
+                paint,
+            )
+
+            // Crisp white badge background
+            paint.color = Color.WHITE
+            val box = RectF(cx - half, cy - half, cx + half, cy + half)
+            canvas.drawRoundRect(box, 4.5f * density, 4.5f * density, paint)
+
+            // Taipei Metro teal-blue border
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2.0f * density
+            paint.color = Color.rgb(0, 112, 189)
+            val inset = 1.0f * density
+            canvas.drawRoundRect(
+                RectF(box.left + inset, box.top + inset, box.right - inset, box.bottom - inset),
+                3.8f * density,
+                3.8f * density,
+                paint,
+            )
+
+            // Bold "M" emblem
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(0, 92, 162)
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+                textSize = 9.6f * density
+            }
+            val baseline = cy - (textPaint.descent() + textPaint.ascent()) * 0.5f
+            canvas.drawText("M", cx, baseline, textPaint)
+            bitmap
+        }
+    }
+
+    fun metroExitImageId(badge: String): String = "$IMAGE_METRO_EXIT_PREFIX$badge"
+
+    fun createMetroExitBadgeIcon(context: Context, badge: String): Bitmap {
+        val metrics = context.resources.displayMetrics
+        val clean = badge.ifBlank { "出" }
+        val cacheKey = "metro_exit_${metrics.densityDpi}_$clean"
+        return getOrCreateBitmap(cacheKey) {
+            val density = metrics.density
+            val widthDp = when {
+                clean.length >= 3 -> 24f
+                clean.length == 2 -> 20f
+                else -> 17f
+            }
+            val heightDp = 17f
+            val wPx = (widthDp * density).roundToInt().coerceAtLeast(20)
+            val hPx = (heightDp * density).roundToInt().coerceAtLeast(20)
+            val bitmap = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888).apply {
+                this.density = metrics.densityDpi
+            }
+            val canvas = Canvas(bitmap)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val pad = 1.4f * density
+            val corner = 3.8f * density
+
+            // Shadow
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(78, 0, 0, 0)
+            canvas.drawRoundRect(
+                RectF(pad, pad + 0.7f * density, wPx - pad, hPx - pad + 0.7f * density),
+                corner,
+                corner,
+                paint,
+            )
+
+            // White keyline
+            paint.color = Color.WHITE
+            canvas.drawRoundRect(
+                RectF(pad * 0.4f, pad * 0.4f, wPx - pad * 0.4f, hPx - pad * 0.4f),
+                corner + 0.6f * density,
+                corner + 0.6f * density,
+                paint,
+            )
+
+            // Iconic Taipei MRT Exit golden-yellow fill
+            paint.color = Color.rgb(255, 214, 0)
+            canvas.drawRoundRect(
+                RectF(pad * 1.25f, pad * 1.25f, wPx - pad * 1.25f, hPx - pad * 1.25f),
+                corner,
+                corner,
+                paint,
+            )
+
+            // Dark charcoal border for contrast in light mode
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 0.9f * density
+            paint.color = Color.rgb(38, 50, 56)
+            canvas.drawRoundRect(
+                RectF(pad * 1.25f, pad * 1.25f, wPx - pad * 1.25f, hPx - pad * 1.25f),
+                corner,
+                corner,
+                paint,
+            )
+
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(20, 26, 33)
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+                textSize = (if (clean.length >= 3) 8.4f else 9.4f) * density
+            }
+            val cy = hPx / 2f
+            val baseline = cy - (textPaint.descent() + textPaint.ascent()) * 0.5f
+            canvas.drawText(clean, wPx / 2f, baseline, textPaint)
             bitmap
         }
     }

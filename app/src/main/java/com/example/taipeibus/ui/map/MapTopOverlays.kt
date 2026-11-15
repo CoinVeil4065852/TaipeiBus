@@ -42,12 +42,14 @@ import com.example.taipeibus.ui.theme.YouBikeGreenLight
 @Composable
 fun TopRightIconButtonsRow(
     isBusEnabled: Boolean,
+    isMetroEnabled: Boolean,
     isFollowingUser: Boolean,
     isYouBikeEnabled: Boolean,
     is3dMode: Boolean,
     isRefreshing: Boolean,
     onOpenSearch: () -> Unit,
     onToggleBus: () -> Unit,
+    onToggleMetro: () -> Unit,
     onLocationClick: () -> Unit,
     onToggleYouBike: () -> Unit,
     onToggle3d: () -> Unit,
@@ -56,9 +58,9 @@ fun TopRightIconButtonsRow(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier,
+        modifier = modifier.horizontalScroll(rememberScrollState()),
     ) {
         MapOverlayIconButton(
             icon = AppIcons.Search,
@@ -91,6 +93,16 @@ fun TopRightIconButtonsRow(
         )
 
         MapOverlayIconButton(
+            icon = AppIcons.Subway,
+            contentDescription = stringResource(
+                if (isMetroEnabled) R.string.cd_hide_metro_layer else R.string.cd_show_metro_layer,
+            ),
+            isActive = isMetroEnabled,
+            activeContainerColor = Color(0xFF0070BD),
+            onClick = onToggleMetro,
+        )
+
+        MapOverlayIconButton(
             icon = AppIcons.PedalBike,
             contentDescription = stringResource(
                 if (isYouBikeEnabled) {
@@ -119,18 +131,18 @@ fun TopRightIconButtonsRow(
                 containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ),
-            modifier = Modifier.size(42.dp),
+            modifier = Modifier.size(38.dp),
         ) {
             if (isRefreshing) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(17.dp),
                     strokeWidth = 2.2.dp,
                 )
             } else {
                 Icon(
                     imageVector = AppIcons.Refresh,
                     contentDescription = stringResource(R.string.cd_refresh_now),
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
         }
@@ -166,12 +178,12 @@ private fun MapOverlayIconButton(
                 MaterialTheme.colorScheme.onSurface
             },
         ),
-        modifier = Modifier.size(42.dp),
+        modifier = Modifier.size(38.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(19.dp),
         )
     }
 }

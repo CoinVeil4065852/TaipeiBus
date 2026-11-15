@@ -11,12 +11,15 @@ import com.example.taipeibus.data.BusLineSearchResult
 import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.BusSearchResults
 import com.example.taipeibus.data.BusStop
+import com.example.taipeibus.data.MetroGeoJsonBundle
+import com.example.taipeibus.data.MetroRepository
 import com.example.taipeibus.data.SearchFilterTab
 import com.example.taipeibus.data.SelectedBusRouteOverlay
 import com.example.taipeibus.data.SelectedStopGroupOverlay
 import com.example.taipeibus.data.StopEtaInfo
 import com.example.taipeibus.data.StopLocationCluster
 import com.example.taipeibus.data.StopRouteEntry
+import com.example.taipeibus.data.TaggedRoutePolyline
 import com.example.taipeibus.data.TaipeiBusRepository
 import com.example.taipeibus.data.ThemeMode
 import com.example.taipeibus.data.YouBikeRepository
@@ -92,6 +95,22 @@ private data class SelectionHistoryEntry(
     val followingBusId: String?,
 )
 
+sealed interface MapCameraCommand {
+    val requestId: Long
+
+    data class FitRoute(
+        override val requestId: Long,
+        val route: SelectedBusRouteOverlay,
+    ) : MapCameraCommand
+
+    data class MoveToPoint(
+        override val requestId: Long,
+        val latitude: Double,
+        val longitude: Double,
+        val minZoom: Double = 15.6,
+    ) : MapCameraCommand
+}
+
 data class BusMapUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
@@ -110,7 +129,7 @@ data class BusMapUiState(
     // Unified bottom drawer selection state
     val selection: MapSelectionState = MapSelectionState.None,
     val hasSelectionBackStack: Boolean = false,
-    val fitRouteRequestId: Int = 0,
+    val cameraCommand: MapCameraCommand? = null,
     val isFilteringSelectedLineOnly: Boolean = false,
     val sameLineBusCount: Int = 0,
     val selectedRouteEtas: Map<Int, StopEtaInfo> = emptyMap(),
@@ -131,6 +150,7 @@ data class BusMapUiState(
     val errorMessage: String? = null,
     // Feature toggles
     val isBusEnabled: Boolean = true,
+    val isMetroEnabled: Boolean = true,
     val isYouBikeEnabled: Boolean = true,
     val youBikeStations: List<YouBikeStation> = emptyList(),
     val youBikeStationCount: Int = 0,
@@ -274,13 +294,19 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             userLocationUpdateIntervalSeconds = settingsRepository.settings.value.userLocationUpdateIntervalSeconds,
             themeMode = settingsRepository.settings.value.themeMode,
             isBusEnabled = settingsRepository.settings.value.isBusEnabled,
+            isMetroEnabled = settingsRepository.settings.value.isMetroEnabled,
             isYouBikeEnabled = settingsRepository.settings.value.isYouBikeEnabled,
             is3dBuildingsEnabled = settingsRepository.settings.value.is3dBuildingsEnabled,
             building3dOpacityPercent = settingsRepository.settings.value.building3dOpacityPercent,
             building3dHeightScalePercent = settingsRepository.settings.value.building3dHeightScalePercent,
+            pinnedBusIds = settingsRepository.getPinnedBusIds(),
+            pinnedLineKeys = settingsRepository.getPinnedLineKeys(),
         ),
     )
     val uiState: StateFlow<BusMapUiState> = _uiState.asStateFlow()
+
+    private val _metroBundleFlow = MutableStateFlow<MetroGeoJsonBundle?>(null)
+    val metroBundleFlow: StateFlow<MetroGeoJsonBundle?> = _metroBundleFlow.asStateFlow()
 
     val followedBusPoseFlow: StateFlow<RenderedBusPose?> = poseInterpolator.followedBusPoseFlow
     val isBusAnimatingFlow: StateFlow<Boolean> = poseInterpolator.isBusAnimatingFlow
@@ -295,6 +321,11 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
     @Volatile
     private var lastBuiltViewport: CameraViewport? = null
+
+    @Volatile
+    private var viewedRouteStop: BusStop? = null
+
+    private var nextCameraCommandId: Long = 1L
 
     private val _busesGeoJsonFlow = MutableStateFlow(EMPTY_FEATURE_COLLECTION_JSON)
     val busesGeoJsonFlow: StateFlow<String> = _busesGeoJsonFlow.asStateFlow()
@@ -330,6 +361,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         prepareOfflineMapStyle()
+        loadMetroDataset()
         observeSettingsAndStartPolling()
         observeGeoJsonRebuildRequests()
         observeRouteLineGeoJson()
@@ -338,6 +370,65 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         observeStopsGeoJson()
         observeYouBikeGeoJson()
         loadInitialRouteCatalog()
+        restorePersistedPinnedLineOverlays()
+    }
+
+    private fun loadMetroDataset() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                MetroRepository.loadMetroBundle(appContext)
+            }.onSuccess { bundle ->
+                _metroBundleFlow.value = bundle
+            }
+        }
+    }
+
+    private fun restorePersistedPinnedLineOverlays() {
+        val persistedKeys = settingsRepository.getPinnedLineKeys()
+        if (persistedKeys.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repository.ensureRoutesLoaded() }
+            val allRoutes = repository.getCachedRoutes()
+            for (lineKey in persistedKeys) {
+                if (!_uiState.value.pinnedLineKeys.contains(lineKey)) continue
+                if (_uiState.value.pinnedRoutesOverlays.containsKey(lineKey)) continue
+                val sampleBus = _uiState.value.buses.firstOrNull { it.lineKey == lineKey }
+                val mainRouteId = sampleBus?.mainRouteId
+                    ?: lineKey.toIntOrNull()
+                    ?: allRoutes.firstOrNull { it.id.toString() == lineKey || it.nameZh == lineKey }?.id
+                val overlay = resolveRouteOverlayForLineKey(
+                    lineKey = lineKey,
+                    mainRouteId = mainRouteId,
+                    goBack = "0",
+                    sampleBus = sampleBus,
+                )
+                if (overlay != null) {
+                    _uiState.update { current ->
+                        if (current.pinnedLineKeys.contains(lineKey)) {
+                            current.copy(
+                                pinnedRoutesOverlays = current.pinnedRoutesOverlays + (lineKey to overlay),
+                            )
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun consumeCameraCommand(requestId: Long) {
+        _uiState.update { state ->
+            if (state.cameraCommand?.requestId == requestId) {
+                state.copy(cameraCommand = null)
+            } else {
+                state
+            }
+        }
+    }
+
+    fun onViewedRouteStopChanged(stop: BusStop?) {
+        viewedRouteStop = stop
     }
 
     private fun pushCurrentSelectionToBackStack() {
@@ -565,14 +656,55 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private data class PrimaryRouteRenderKey(
+        val routeLines: List<List<Point>>,
+        val lineKey: String?,
+        val goBack: String?,
+        val stopServingLines: List<TaggedRoutePolyline>,
+    )
+
+    private data class OppositeRouteRenderKey(
+        val oppositeRouteLines: List<List<Point>>,
+        val lineKey: String?,
+        val goBack: String?,
+        val oppositeStops: List<BusStop>,
+        val stopOppositeLines: List<TaggedRoutePolyline>,
+    )
+
     private fun observeRouteLineGeoJson() {
         viewModelScope.launch(Dispatchers.Default) {
             _uiState
-                .map { it.selectedRoute?.routeLines.orEmpty() }
+                .map { state ->
+                    val route = state.selectedRoute
+                    if (route != null) {
+                        PrimaryRouteRenderKey(
+                            routeLines = route.routeLines,
+                            lineKey = route.bus.lineKey,
+                            goBack = route.bus.goBack,
+                            stopServingLines = emptyList(),
+                        )
+                    } else {
+                        PrimaryRouteRenderKey(
+                            routeLines = emptyList(),
+                            lineKey = null,
+                            goBack = null,
+                            stopServingLines = state.activeStopCluster?.servingRouteLines.orEmpty(),
+                        )
+                    }
+                }
                 .distinctUntilChanged()
-                .collectLatest { lines ->
-                    _routeLineGeoJsonFlow.value =
-                        GeoJsonSerializer.buildRouteLineGeoJsonString(lines)
+                .collectLatest { key ->
+                    _routeLineGeoJsonFlow.value = if (key.routeLines.isNotEmpty()) {
+                        GeoJsonSerializer.buildRouteLineGeoJsonString(
+                            lines = key.routeLines,
+                            lineKey = key.lineKey,
+                            goBack = key.goBack,
+                        )
+                    } else if (key.stopServingLines.isNotEmpty()) {
+                        GeoJsonSerializer.buildTaggedRouteLinesGeoJsonString(key.stopServingLines)
+                    } else {
+                        EMPTY_FEATURE_COLLECTION_JSON
+                    }
                 }
         }
     }
@@ -580,13 +712,42 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     private fun observeOppositeRouteGeoJson() {
         viewModelScope.launch(Dispatchers.Default) {
             _uiState
-                .map { it.selectedRoute?.oppositeRouteLines.orEmpty() to it.selectedRoute?.oppositeStops.orEmpty() }
+                .map { state ->
+                    val route = state.selectedRoute
+                    if (route != null) {
+                        val oppGoBack = if (route.bus.goBack == "1") "0" else "1"
+                        OppositeRouteRenderKey(
+                            oppositeRouteLines = route.oppositeRouteLines,
+                            lineKey = route.bus.lineKey,
+                            goBack = oppGoBack,
+                            oppositeStops = route.oppositeStops,
+                            stopOppositeLines = emptyList(),
+                        )
+                    } else {
+                        OppositeRouteRenderKey(
+                            oppositeRouteLines = emptyList(),
+                            lineKey = null,
+                            goBack = null,
+                            oppositeStops = emptyList(),
+                            stopOppositeLines = state.activeStopCluster?.oppositeRouteLines.orEmpty(),
+                        )
+                    }
+                }
                 .distinctUntilChanged()
-                .collectLatest { (oppLines, oppStops) ->
-                    _oppositeRouteLineGeoJsonFlow.value =
-                        GeoJsonSerializer.buildRouteLineGeoJsonString(oppLines)
+                .collectLatest { key ->
+                    _oppositeRouteLineGeoJsonFlow.value = if (key.oppositeRouteLines.isNotEmpty()) {
+                        GeoJsonSerializer.buildRouteLineGeoJsonString(
+                            lines = key.oppositeRouteLines,
+                            lineKey = key.lineKey,
+                            goBack = key.goBack,
+                        )
+                    } else if (key.stopOppositeLines.isNotEmpty()) {
+                        GeoJsonSerializer.buildTaggedRouteLinesGeoJsonString(key.stopOppositeLines)
+                    } else {
+                        EMPTY_FEATURE_COLLECTION_JSON
+                    }
                     _oppositeStopsGeoJsonFlow.value =
-                        GeoJsonSerializer.buildOppositeStopsGeoJsonString(oppStops)
+                        GeoJsonSerializer.buildOppositeStopsGeoJsonString(key.oppositeStops)
                 }
         }
     }
@@ -596,19 +757,13 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             _uiState
                 .map { state ->
                     val activeKey = state.activeLineKey
+                    val stopLineKeys = state.activeStopLineKeys
                     val map = HashMap<String, List<List<Point>>>()
                     for ((lineKey, overlay) in state.pinnedRoutesOverlays) {
-                        if (lineKey == activeKey) continue
+                        if (lineKey == activeKey || stopLineKeys.contains(lineKey)) continue
                         val combined = overlay.routeLines + overlay.oppositeRouteLines
                         if (combined.isNotEmpty()) {
                             map[lineKey] = combined
-                        }
-                    }
-                    val stopClusterLines = state.activeStopCluster?.routeLinesByLineKey.orEmpty()
-                    for ((lineKey, polylines) in stopClusterLines) {
-                        if (polylines.isNotEmpty()) {
-                            val existing = map[lineKey]
-                            map[lineKey] = if (existing != null) existing + polylines else polylines
                         }
                     }
                     map
@@ -769,6 +924,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                         themeMode = settings.themeMode,
                         isDarkTheme = effectiveDark,
                         isBusEnabled = settings.isBusEnabled,
+                        isMetroEnabled = settings.isMetroEnabled,
                         isYouBikeEnabled = settings.isYouBikeEnabled,
                         is3dBuildingsEnabled = settings.is3dBuildingsEnabled,
                         building3dOpacityPercent = settings.building3dOpacityPercent,
@@ -1038,7 +1194,11 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                 followingBusId = busId,
             )
         }
-        selectBusById(busId)
+        selectBusById(busId = busId, moveCamera = true)
+    }
+
+    fun selectPinnedBusFromTopBar(busId: String) {
+        selectBusById(busId = busId, moveCamera = true)
     }
 
     fun selectBusLineFromSearch(
@@ -1062,6 +1222,24 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun selectPinnedLineFromTopBar(lineKey: String) {
+        val state = _uiState.value
+        val userLoc = _userLocationFlow.value ?: state.userLocation
+        val (refLat, refLon) = if (userLoc != null) {
+            userLoc.latitude to userLoc.longitude
+        } else {
+            cameraCenterCoordinates()
+        }
+        selectBusLineByKey(
+            lineKey = lineKey,
+            mainRouteIdHint = lineKey.toIntOrNull(),
+            preferredGoBack = null,
+            scrollRefLat = refLat,
+            scrollRefLon = refLon,
+            shouldFitCamera = true,
+        )
+    }
+
     fun selectPinnedLine(lineKey: String) {
         val (centerLat, centerLon) = cameraCenterCoordinates()
         selectBusLineByKey(
@@ -1072,6 +1250,49 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             scrollRefLon = centerLon,
             shouldFitCamera = false,
         )
+    }
+
+    fun onMapRouteLineClicked(
+        lineKey: String?,
+        goBack: String?,
+        stopId: Int?,
+        isOppositeLayer: Boolean,
+    ) {
+        val state = _uiState.value
+        if (state.selection is MapSelectionState.StopSelected) {
+            if (lineKey.isNullOrBlank()) return
+            val activeCluster = state.activeStopCluster
+            val (refLat, refLon) = if (activeCluster != null) {
+                activeCluster.latitude to activeCluster.longitude
+            } else {
+                cameraCenterCoordinates()
+            }
+            val matchedServingEntry = activeCluster?.routes?.firstOrNull { entry ->
+                entry.lineKey == lineKey && (goBack == null || entry.goBack == goBack)
+            } ?: activeCluster?.routes?.firstOrNull { entry ->
+                entry.lineKey == lineKey
+            }
+            selectBusLineByKey(
+                lineKey = lineKey,
+                mainRouteIdHint = matchedServingEntry?.mainRouteId ?: lineKey.toIntOrNull(),
+                preferredGoBack = goBack ?: matchedServingEntry?.goBack,
+                scrollRefLat = refLat,
+                scrollRefLon = refLon,
+                shouldFitCamera = false,
+                initialSelectedStopId = if (!isOppositeLayer) {
+                    stopId ?: matchedServingEntry?.stopId
+                } else {
+                    null
+                },
+            )
+            return
+        }
+
+        if (isOppositeLayer) {
+            selectOppositeRouteDirection()
+        } else {
+            selectActiveRouteLine(fromBusCard = false)
+        }
     }
 
     private fun selectBusLineByKey(
@@ -1169,10 +1390,13 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                     } else {
                         MapSelectionState.None
                     },
-                    fitRouteRequestId = if (shouldFitCamera && routeOverlay != null) {
-                        current.fitRouteRequestId + 1
+                    cameraCommand = if (shouldFitCamera && routeOverlay != null) {
+                        MapCameraCommand.FitRoute(
+                            requestId = nextCameraCommandId++,
+                            route = routeOverlay,
+                        )
                     } else {
-                        current.fitRouteRequestId
+                        current.cameraCommand
                     },
                     pinnedRoutesOverlays = updatedPinnedOverlays,
                     isRouteLoading = false,
@@ -1288,17 +1512,31 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     fun selectOppositeRouteDirection() {
         val currentGoBack = _uiState.value.activeGoBack ?: return
         val oppositeGoBack = if (currentGoBack == "1") "0" else "1"
-        selectRouteDirection(oppositeGoBack)
+        selectRouteDirection(oppositeGoBack, referenceStop = null)
     }
 
-    fun selectRouteDirection(targetGoBack: String) {
+    fun selectRouteDirection(
+        targetGoBack: String,
+        referenceStop: BusStop? = null,
+    ) {
         val state = _uiState.value
         val baseBus = state.selectedRoute?.bus ?: state.selectedBus ?: return
         if (baseBus.goBack == targetGoBack && !state.isRouteLoading && state.selectedRoute != null) {
             return
         }
 
-        val (centerLat, centerLon) = cameraCenterCoordinates()
+        val currentStops = state.selectedRoute?.stops.orEmpty()
+        val resolvedRefStop = referenceStop
+            ?: state.selectedStopId?.let { id -> currentStops.firstOrNull { it.id == id } }
+            ?: viewedRouteStop?.takeIf { vs -> currentStops.any { it.id == vs.id } }
+            ?: state.selectedRoute?.initialScrollStopId?.let { id ->
+                currentStops.firstOrNull { it.id == id }
+            }
+        val (refLat, refLon) = if (resolvedRefStop != null) {
+            resolvedRefStop.latitude to resolvedRefStop.longitude
+        } else {
+            cameraCenterCoordinates()
+        }
 
         val resolvedMainRouteId = baseBus.mainRouteId
             ?: baseBus.lineKey.toIntOrNull()
@@ -1313,10 +1551,27 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
         poseInterpolator.clearFollowedBusPose()
         _uiState.update { current ->
-            val currentOverlay = current.selectedRoute?.copy(bus = placeholderBus)
+            val prevRoute = current.selectedRoute
+            val immediateSwappedOverlay =
+                if (prevRoute != null && prevRoute.oppositeStops.isNotEmpty()) {
+                    SelectedBusRouteOverlay(
+                        bus = placeholderBus,
+                        routeLines = prevRoute.oppositeRouteLines,
+                        stops = prevRoute.oppositeStops,
+                        oppositeRouteLines = prevRoute.routeLines,
+                        oppositeStops = prevRoute.stops,
+                        initialScrollStopId = findNearestStopId(
+                            prevRoute.oppositeStops,
+                            refLat,
+                            refLon,
+                        ),
+                    )
+                } else {
+                    prevRoute?.copy(bus = placeholderBus)
+                }
             current.copy(
                 selection = MapSelectionState.RouteStopsOpen(
-                    routeOverlay = currentOverlay,
+                    routeOverlay = immediateSwappedOverlay,
                     pendingBus = placeholderBus,
                 ),
                 selectedRouteEtas = emptyMap(),
@@ -1337,7 +1592,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 staticOverlay ?: repository.getRouteOverlayForBus(placeholderBus)
             }.getOrNull()
-            val routeOverlay = withInitialScrollStop(rawOverlay, centerLat, centerLon)
+            val routeOverlay = withInitialScrollStop(rawOverlay, refLat, refLon)
 
             _uiState.update { current ->
                 current.copy(
@@ -1357,7 +1612,10 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun selectBusById(busId: String) {
+    fun selectBusById(
+        busId: String,
+        moveCamera: Boolean = false,
+    ) {
         val bus = _uiState.value.busesById[busId] ?: return
         val currentSelection = _uiState.value.selection
         if (currentSelection !is MapSelectionState.BusSelected || currentSelection.bus.busId != busId) {
@@ -1375,6 +1633,16 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 selection = MapSelectionState.BusSelected(bus = bus, routeOverlay = null),
                 hasSelectionBackStack = selectionBackStack.isNotEmpty(),
+                cameraCommand = if (moveCamera) {
+                    MapCameraCommand.MoveToPoint(
+                        requestId = nextCameraCommandId++,
+                        latitude = bus.latitude,
+                        longitude = bus.longitude,
+                        minZoom = 15.6,
+                    )
+                } else {
+                    it.cameraCommand
+                },
                 sameLineBusCount = sameLineCount,
                 selectedRouteEtas = emptyMap(),
                 selectedStopId = null,
@@ -1721,13 +1989,17 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun togglePinBus(busId: String) {
+        var persistedIds: Set<String>? = null
         _uiState.update { state ->
             val updated = state.pinnedBusIds.toMutableSet()
             if (!updated.add(busId)) {
                 updated.remove(busId)
             }
-            state.copy(pinnedBusIds = updated)
+            val immutableUpdated = updated.toSet()
+            persistedIds = immutableUpdated
+            state.copy(pinnedBusIds = immutableUpdated)
         }
+        persistedIds?.let { settingsRepository.setPinnedBusIds(it) }
         requestBusesGeoJsonRebuild()
         if (_uiState.value.isSearchOpen) {
             recomputeSearchResults()
@@ -1741,6 +2013,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
     fun togglePinLine(lineKey: String) {
         var wasAdded = false
+        var persistedKeys: Set<String>? = null
         _uiState.update { state ->
             val updatedKeys = state.pinnedLineKeys.toMutableSet()
             wasAdded = updatedKeys.add(lineKey)
@@ -1755,11 +2028,14 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                     state.pinnedRoutesOverlays
                 }
             }
+            val immutableKeys = updatedKeys.toSet()
+            persistedKeys = immutableKeys
             state.copy(
-                pinnedLineKeys = updatedKeys,
+                pinnedLineKeys = immutableKeys,
                 pinnedRoutesOverlays = updatedOverlays,
             )
         }
+        persistedKeys?.let { settingsRepository.setPinnedLineKeys(it) }
         requestBusesGeoJsonRebuild()
         if (_uiState.value.isSearchOpen) {
             recomputeSearchResults()
@@ -1793,6 +2069,8 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearAllPinnedBuses() {
+        settingsRepository.setPinnedBusIds(emptySet())
+        settingsRepository.setPinnedLineKeys(emptySet())
         _uiState.update {
             it.copy(
                 pinnedBusIds = emptySet(),
@@ -1898,6 +2176,15 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         settingsRepository.setBusEnabled(enabled)
         _uiState.update { it.copy(isBusEnabled = enabled) }
         requestBusesGeoJsonRebuild()
+    }
+
+    fun toggleMetroEnabled() {
+        setMetroEnabled(!_uiState.value.isMetroEnabled)
+    }
+
+    fun setMetroEnabled(enabled: Boolean) {
+        settingsRepository.setMetroEnabled(enabled)
+        _uiState.update { it.copy(isMetroEnabled = enabled) }
     }
 
     fun toggleYouBikeEnabled() {

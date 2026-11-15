@@ -64,6 +64,7 @@ data class TileUpdateProgressState(
 fun SettingsScreen(
     currentThemeMode: ThemeMode,
     isBusEnabled: Boolean,
+    isMetroEnabled: Boolean,
     isYouBikeEnabled: Boolean,
     is3dBuildingsEnabled: Boolean,
     building3dOpacityPercent: Int,
@@ -76,6 +77,7 @@ fun SettingsScreen(
     tileUpdateProgress: TileUpdateProgressState,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleBus: (Boolean) -> Unit,
+    onToggleMetro: (Boolean) -> Unit,
     onToggleYouBike: (Boolean) -> Unit,
     onToggle3dBuildings: (Boolean) -> Unit,
     onSelectBuildingOpacityPercent: (Int) -> Unit,
@@ -232,6 +234,46 @@ fun SettingsScreen(
                         Switch(
                             checked = isBusEnabled,
                             onCheckedChange = onToggleBus,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Subway,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.settings_metro_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_metro_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = isMetroEnabled,
+                            onCheckedChange = onToggleMetro,
                         )
                     }
 

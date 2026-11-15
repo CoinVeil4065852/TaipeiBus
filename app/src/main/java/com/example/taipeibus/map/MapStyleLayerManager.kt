@@ -5,6 +5,7 @@ import com.example.taipeibus.map.BusMarkerBitmaps.BusVisualVariant
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.FillExtrusionLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -13,6 +14,11 @@ import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 
 object MapStyleLayerManager {
+
+    const val SOURCE_METRO_STRUCTURES = "taipei-metro-structures-source"
+    const val SOURCE_METRO_LINES = "taipei-metro-lines-source"
+    const val SOURCE_METRO_STATIONS = "taipei-metro-stations-source"
+    const val SOURCE_METRO_EXITS = "taipei-metro-exits-source"
 
     const val SOURCE_BUSES = "taipei-buses-source"
     const val SOURCE_BUSES_HIGHLIGHTED = "taipei-buses-highlighted-source"
@@ -24,6 +30,16 @@ object MapStyleLayerManager {
     const val SOURCE_YOUBIKE = "taipei-youbike-source"
 
     const val LAYER_BUILDING_3D = "building-3d"
+
+    // Metro layers (colored lines at all zooms, zoomed-in station concourse structures, stations, exits)
+    const val LAYER_METRO_STRUCTURE_FILL = "taipei-metro-structure-fill-layer"
+    const val LAYER_METRO_STRUCTURE_OUTLINE = "taipei-metro-structure-outline-layer"
+    const val LAYER_METRO_VT_INDOOR_WALKWAYS = "taipei-metro-vt-indoor-walkways-layer"
+    const val LAYER_METRO_LINES_CASING = "taipei-metro-lines-casing-layer"
+    const val LAYER_METRO_LINES = "taipei-metro-lines-layer"
+    const val LAYER_METRO_STATIONS_ICON = "taipei-metro-stations-icon-layer"
+    const val LAYER_METRO_STATIONS_LABEL = "taipei-metro-stations-label-layer"
+    const val LAYER_METRO_EXITS = "taipei-metro-exits-layer"
 
     // Background layer: other buses
     const val LAYER_OTHER_BUSES_ICON = "taipei-other-buses-icon-layer"
@@ -102,6 +118,68 @@ object MapStyleLayerManager {
         style.getLayer(LAYER_YOUBIKE_SELECTED)?.setProperties(PropertyFactory.visibility(vis))
     }
 
+    fun updateMetroLayersVisibility(style: Style, isMetroEnabled: Boolean) {
+        val vis = if (isMetroEnabled) Property.VISIBLE else Property.NONE
+        val customMetroLayers = arrayOf(
+            LAYER_METRO_STRUCTURE_FILL,
+            LAYER_METRO_STRUCTURE_OUTLINE,
+            LAYER_METRO_VT_INDOOR_WALKWAYS,
+            LAYER_METRO_LINES_CASING,
+            LAYER_METRO_LINES,
+            LAYER_METRO_STATIONS_ICON,
+            LAYER_METRO_STATIONS_LABEL,
+            LAYER_METRO_EXITS,
+        )
+        for (layerId in customMetroLayers) {
+            style.getLayer(layerId)?.setProperties(PropertyFactory.visibility(vis))
+        }
+
+        // Base style unnumbered subway dashed tunnels & generic metro entrances are superseded by custom colored MRT layers
+        style.getLayer("tunnel_transit_rail")
+            ?.setProperties(PropertyFactory.visibility(Property.NONE))
+        style.getLayer("tunnel_transit_rail_hatching")
+            ?.setProperties(PropertyFactory.visibility(Property.NONE))
+        style.getLayer("poi_metro_entrance")
+            ?.setProperties(PropertyFactory.visibility(Property.NONE))
+
+        // Surface/elevated light rail lines in base vector tiles follow the Metro visibility toggle
+        val baseSurfaceTransitLayers = arrayOf(
+            "road_transit_rail",
+            "road_transit_rail_hatching",
+            "bridge_transit_rail",
+            "bridge_transit_rail_hatching",
+        )
+        for (layerId in baseSurfaceTransitLayers) {
+            style.getLayer(layerId)?.setProperties(PropertyFactory.visibility(vis))
+        }
+
+        // Filter base poi_transit so heavy rail (TRA/THSR) & airports stay visible while subway is rendered by LAYER_METRO_STATIONS
+        val poiTransit = style.getLayer("poi_transit") as? SymbolLayer
+        if (poiTransit != null) {
+            val excludedSubclasses = if (isMetroEnabled) {
+                arrayOf("subway")
+            } else {
+                arrayOf("subway", "light_rail")
+            }
+            poiTransit.filter = Expression.all(
+                Expression.match(
+                    Expression.get("class"),
+                    Expression.literal(arrayOf("airport", "railway", "rail")),
+                    Expression.literal(true),
+                    Expression.literal(false),
+                ),
+                Expression.not(
+                    Expression.match(
+                        Expression.get("subclass"),
+                        Expression.literal(excludedSubclasses),
+                        Expression.literal(true),
+                        Expression.literal(false),
+                    ),
+                ),
+            )
+        }
+    }
+
     fun apply3dBuildingSettingsToStyle(
         style: Style,
         enabled: Boolean,
@@ -163,6 +241,7 @@ object MapStyleLayerManager {
         isDarkTheme: Boolean,
         isBusEnabled: Boolean,
         isYouBikeEnabled: Boolean,
+        isMetroEnabled: Boolean,
         is3dBuildingsEnabled: Boolean,
         building3dOpacityPercent: Int,
         building3dHeightScalePercent: Int,
@@ -210,6 +289,27 @@ object MapStyleLayerManager {
             BusMarkerBitmaps.IMAGE_ROUTE_DIRECTION_ARROW,
             BusMarkerBitmaps.createRouteDirectionArrowIcon(context),
         )
+        style.addImage(
+            BusMarkerBitmaps.IMAGE_METRO_STATION,
+            BusMarkerBitmaps.createMetroStationIcon(context),
+        )
+        val commonExitBadges = buildList {
+            add("出")
+            for (n in 1..12) add(n.toString())
+            add("2A")
+            add("3A")
+            for (n in 1..8) add("M$n")
+            for (n in 1..11) add("R$n")
+            for (n in 1..10) add("Y$n")
+            for (n in 1..10) add("Z$n")
+            for (n in 1..6) add("K$n")
+        }
+        for (badge in commonExitBadges) {
+            style.addImage(
+                BusMarkerBitmaps.metroExitImageId(badge),
+                BusMarkerBitmaps.createMetroExitBadgeIcon(context, badge),
+            )
+        }
         for (ch in 'A'..'H') {
             val code = ch.toString()
             style.addImage(
@@ -224,6 +324,20 @@ object MapStyleLayerManager {
 
         val busSourceOptions = GeoJsonOptions().withCluster(false).withMaxZoom(15)
         val stationSourceOptions = GeoJsonOptions().withCluster(false).withMaxZoom(14)
+        val metroHighDetailOptions = GeoJsonOptions().withCluster(false).withMaxZoom(16)
+
+        if (style.getSource(SOURCE_METRO_STRUCTURES) == null) {
+            style.addSource(GeoJsonSource(SOURCE_METRO_STRUCTURES, metroHighDetailOptions))
+        }
+        if (style.getSource(SOURCE_METRO_LINES) == null) {
+            style.addSource(GeoJsonSource(SOURCE_METRO_LINES, metroHighDetailOptions))
+        }
+        if (style.getSource(SOURCE_METRO_STATIONS) == null) {
+            style.addSource(GeoJsonSource(SOURCE_METRO_STATIONS, stationSourceOptions))
+        }
+        if (style.getSource(SOURCE_METRO_EXITS) == null) {
+            style.addSource(GeoJsonSource(SOURCE_METRO_EXITS, metroHighDetailOptions))
+        }
 
         if (style.getSource(SOURCE_BUSES) == null) {
             style.addSource(GeoJsonSource(SOURCE_BUSES, busSourceOptions))
@@ -255,6 +369,16 @@ object MapStyleLayerManager {
         val stopLabelColor = if (isDarkTheme) "#F1F5F9" else "#1E293B"
         val otherBusVis = if (isBusEnabled) Property.VISIBLE else Property.NONE
         val youBikeVis = if (isYouBikeEnabled) Property.VISIBLE else Property.NONE
+        val metroVis = if (isMetroEnabled) Property.VISIBLE else Property.NONE
+
+        // 0. Taipei Metro Layers (Station Concourse/Corridor Structures, Colored Lines at ALL zooms, Stations, Numbered Exits)
+        setupMetroLayers(
+            style = style,
+            isDarkTheme = isDarkTheme,
+            metroVis = metroVis,
+            labelHaloColor = labelHaloColor,
+        )
+        updateMetroLayersVisibility(style, isMetroEnabled)
 
         // 1. Background: Buses of OTHER lines (tier == 0)
         if (style.getLayer(LAYER_OTHER_BUSES_ICON) == null) {
@@ -378,7 +502,7 @@ object MapStyleLayerManager {
             val pinnedLine =
                 LineLayer(LAYER_PINNED_ROUTE_LINE, SOURCE_PINNED_ROUTES_LINE).withProperties(
                     PropertyFactory.visibility(Property.VISIBLE),
-                    PropertyFactory.lineColor(if (isDarkTheme) "#AB47BC" else "#8E24AA"),
+                    PropertyFactory.lineColor(if (isDarkTheme) "#7C4DFF" else "#651FFF"),
                     PropertyFactory.lineWidth(
                         Expression.interpolate(
                             Expression.linear(),
@@ -389,7 +513,7 @@ object MapStyleLayerManager {
                     ),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                    PropertyFactory.lineOpacity(0.88f),
+                    PropertyFactory.lineOpacity(0.86f),
                 )
             style.addLayer(pinnedLine)
         }
@@ -417,7 +541,7 @@ object MapStyleLayerManager {
             style.addLayer(pinnedArrows)
         }
 
-        // 4. Opposite Direction of Selected Bus Line (rendered BELOW primary selected route, less bright, dots only)
+        // 4. Opposite Direction of Selected Bus Line (rendered BELOW primary selected route, same hue family but less bright)
         if (style.getLayer(LAYER_OPPOSITE_ROUTE_CASING) == null) {
             val oppCasing =
                 LineLayer(LAYER_OPPOSITE_ROUTE_CASING, SOURCE_OPPOSITE_ROUTE_LINE).withProperties(
@@ -427,13 +551,13 @@ object MapStyleLayerManager {
                         Expression.interpolate(
                             Expression.linear(),
                             Expression.zoom(),
-                            Expression.stop(11, 4.4f),
-                            Expression.stop(16, 8.0f),
+                            Expression.stop(11, 4.2f),
+                            Expression.stop(16, 7.6f),
                         ),
                     ),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                    PropertyFactory.lineOpacity(0.72f),
+                    PropertyFactory.lineOpacity(0.68f),
                 )
             style.addLayer(oppCasing)
         }
@@ -442,18 +566,18 @@ object MapStyleLayerManager {
             val oppLine =
                 LineLayer(LAYER_OPPOSITE_ROUTE_LINE, SOURCE_OPPOSITE_ROUTE_LINE).withProperties(
                     PropertyFactory.visibility(Property.VISIBLE),
-                    PropertyFactory.lineColor(if (isDarkTheme) "#B87A4B" else "#C27D44"),
+                    PropertyFactory.lineColor(if (isDarkTheme) "#A86852" else "#B56E57"),
                     PropertyFactory.lineWidth(
                         Expression.interpolate(
                             Expression.linear(),
                             Expression.zoom(),
-                            Expression.stop(11, 2.8f),
-                            Expression.stop(16, 5.0f),
+                            Expression.stop(11, 2.6f),
+                            Expression.stop(16, 4.8f),
                         ),
                     ),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                     PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                    PropertyFactory.lineOpacity(0.76f),
+                    PropertyFactory.lineOpacity(0.70f),
                 )
             style.addLayer(oppLine)
         }
@@ -524,7 +648,7 @@ object MapStyleLayerManager {
         if (style.getLayer(LAYER_ROUTE_LINE) == null) {
             val routeLayer = LineLayer(LAYER_ROUTE_LINE, SOURCE_ROUTE_LINE).withProperties(
                 PropertyFactory.visibility(Property.VISIBLE),
-                PropertyFactory.lineColor("#FF5722"),
+                PropertyFactory.lineColor(if (isDarkTheme) "#F46838" else "#F25C2A"),
                 PropertyFactory.lineWidth(
                     Expression.interpolate(
                         Expression.linear(),
@@ -535,7 +659,7 @@ object MapStyleLayerManager {
                 ),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                PropertyFactory.lineOpacity(0.96f),
+                PropertyFactory.lineOpacity(0.90f),
             )
             style.addLayer(routeLayer)
         }
@@ -677,7 +801,7 @@ object MapStyleLayerManager {
                         PropertyFactory.textSize(11.5f),
                         PropertyFactory.textOffset(arrayOf(0f, 1.50f)),
                         PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
-                        PropertyFactory.textColor(if (isDarkTheme) "#D7A174" else "#8E5628"),
+                        PropertyFactory.textColor(if (isDarkTheme) "#D79A86" else "#8D4028"),
                         PropertyFactory.textHaloColor(labelHaloColor),
                         PropertyFactory.textHaloWidth(1.6f),
                         PropertyFactory.textAllowOverlap(true),
@@ -730,7 +854,7 @@ object MapStyleLayerManager {
                     PropertyFactory.textSize(12.5f),
                     PropertyFactory.textOffset(arrayOf(0f, 1.55f)),
                     PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
-                    PropertyFactory.textColor(if (isDarkTheme) "#FFB74D" else "#E65100"),
+                    PropertyFactory.textColor(if (isDarkTheme) "#FF8A65" else "#C62800"),
                     PropertyFactory.textHaloColor(labelHaloColor),
                     PropertyFactory.textHaloWidth(1.8f),
                     PropertyFactory.textAllowOverlap(true),
@@ -783,7 +907,7 @@ object MapStyleLayerManager {
                     PropertyFactory.textSize(13f),
                     PropertyFactory.textOffset(arrayOf(0f, 1.6f)),
                     PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
-                    PropertyFactory.textColor(if (isDarkTheme) "#EA80FC" else "#6A1B9A"),
+                    PropertyFactory.textColor(if (isDarkTheme) "#B388FF" else "#5E35B1"),
                     PropertyFactory.textHaloColor(labelHaloColor),
                     PropertyFactory.textHaloWidth(2.0f),
                     PropertyFactory.textAllowOverlap(true),
@@ -836,7 +960,7 @@ object MapStyleLayerManager {
                     PropertyFactory.textSize(14f),
                     PropertyFactory.textOffset(arrayOf(0f, 1.65f)),
                     PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
-                    PropertyFactory.textColor(if (isDarkTheme) "#FF8A65" else "#BF360C"),
+                    PropertyFactory.textColor(if (isDarkTheme) "#FFAB91" else "#B71C1C"),
                     PropertyFactory.textHaloColor(labelHaloColor),
                     PropertyFactory.textHaloWidth(2.2f),
                     PropertyFactory.textAllowOverlap(true),
@@ -849,6 +973,201 @@ object MapStyleLayerManager {
                     ),
                 )
             style.addLayer(selectedLabel)
+        }
+    }
+
+    private fun setupMetroLayers(
+        style: Style,
+        isDarkTheme: Boolean,
+        metroVis: String,
+        labelHaloColor: String,
+    ) {
+        // 0a. Zoomed-in Metro station concourse & underground exit corridor structures (zoom >= 14.8)
+        if (style.getLayer(LAYER_METRO_STRUCTURE_FILL) == null) {
+            val structureFill = FillLayer(LAYER_METRO_STRUCTURE_FILL, SOURCE_METRO_STRUCTURES)
+                .withProperties(
+                    PropertyFactory.visibility(metroVis),
+                    PropertyFactory.fillColor(Expression.get("color")),
+                    PropertyFactory.fillOpacity(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(14.8f, 0.08f),
+                            Expression.stop(16.2f, if (isDarkTheme) 0.26f else 0.20f),
+                            Expression.stop(18.0f, if (isDarkTheme) 0.34f else 0.26f),
+                        ),
+                    ),
+                )
+            structureFill.minZoom = 14.8f
+            style.addLayer(structureFill)
+        }
+
+        if (style.getLayer(LAYER_METRO_STRUCTURE_OUTLINE) == null) {
+            val structureOutline = LineLayer(LAYER_METRO_STRUCTURE_OUTLINE, SOURCE_METRO_STRUCTURES)
+                .withProperties(
+                    PropertyFactory.visibility(metroVis),
+                    PropertyFactory.lineColor(Expression.get("color")),
+                    PropertyFactory.lineWidth(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(14.8f, 1.1f),
+                            Expression.stop(17.0f, 2.2f),
+                        ),
+                    ),
+                    PropertyFactory.lineDasharray(arrayOf(2.2f, 1.4f)),
+                    PropertyFactory.lineOpacity(if (isDarkTheme) 0.78f else 0.72f),
+                )
+            structureOutline.minZoom = 14.8f
+            style.addLayer(structureOutline)
+        }
+
+        // Vector-tile indoor underground station walkways from openmaptiles (when present at zoom >= 15.2)
+        if (style.getSource("openmaptiles") != null && style.getLayer(LAYER_METRO_VT_INDOOR_WALKWAYS) == null) {
+            val indoorWalkways = LineLayer(LAYER_METRO_VT_INDOOR_WALKWAYS, "openmaptiles")
+                .withProperties(
+                    PropertyFactory.visibility(metroVis),
+                    PropertyFactory.lineColor(if (isDarkTheme) "#90A4AE" else "#546E7A"),
+                    PropertyFactory.lineWidth(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(15.2f, 1.4f),
+                            Expression.stop(17.5f, 3.2f),
+                        ),
+                    ),
+                    PropertyFactory.lineDasharray(arrayOf(1.5f, 1.5f)),
+                    PropertyFactory.lineOpacity(0.58f),
+                )
+            indoorWalkways.sourceLayer = "transportation"
+            indoorWalkways.filter = Expression.eq(
+                Expression.get("indoor"),
+                Expression.literal(1),
+            )
+            indoorWalkways.minZoom = 15.2f
+            style.addLayer(indoorWalkways)
+        }
+
+        // 0b. Colored Taipei Metro lines visible across ALL zoom levels (minZoom = 0)
+        if (style.getLayer(LAYER_METRO_LINES_CASING) == null) {
+            val metroCasing = LineLayer(LAYER_METRO_LINES_CASING, SOURCE_METRO_LINES)
+                .withProperties(
+                    PropertyFactory.visibility(metroVis),
+                    PropertyFactory.lineColor(if (isDarkTheme) "#0B111A" else "#FFFFFF"),
+                    PropertyFactory.lineWidth(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(7, 2.2f),
+                            Expression.stop(11, 4.2f),
+                            Expression.stop(14, 5.8f),
+                            Expression.stop(17, 8.2f),
+                        ),
+                    ),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                    PropertyFactory.lineOpacity(0.84f),
+                )
+            metroCasing.minZoom = 0f
+            style.addLayer(metroCasing)
+        }
+
+        if (style.getLayer(LAYER_METRO_LINES) == null) {
+            val metroLines = LineLayer(LAYER_METRO_LINES, SOURCE_METRO_LINES)
+                .withProperties(
+                    PropertyFactory.visibility(metroVis),
+                    PropertyFactory.lineColor(Expression.get("color")),
+                    PropertyFactory.lineWidth(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(7, 1.4f),
+                            Expression.stop(10, 2.2f),
+                            Expression.stop(12, 3.0f),
+                            Expression.stop(14, 4.2f),
+                            Expression.stop(17, 6.2f),
+                        ),
+                    ),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                    PropertyFactory.lineOpacity(0.92f),
+                )
+            metroLines.minZoom = 0f
+            style.addLayer(metroLines)
+        }
+
+        // 0c. Metro station icons & station labels
+        if (style.getLayer(LAYER_METRO_STATIONS_ICON) == null) {
+            val metroStationsIcon = SymbolLayer(LAYER_METRO_STATIONS_ICON, SOURCE_METRO_STATIONS)
+                .withProperties(
+                    PropertyFactory.visibility(metroVis),
+                    PropertyFactory.iconImage(BusMarkerBitmaps.IMAGE_METRO_STATION),
+                    PropertyFactory.iconSize(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(11.0f, 0.65f),
+                            Expression.stop(14.0f, 0.90f),
+                            Expression.stop(16.5f, 1.08f),
+                        ),
+                    ),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                )
+            metroStationsIcon.minZoom = 11.0f
+            style.addLayer(metroStationsIcon)
+        }
+
+        if (style.getLayer(LAYER_METRO_STATIONS_LABEL) == null) {
+            val metroStationsLabel = SymbolLayer(LAYER_METRO_STATIONS_LABEL, SOURCE_METRO_STATIONS)
+                .withProperties(
+                    PropertyFactory.visibility(metroVis),
+                    PropertyFactory.textField(Expression.get("name")),
+                    PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+                    PropertyFactory.textSize(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(12.5f, 10.8f),
+                            Expression.stop(15.5f, 12.6f),
+                        ),
+                    ),
+                    PropertyFactory.textOffset(arrayOf(0f, 1.05f)),
+                    PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                    PropertyFactory.textColor(if (isDarkTheme) "#90CAF9" else "#005A9C"),
+                    PropertyFactory.textHaloColor(labelHaloColor),
+                    PropertyFactory.textHaloWidth(1.8f),
+                    PropertyFactory.textOptional(true),
+                )
+            metroStationsLabel.minZoom = 12.5f
+            style.addLayer(metroStationsLabel)
+        }
+
+        // 0d. Numbered Taipei Metro exit badges when zoomed in (zoom >= 15.0)
+        if (style.getLayer(LAYER_METRO_EXITS) == null) {
+            val metroExits = SymbolLayer(LAYER_METRO_EXITS, SOURCE_METRO_EXITS)
+                .withProperties(
+                    PropertyFactory.visibility(metroVis),
+                    PropertyFactory.iconImage(
+                        Expression.concat(
+                            Expression.literal(BusMarkerBitmaps.IMAGE_METRO_EXIT_PREFIX),
+                            Expression.get("badge"),
+                        ),
+                    ),
+                    PropertyFactory.iconSize(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(15.0f, 0.78f),
+                            Expression.stop(16.5f, 0.96f),
+                            Expression.stop(18.0f, 1.10f),
+                        ),
+                    ),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                )
+            metroExits.minZoom = 15.0f
+            style.addLayer(metroExits)
         }
     }
 }

@@ -64,6 +64,8 @@
     <string name="cd_search_bus_or_plate">搜尋公車路線或車牌</string>
     <string name="cd_hide_bus_layer">隱藏公車圖層</string>
     <string name="cd_show_bus_layer">顯示公車圖層</string>
+    <string name="cd_hide_metro_layer">隱藏捷運路線與站體</string>
+    <string name="cd_show_metro_layer">顯示捷運路線與站體</string>
     <string name="cd_stop_follow_my_location">停止跟隨我的位置</string>
     <string name="cd_follow_my_location">定位並跟隨我的位置</string>
     <string name="cd_hide_youbike_stations">隱藏雙北 YouBike 站點</string>
@@ -145,6 +147,8 @@
     <string name="settings_theme_subtitle">同步切換應用程式介面與 3D 向量地圖的淺色／深色主題。</string>
     <string name="settings_bus_title">臺北市即時公車動態</string>
     <string name="settings_bus_subtitle">於地圖顯示所有營運中公車位置、行駛方向與路線站牌（亦可從地圖右上角快速切換）。</string>
+    <string name="settings_metro_title">雙北捷運路線、站體與出口</string>
+    <string name="settings_metro_subtitle">於所有縮放層級直接顯示捷運各線代表色路線，放大時顯示站點、站體輪廓與連通道及各編號出口（亦可從地圖右上角快速切換）。</string>
     <string name="settings_youbike_title">雙北 YouBike 2.0 / 2.0E 站點</string>
     <string name="settings_youbike_subtitle">放大地圖時顯示雙北 YouBike 站點：主圓顯示一般車數、右下小圓顯示可還空位數、上方閃電顯示電輔車數，並依一般車與空位數量自動變色。</string>
     <string name="settings_3d_buildings_title">3D 立體建築物設定</string>

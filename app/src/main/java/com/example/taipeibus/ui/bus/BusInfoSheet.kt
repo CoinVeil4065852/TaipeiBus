@@ -74,6 +74,7 @@ fun SelectedBusInfoCard(
     onTogglePin: () -> Unit,
     onToggleFollowBus: () -> Unit,
     onSelectStop: (BusStop) -> Unit,
+    onViewedStopChanged: (BusStop?) -> Unit = {},
     onOpenRouteDrawer: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -233,6 +234,8 @@ fun SelectedBusInfoCard(
                     isRouteLoading = isRouteLoading,
                     stopsListState = stopsListState,
                     onSelectStop = onSelectStop,
+                    onViewedStopChanged = onViewedStopChanged,
+                    initialScrollStopId = initialScrollStopId,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(sectionHeight)

@@ -137,6 +137,15 @@ data class StopRouteEntry(
     val seqNo: Int,
 )
 
+data class TaggedRoutePolyline(
+    val lineKey: String,
+    val mainRouteId: Int,
+    val routeName: String,
+    val goBack: String,
+    val stopId: Int? = null,
+    val points: List<Point>,
+)
+
 data class StopLocationCluster(
     val code: String,
     val nameZh: String,
@@ -147,6 +156,8 @@ data class StopLocationCluster(
     val stopIds: Set<Int>,
     val routes: List<StopRouteEntry>,
     val routeLinesByLineKey: Map<String, List<List<Point>>>,
+    val servingRouteLines: List<TaggedRoutePolyline> = emptyList(),
+    val oppositeRouteLines: List<TaggedRoutePolyline> = emptyList(),
 ) {
     val servingLineKeys: Set<String> = routes.mapTo(HashSet()) { it.lineKey }
     val servingLineDirections: Set<Pair<String, String>> =

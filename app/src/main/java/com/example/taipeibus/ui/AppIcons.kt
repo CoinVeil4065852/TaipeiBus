@@ -667,6 +667,52 @@ object AppIcons {
         }
     }
 
+    val Subway: ImageVector by lazy {
+        materialIcon("Subway") {
+            moveTo(12f, 2f)
+            curveTo(8f, 2f, 4f, 2.5f, 4f, 6f)
+            verticalLineTo(15.5f)
+            curveTo(4f, 17.43f, 5.57f, 19f, 7.5f, 19f)
+            lineTo(6f, 20.5f)
+            verticalLineTo(21f)
+            horizontalLineTo(8.23f)
+            lineTo(10.23f, 19f)
+            horizontalLineTo(14f)
+            lineTo(16f, 21f)
+            horizontalLineTo(18f)
+            verticalLineTo(20.5f)
+            lineTo(16.5f, 19f)
+            curveTo(18.43f, 19f, 20f, 17.43f, 20f, 15.5f)
+            verticalLineTo(6f)
+            curveTo(20f, 2.5f, 16.42f, 2f, 12f, 2f)
+            close()
+            moveTo(7.5f, 17f)
+            curveTo(6.67f, 17f, 6f, 16.33f, 6f, 15.5f)
+            reflectiveCurveTo(6.67f, 14f, 7.5f, 14f)
+            reflectiveCurveTo(9f, 14.67f, 9f, 15.5f)
+            reflectiveCurveTo(8.33f, 17f, 7.5f, 17f)
+            close()
+            moveTo(11f, 11f)
+            horizontalLineTo(6f)
+            verticalLineTo(6f)
+            horizontalLineTo(11f)
+            verticalLineTo(11f)
+            close()
+            moveTo(16.5f, 17f)
+            curveTo(15.67f, 17f, 15f, 16.33f, 15f, 15.5f)
+            reflectiveCurveTo(15.67f, 14f, 16.5f, 14f)
+            reflectiveCurveTo(18f, 14.67f, 18f, 15.5f)
+            reflectiveCurveTo(17.33f, 17f, 16.5f, 17f)
+            close()
+            moveTo(18f, 11f)
+            horizontalLineTo(13f)
+            verticalLineTo(6f)
+            horizontalLineTo(18f)
+            verticalLineTo(11f)
+            close()
+        }
+    }
+
     private inline fun materialIcon(
         name: String,
         pathBlock: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit,

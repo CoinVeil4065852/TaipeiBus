@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,19 +85,21 @@ fun BusLineDrawer(
     isRouteLoading: Boolean,
     onToggleFilterSelectedLineOnly: () -> Unit,
     onTogglePinLine: () -> Unit,
-    onSelectDirection: (String) -> Unit,
+    onSelectDirection: (String, BusStop?) -> Unit,
     onSelectStop: (BusStop) -> Unit,
+    onViewedStopChanged: (BusStop?) -> Unit = {},
     onFitRoute: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val stopsListState = rememberLazyListState()
 
-    // Initial scroll to the smart target stop (nearest user, camera center, or bus)
+    // Initial scroll to the smart target stop (nearest user, viewed station on previous direction, or bus)
     LaunchedEffect(
         routeSelection.bus.lineKey,
         routeSelection.bus.goBack,
         routeSelection.initialScrollStopId,
+        routeSelection.stops.firstOrNull()?.id,
         routeSelection.stops.size,
     ) {
         if (selectedStopId != null) return@LaunchedEffect
@@ -276,6 +279,8 @@ fun BusLineDrawer(
                     isRouteLoading = isRouteLoading,
                     stopsListState = stopsListState,
                     onSelectStop = onSelectStop,
+                    onViewedStopChanged = onViewedStopChanged,
+                    initialScrollStopId = routeSelection.initialScrollStopId,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(sectionHeight)
@@ -289,12 +294,64 @@ fun BusLineDrawer(
             goTabName = goTabName,
             backTabName = backTabName,
             isGoSelected = isGoSelected,
-            onSelectDirection = onSelectDirection,
+            onSelectDirection = { targetGoBack ->
+                val viewedStop = resolveCurrentViewedStop(
+                    stops = routeSelection.stops,
+                    selectedStopId = selectedStopId,
+                    initialScrollStopId = routeSelection.initialScrollStopId,
+                    listState = stopsListState,
+                )
+                onSelectDirection(targetGoBack, viewedStop)
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }
+}
+
+fun resolveCurrentViewedStop(
+    stops: List<BusStop>,
+    selectedStopId: Int?,
+    initialScrollStopId: Int?,
+    listState: LazyListState,
+): BusStop? {
+    if (stops.isEmpty()) return null
+    val visibleItems = listState.layoutInfo.visibleItemsInfo
+    if (visibleItems.isNotEmpty()) {
+        if (selectedStopId != null) {
+            val selectedVisible = visibleItems.firstOrNull { item ->
+                stops.getOrNull(item.index)?.id == selectedStopId
+            }
+            if (selectedVisible != null) {
+                return stops.getOrNull(selectedVisible.index)
+            }
+        }
+        val firstItem = visibleItems.first()
+        if (firstItem.index == 0 && listState.firstVisibleItemScrollOffset < (firstItem.size / 2).coerceAtLeast(
+                1
+            )
+        ) {
+            return stops.first()
+        }
+        if (!listState.canScrollForward) {
+            return stops.last()
+        }
+        val referenceIndex = visibleItems.getOrNull(1)?.index ?: firstItem.index
+        return stops.getOrNull(referenceIndex.coerceIn(0, stops.lastIndex))
+    }
+
+    if (selectedStopId != null) {
+        stops.firstOrNull { it.id == selectedStopId }?.let { return it }
+    }
+    if (listState.firstVisibleItemIndex > 0) {
+        val idx = (listState.firstVisibleItemIndex + 1).coerceIn(0, stops.lastIndex)
+        return stops.getOrNull(idx)
+    }
+    if (initialScrollStopId != null) {
+        stops.firstOrNull { it.id == initialScrollStopId }?.let { return it }
+    }
+    return stops.firstOrNull()
 }
 
 /**
@@ -375,8 +432,23 @@ fun ExpandableRouteStopsListSection(
     isRouteLoading: Boolean,
     stopsListState: LazyListState,
     onSelectStop: (BusStop) -> Unit,
+    onViewedStopChanged: (BusStop?) -> Unit = {},
+    initialScrollStopId: Int? = null,
     modifier: Modifier = Modifier,
 ) {
+    LaunchedEffect(stops, selectedStopId, initialScrollStopId, stopsListState) {
+        snapshotFlow {
+            resolveCurrentViewedStop(
+                stops = stops,
+                selectedStopId = selectedStopId,
+                initialScrollStopId = initialScrollStopId,
+                listState = stopsListState,
+            )
+        }.collect { stop ->
+            onViewedStopChanged(stop)
+        }
+    }
+
     Column(modifier = modifier) {
         Row(
             modifier = Modifier

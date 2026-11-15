@@ -15,7 +15,7 @@ object NetworkClient {
 
     private const val DISK_CACHE_MAX_BYTES = 20L * 1024L * 1024L // 20 MB
     private const val CONNECT_TIMEOUT_SEC = 15L
-    private const val READ_TIMEOUT_SEC = 25L
+    private const val READ_TIMEOUT_SEC = 45L
 
     @Volatile
     private var cachedClient: OkHttpClient? = null

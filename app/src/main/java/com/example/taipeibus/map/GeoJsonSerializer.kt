@@ -5,6 +5,7 @@ import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusStop
 import com.example.taipeibus.data.SelectedStopGroupOverlay
 import com.example.taipeibus.data.StopEtaInfo
+import com.example.taipeibus.data.TaggedRoutePolyline
 import com.example.taipeibus.data.YouBikeStation
 import com.example.taipeibus.ui.util.shortMapLabel
 import org.maplibre.geojson.Point
@@ -23,8 +24,9 @@ object GeoJsonSerializer {
     const val PROP_AZIMUTH = "azimuth"
     const val PROP_TIER = "tier"
 
-    // Feature property for clickable route lines
+    // Feature properties for clickable route lines
     const val PROP_LINE_KEY = "lineKey"
+    const val PROP_GO_BACK = "goBack"
 
     // Tier constants for MapLibre layer filtering (higher value = higher click & z-order priority)
     const val TIER_OTHER = 0
@@ -306,6 +308,8 @@ object GeoJsonSerializer {
     fun buildRouteLineGeoJsonString(
         lines: List<List<Point>>,
         lineKey: String? = null,
+        goBack: String? = null,
+        stopId: Int? = null,
     ): String {
         if (lines.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON
         val sb = StringBuilder(4096)
@@ -316,7 +320,38 @@ object GeoJsonSerializer {
             if (segment.size < 2) continue
             if (writtenLines > 0) sb.append(',')
             writtenLines++
-            appendLineSegmentFeature(sb, segment, lineKey)
+            appendLineSegmentFeature(
+                sb = sb,
+                segment = segment,
+                lineKey = lineKey,
+                goBack = goBack,
+                stopId = stopId,
+            )
+        }
+        sb.append("]}")
+        return if (writtenLines > 0) sb.toString() else EMPTY_FEATURE_COLLECTION_JSON
+    }
+
+    fun buildTaggedRouteLinesGeoJsonString(
+        polylines: List<TaggedRoutePolyline>,
+    ): String {
+        if (polylines.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON
+        val sb = StringBuilder(polylines.size * 512 + 64)
+        sb.append("""{"type":"FeatureCollection","features":[""")
+        var writtenLines = 0
+        for (i in polylines.indices) {
+            val item = polylines[i]
+            if (item.points.size < 2) continue
+            if (writtenLines > 0) sb.append(',')
+            writtenLines++
+            appendLineSegmentFeature(
+                sb = sb,
+                segment = item.points,
+                lineKey = item.lineKey,
+                goBack = item.goBack,
+                stopId = item.stopId,
+                routeName = item.routeName,
+            )
         }
         sb.append("]}")
         return if (writtenLines > 0) sb.toString() else EMPTY_FEATURE_COLLECTION_JSON
@@ -346,6 +381,9 @@ object GeoJsonSerializer {
         sb: StringBuilder,
         segment: List<Point>,
         lineKey: String?,
+        goBack: String? = null,
+        stopId: Int? = null,
+        routeName: String? = null,
     ) {
         sb.append("""{"type":"Feature","geometry":{"type":"LineString","coordinates":[""")
         for (j in segment.indices) {
@@ -357,13 +395,33 @@ object GeoJsonSerializer {
             appendFixed6(sb, pt.latitude())
             sb.append(']')
         }
+        sb.append("""]},"properties":{""")
+        var hasProp = false
         if (!lineKey.isNullOrBlank()) {
-            sb.append("""]},"properties":{"lineKey":"""")
+            sb.append(""""lineKey":"""")
             appendJsonEscaped(sb, lineKey)
-            sb.append(""""}}""")
-        } else {
-            sb.append("""]},"properties":{}}""")
+            sb.append('"')
+            hasProp = true
         }
+        if (!goBack.isNullOrBlank()) {
+            if (hasProp) sb.append(',')
+            sb.append(""""goBack":"""")
+            appendJsonEscaped(sb, goBack)
+            sb.append('"')
+            hasProp = true
+        }
+        if (stopId != null && stopId > 0) {
+            if (hasProp) sb.append(',')
+            sb.append(""""stopId":""").append(stopId)
+            hasProp = true
+        }
+        if (!routeName.isNullOrBlank()) {
+            if (hasProp) sb.append(',')
+            sb.append(""""routeName":"""")
+            appendJsonEscaped(sb, routeName)
+            sb.append('"')
+        }
+        sb.append("}}")
     }
 
     fun buildStopsGeoJsonString(

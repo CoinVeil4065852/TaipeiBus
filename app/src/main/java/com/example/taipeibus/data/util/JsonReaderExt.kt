@@ -26,13 +26,14 @@ fun JsonReader.nextIntSafe(defaultValue: Int = 0): Int {
             defaultValue
         }
 
-        JsonToken.NUMBER -> try {
-            nextInt()
-        } catch (_: Exception) {
-            nextString().toIntOrNull() ?: defaultValue
+        JsonToken.NUMBER, JsonToken.STRING -> {
+            val raw = nextString().trim()
+            raw.toIntOrNull()
+                ?: raw.toDoubleOrNull()?.toInt()
+                ?: defaultValue
         }
 
-        JsonToken.STRING -> nextString().toIntOrNull() ?: defaultValue
+        JsonToken.BOOLEAN -> if (nextBoolean()) 1 else 0
         else -> {
             skipValue()
             defaultValue
@@ -47,13 +48,11 @@ fun JsonReader.nextDoubleSafe(defaultValue: Double = Double.NaN): Double {
             defaultValue
         }
 
-        JsonToken.NUMBER -> try {
-            nextDouble()
-        } catch (_: Exception) {
-            nextString().toDoubleOrNull() ?: defaultValue
+        JsonToken.NUMBER, JsonToken.STRING -> {
+            val raw = nextString().trim()
+            raw.toDoubleOrNull() ?: defaultValue
         }
 
-        JsonToken.STRING -> nextString().toDoubleOrNull() ?: defaultValue
         else -> {
             skipValue()
             defaultValue
@@ -68,13 +67,13 @@ fun JsonReader.nextFloatSafe(defaultValue: Float = 0f): Float {
             defaultValue
         }
 
-        JsonToken.NUMBER -> try {
-            nextDouble().toFloat()
-        } catch (_: Exception) {
-            nextString().toFloatOrNull() ?: defaultValue
+        JsonToken.NUMBER, JsonToken.STRING -> {
+            val raw = nextString().trim()
+            raw.toFloatOrNull()
+                ?: raw.toDoubleOrNull()?.toFloat()
+                ?: defaultValue
         }
 
-        JsonToken.STRING -> nextString().toFloatOrNull() ?: defaultValue
         else -> {
             skipValue()
             defaultValue

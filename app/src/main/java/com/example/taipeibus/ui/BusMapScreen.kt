@@ -118,23 +118,18 @@ fun BusMapScreen(
     var appliedStyleVersion by remember { mutableIntStateOf(-1) }
 
     val currentIsBusEnabled by rememberUpdatedState(uiState.isBusEnabled)
-    val currentHasSelectedRoute by rememberUpdatedState(uiState.selectedRoute != null)
-    val currentHasPinnedLines by rememberUpdatedState(uiState.pinnedLineKeys.isNotEmpty())
-    val currentOnSelectBus by rememberUpdatedState(viewModel::selectBusById)
+    val currentHasClickableRouteLines by rememberUpdatedState(
+        uiState.selectedRoute != null ||
+                uiState.activeStopCluster != null ||
+                uiState.pinnedLineKeys.isNotEmpty(),
+    )
+    val currentOnSelectBusFromMap by rememberUpdatedState { busId: String ->
+        viewModel.selectBusById(busId = busId, moveCamera = false)
+    }
     val currentOnMapStopClicked by rememberUpdatedState(viewModel::onMapStopClicked)
-    val currentOnSelectRouteLine by rememberUpdatedState {
-        viewModel.selectActiveRouteLine(fromBusCard = false)
-    }
-    val currentOnSelectOppositeDirection by rememberUpdatedState(viewModel::selectOppositeRouteDirection)
-    val currentOnSelectPinnedLine by rememberUpdatedState(viewModel::selectPinnedLine)
+    val currentOnMapRouteLineClicked by rememberUpdatedState(viewModel::onMapRouteLineClicked)
+    val currentOnSelectPinnedLineFromMap by rememberUpdatedState(viewModel::selectPinnedLine)
     val currentOnSelectYouBike by rememberUpdatedState(viewModel::selectYouBikeStation)
-    val currentOnClearSelection by rememberUpdatedState {
-        if (uiState.selection is MapSelectionState.YouBikeSelected) {
-            viewModel.clearSelectedYouBikeStation()
-        } else {
-            viewModel.clearSelectedBus()
-        }
-    }
     val currentOnUserPan by rememberUpdatedState(viewModel::onUserGesturePanOrFling)
     val registeredYouBikeSprites = remember { HashSet<String>(512) }
 
@@ -174,10 +169,22 @@ fun BusMapScreen(
                 isDarkTheme = uiState.isDarkTheme,
                 isBusEnabled = uiState.isBusEnabled,
                 isYouBikeEnabled = uiState.isYouBikeEnabled,
+                isMetroEnabled = uiState.isMetroEnabled,
                 is3dBuildingsEnabled = uiState.is3dBuildingsEnabled,
                 building3dOpacityPercent = uiState.building3dOpacityPercent,
                 building3dHeightScalePercent = uiState.building3dHeightScalePercent,
             )
+
+            viewModel.metroBundleFlow.value?.let { metro ->
+                loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STRUCTURES)
+                    ?.setGeoJson(metro.structuresGeoJson)
+                loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_LINES)
+                    ?.setGeoJson(metro.linesGeoJson)
+                loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STATIONS)
+                    ?.setGeoJson(metro.stationsGeoJson)
+                loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_EXITS)
+                    ?.setGeoJson(metro.exitsGeoJson)
+            }
 
             loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_BUSES)
                 ?.setGeoJson(viewModel.busesGeoJsonFlow.value)
@@ -302,6 +309,32 @@ fun BusMapScreen(
         }
     }
 
+    LaunchedEffect(styleReadyVersion, uiState.isMetroEnabled) {
+        if (!styleReady) return@LaunchedEffect
+        mapLibreMap?.style?.let {
+            MapStyleLayerManager.updateMetroLayersVisibility(
+                it,
+                uiState.isMetroEnabled,
+            )
+        }
+    }
+
+    LaunchedEffect(styleReadyVersion) {
+        if (!styleReady) return@LaunchedEffect
+        viewModel.metroBundleFlow.collect { metro ->
+            if (metro == null) return@collect
+            val style = mapLibreMap?.style ?: return@collect
+            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STRUCTURES)
+                ?.setGeoJson(metro.structuresGeoJson)
+            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_LINES)
+                ?.setGeoJson(metro.linesGeoJson)
+            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STATIONS)
+                ?.setGeoJson(metro.stationsGeoJson)
+            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_EXITS)
+                ?.setGeoJson(metro.exitsGeoJson)
+        }
+    }
+
     LaunchedEffect(
         styleReadyVersion,
         uiState.is3dBuildingsEnabled,
@@ -417,13 +450,31 @@ fun BusMapScreen(
         }
     }
 
-    // Only auto-fit camera bounds when explicitly requested (e.g., selecting a bus line from search),
-    // never when changing direction tabs or clicking a route line on the map.
-    LaunchedEffect(styleReadyVersion, uiState.fitRouteRequestId) {
-        if (!styleReady || uiState.fitRouteRequestId <= 0) return@LaunchedEffect
+    // Only move/fit camera when explicitly requested (e.g., search result selection or top-bar pinned chip click),
+    // never when selecting items directly on the map or switching route direction tabs.
+    LaunchedEffect(styleReadyVersion, uiState.cameraCommand?.requestId) {
+        if (!styleReady) return@LaunchedEffect
+        val cmd = uiState.cameraCommand ?: return@LaunchedEffect
         val map = mapLibreMap ?: return@LaunchedEffect
-        val route = uiState.selectedRoute ?: return@LaunchedEffect
-        MapControllerHelper.fitRouteBounds(map, route)
+        when (cmd) {
+            is MapCameraCommand.FitRoute -> {
+                MapControllerHelper.fitRouteBounds(map, cmd.route)
+            }
+
+            is MapCameraCommand.MoveToPoint -> {
+                val currentPos = map.cameraPosition
+                map.animateCamera(
+                    CameraUpdateFactory.newCameraPosition(
+                        CameraPosition.Builder(currentPos)
+                            .target(LatLng(cmd.latitude, cmd.longitude))
+                            .zoom(currentPos.zoom.coerceAtLeast(cmd.minZoom))
+                            .build(),
+                    ),
+                    420,
+                )
+            }
+        }
+        viewModel.consumeCameraCommand(cmd.requestId)
     }
 
     LaunchedEffect(styleReadyVersion, uiState.isFollowingUser) {
@@ -442,60 +493,6 @@ fun BusMapScreen(
                 450,
             )
         }
-    }
-
-    LaunchedEffect(styleReadyVersion, uiState.selectedStopId) {
-        if (!styleReady) return@LaunchedEffect
-        val stopId = uiState.selectedStopId ?: return@LaunchedEffect
-        val stop =
-            uiState.selectedRoute?.stops?.firstOrNull { it.id == stopId } ?: return@LaunchedEffect
-        val map = mapLibreMap ?: return@LaunchedEffect
-        val currentPos = map.cameraPosition
-        map.animateCamera(
-            CameraUpdateFactory.newCameraPosition(
-                CameraPosition.Builder(currentPos)
-                    .target(LatLng(stop.latitude, stop.longitude))
-                    .zoom(currentPos.zoom.coerceAtLeast(15.8))
-                    .build(),
-            ),
-            380,
-        )
-    }
-
-    LaunchedEffect(
-        styleReadyVersion,
-        uiState.selectedStopGroup?.stopNameZh,
-        uiState.activeStopCluster?.code,
-    ) {
-        if (!styleReady) return@LaunchedEffect
-        val cluster = uiState.activeStopCluster ?: return@LaunchedEffect
-        val map = mapLibreMap ?: return@LaunchedEffect
-        val currentPos = map.cameraPosition
-        map.animateCamera(
-            CameraUpdateFactory.newCameraPosition(
-                CameraPosition.Builder(currentPos)
-                    .target(LatLng(cluster.latitude, cluster.longitude))
-                    .zoom(currentPos.zoom.coerceAtLeast(16.0))
-                    .build(),
-            ),
-            380,
-        )
-    }
-
-    LaunchedEffect(styleReadyVersion, uiState.selectedYouBikeStation?.stationNo) {
-        if (!styleReady) return@LaunchedEffect
-        val station = uiState.selectedYouBikeStation ?: return@LaunchedEffect
-        val map = mapLibreMap ?: return@LaunchedEffect
-        val currentPos = map.cameraPosition
-        map.animateCamera(
-            CameraUpdateFactory.newCameraPosition(
-                CameraPosition.Builder(currentPos)
-                    .target(LatLng(station.latitude, station.longitude))
-                    .zoom(currentPos.zoom.coerceAtLeast(15.8))
-                    .build(),
-            ),
-            380,
-        )
     }
 
     LaunchedEffect(styleReadyVersion, uiState.is3dMode) {
@@ -566,14 +563,7 @@ fun BusMapScreen(
                                 }
                                 ?.getStringProperty(GeoJsonSerializer.PROP_BUS_ID)
                             if (!bestHighlightedBusId.isNullOrBlank()) {
-                                currentOnSelectBus(bestHighlightedBusId)
-                                map.animateCamera(
-                                    CameraUpdateFactory.newLatLngZoom(
-                                        latLng,
-                                        map.cameraPosition.zoom.coerceAtLeast(15.2),
-                                    ),
-                                    450,
-                                )
+                                currentOnSelectBusFromMap(bestHighlightedBusId)
                                 return@addOnMapClickListener true
                             }
 
@@ -593,44 +583,87 @@ fun BusMapScreen(
                                 return@addOnMapClickListener true
                             }
 
-                            // 3. Third priority: Active or Pinned route lines (higher priority than unrelated buses)
-                            if (currentHasSelectedRoute || currentHasPinnedLines) {
-                                val routeLineHitBox = RectF(
-                                    screenPoint.x - 20f * dp,
-                                    screenPoint.y - 20f * dp,
-                                    screenPoint.x + 20f * dp,
-                                    screenPoint.y + 20f * dp,
+                            // 3. Third priority: Active, Stop-Serving, or Pinned route lines (higher priority than unrelated buses)
+                            if (currentHasClickableRouteLines) {
+                                val tightRouteHitBox = RectF(
+                                    screenPoint.x - 6f * dp,
+                                    screenPoint.y - 6f * dp,
+                                    screenPoint.x + 6f * dp,
+                                    screenPoint.y + 6f * dp,
                                 )
-                                val primaryRouteFeatures = map.queryRenderedFeatures(
-                                    routeLineHitBox,
+                                val wideRouteHitBox = RectF(
+                                    screenPoint.x - 18f * dp,
+                                    screenPoint.y - 18f * dp,
+                                    screenPoint.x + 18f * dp,
+                                    screenPoint.y + 18f * dp,
+                                )
+                                val topPrimaryFeature = map.queryRenderedFeatures(
+                                    tightRouteHitBox,
                                     MapStyleLayerManager.LAYER_ROUTE_LINE,
                                     MapStyleLayerManager.LAYER_ROUTE_CASING,
-                                )
-                                if (primaryRouteFeatures.isNotEmpty()) {
-                                    currentOnSelectRouteLine()
+                                ).firstOrNull() ?: map.queryRenderedFeatures(
+                                    wideRouteHitBox,
+                                    MapStyleLayerManager.LAYER_ROUTE_LINE,
+                                    MapStyleLayerManager.LAYER_ROUTE_CASING,
+                                ).firstOrNull()
+                                if (topPrimaryFeature != null) {
+                                    val clickedLineKey =
+                                        topPrimaryFeature.getStringProperty(GeoJsonSerializer.PROP_LINE_KEY)
+                                    val clickedGoBack =
+                                        topPrimaryFeature.getStringProperty(GeoJsonSerializer.PROP_GO_BACK)
+                                    val clickedLineStopId =
+                                        topPrimaryFeature.getNumberProperty(GeoJsonSerializer.PROP_STOP_ID)
+                                            ?.toInt()
+                                    currentOnMapRouteLineClicked(
+                                        clickedLineKey,
+                                        clickedGoBack,
+                                        clickedLineStopId,
+                                        false,
+                                    )
                                     return@addOnMapClickListener true
                                 }
 
-                                val oppositeRouteFeatures = map.queryRenderedFeatures(
-                                    routeLineHitBox,
+                                val topOppositeFeature = map.queryRenderedFeatures(
+                                    tightRouteHitBox,
                                     MapStyleLayerManager.LAYER_OPPOSITE_ROUTE_STOPS,
                                     MapStyleLayerManager.LAYER_OPPOSITE_ROUTE_LINE,
                                     MapStyleLayerManager.LAYER_OPPOSITE_ROUTE_CASING,
-                                )
-                                if (oppositeRouteFeatures.isNotEmpty()) {
-                                    currentOnSelectOppositeDirection()
+                                ).firstOrNull() ?: map.queryRenderedFeatures(
+                                    wideRouteHitBox,
+                                    MapStyleLayerManager.LAYER_OPPOSITE_ROUTE_STOPS,
+                                    MapStyleLayerManager.LAYER_OPPOSITE_ROUTE_LINE,
+                                    MapStyleLayerManager.LAYER_OPPOSITE_ROUTE_CASING,
+                                ).firstOrNull()
+                                if (topOppositeFeature != null) {
+                                    val clickedLineKey =
+                                        topOppositeFeature.getStringProperty(GeoJsonSerializer.PROP_LINE_KEY)
+                                    val clickedGoBack =
+                                        topOppositeFeature.getStringProperty(GeoJsonSerializer.PROP_GO_BACK)
+                                    val clickedLineStopId =
+                                        topOppositeFeature.getNumberProperty(GeoJsonSerializer.PROP_STOP_ID)
+                                            ?.toInt()
+                                    currentOnMapRouteLineClicked(
+                                        clickedLineKey,
+                                        clickedGoBack,
+                                        clickedLineStopId,
+                                        true,
+                                    )
                                     return@addOnMapClickListener true
                                 }
 
-                                val pinnedRouteFeatures = map.queryRenderedFeatures(
-                                    routeLineHitBox,
+                                val clickedPinnedFeature = map.queryRenderedFeatures(
+                                    tightRouteHitBox,
                                     MapStyleLayerManager.LAYER_PINNED_ROUTE_LINE,
                                     MapStyleLayerManager.LAYER_PINNED_ROUTE_CASING,
-                                )
-                                val clickedPinnedLineKey = pinnedRouteFeatures.firstOrNull()
+                                ).firstOrNull() ?: map.queryRenderedFeatures(
+                                    wideRouteHitBox,
+                                    MapStyleLayerManager.LAYER_PINNED_ROUTE_LINE,
+                                    MapStyleLayerManager.LAYER_PINNED_ROUTE_CASING,
+                                ).firstOrNull()
+                                val clickedPinnedLineKey = clickedPinnedFeature
                                     ?.getStringProperty(GeoJsonSerializer.PROP_LINE_KEY)
                                 if (!clickedPinnedLineKey.isNullOrBlank()) {
-                                    currentOnSelectPinnedLine(clickedPinnedLineKey)
+                                    currentOnSelectPinnedLineFromMap(clickedPinnedLineKey)
                                     return@addOnMapClickListener true
                                 }
                             }
@@ -644,14 +677,7 @@ fun BusMapScreen(
                                 val clickedOtherBusId = otherBusFeatures.firstOrNull()
                                     ?.getStringProperty(GeoJsonSerializer.PROP_BUS_ID)
                                 if (!clickedOtherBusId.isNullOrBlank()) {
-                                    currentOnSelectBus(clickedOtherBusId)
-                                    map.animateCamera(
-                                        CameraUpdateFactory.newLatLngZoom(
-                                            latLng,
-                                            map.cameraPosition.zoom.coerceAtLeast(15.2),
-                                        ),
-                                        450,
-                                    )
+                                    currentOnSelectBusFromMap(clickedOtherBusId)
                                     return@addOnMapClickListener true
                                 }
                             }
@@ -669,8 +695,8 @@ fun BusMapScreen(
                                 return@addOnMapClickListener true
                             }
 
-                            currentOnClearSelection()
-                            true
+                            // Clicking empty map space intentionally preserves the current selection.
+                            false
                         }
                     }
                 }
@@ -679,12 +705,14 @@ fun BusMapScreen(
 
         TopRightIconButtonsRow(
             isBusEnabled = uiState.isBusEnabled,
+            isMetroEnabled = uiState.isMetroEnabled,
             isFollowingUser = uiState.isFollowingUser,
             isYouBikeEnabled = uiState.isYouBikeEnabled,
             is3dMode = uiState.is3dMode,
             isRefreshing = uiState.isRefreshing,
             onOpenSearch = viewModel::openSearch,
             onToggleBus = viewModel::toggleBusEnabled,
+            onToggleMetro = viewModel::toggleMetroEnabled,
             onLocationClick = {
                 if (uiState.hasLocationPermission) {
                     viewModel.toggleFollowUserLocation()
@@ -717,9 +745,9 @@ fun BusMapScreen(
             busesById = uiState.busesById,
             selectedBusId = uiState.selectedBus?.busId,
             onDisableFilterSelectedLineOnly = viewModel::disableFilterSelectedLineOnly,
-            onSelectPinnedLine = viewModel::selectPinnedLine,
+            onSelectPinnedLine = viewModel::selectPinnedLineFromTopBar,
             onUnpinLine = viewModel::togglePinLine,
-            onSelectPinnedBus = viewModel::selectBusById,
+            onSelectPinnedBus = viewModel::selectPinnedBusFromTopBar,
             onUnpinBus = viewModel::togglePinBus,
             onClearAllPinned = viewModel::clearAllPinnedBuses,
             modifier = Modifier
@@ -796,6 +824,7 @@ fun BusMapScreen(
                             onTogglePinLine = viewModel::togglePinActiveLine,
                             onSelectDirection = viewModel::selectRouteDirection,
                             onSelectStop = viewModel::onStopItemClicked,
+                            onViewedStopChanged = viewModel::onViewedRouteStopChanged,
                             onFitRoute = {
                                 val map = mapLibreMap ?: return@BusLineDrawer
                                 viewModel.stopFollowingBus()
@@ -828,6 +857,7 @@ fun BusMapScreen(
                         },
                         onToggleFollowBus = viewModel::toggleFollowSelectedBus,
                         onSelectStop = viewModel::onStopItemClicked,
+                        onViewedStopChanged = viewModel::onViewedRouteStopChanged,
                         onOpenRouteDrawer = { viewModel.selectActiveRouteLine(fromBusCard = true) },
                         onDismiss = { viewModel.clearSelectedBus() },
                     )
@@ -897,6 +927,7 @@ fun BusMapScreen(
             SettingsScreen(
                 currentThemeMode = uiState.themeMode,
                 isBusEnabled = uiState.isBusEnabled,
+                isMetroEnabled = uiState.isMetroEnabled,
                 isYouBikeEnabled = uiState.isYouBikeEnabled,
                 is3dBuildingsEnabled = uiState.is3dBuildingsEnabled,
                 building3dOpacityPercent = uiState.building3dOpacityPercent,
@@ -909,6 +940,7 @@ fun BusMapScreen(
                 tileUpdateProgress = uiState.tileUpdateProgress,
                 onSelectThemeMode = viewModel::setThemeMode,
                 onToggleBus = viewModel::setBusEnabled,
+                onToggleMetro = viewModel::setMetroEnabled,
                 onToggleYouBike = viewModel::setYouBikeEnabled,
                 onToggle3dBuildings = viewModel::set3dBuildingsEnabled,
                 onSelectBuildingOpacityPercent = viewModel::setBuilding3dOpacityPercent,

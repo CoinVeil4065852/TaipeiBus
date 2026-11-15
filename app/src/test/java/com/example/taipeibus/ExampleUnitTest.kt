@@ -6,10 +6,15 @@ import com.example.taipeibus.data.BusStop
 import com.example.taipeibus.data.EtaStatusCategory
 import com.example.taipeibus.data.SearchFilterTab
 import com.example.taipeibus.data.StopEtaInfo
+import com.example.taipeibus.data.TaggedRoutePolyline
 import com.example.taipeibus.data.YouBikeColorTier
 import com.example.taipeibus.data.YouBikeRepository
 import com.example.taipeibus.data.util.TaipeiTimeParser
 import com.example.taipeibus.data.util.WktParser
+import com.example.taipeibus.data.util.nextDoubleSafe
+import com.example.taipeibus.data.util.nextFloatSafe
+import com.example.taipeibus.data.util.nextIntSafe
+import com.example.taipeibus.data.util.nextStringSafe
 import com.example.taipeibus.domain.BusSearchEngine
 import com.example.taipeibus.map.CameraViewport
 import com.example.taipeibus.map.GeoJsonSerializer
@@ -18,6 +23,7 @@ import com.example.taipeibus.map.RenderedBusPose
 import com.example.taipeibus.ui.util.cityNameTw
 import com.example.taipeibus.ui.util.displayText
 import com.example.taipeibus.ui.util.formatLocationTimeDiff
+import com.google.gson.stream.JsonReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -25,6 +31,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
+import java.io.StringReader
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -506,5 +513,139 @@ class ExampleUnitTest {
         assertFalse(stopFeature.hasProperty("stopName"))
         assertFalse(stopFeature.hasProperty("seqNo"))
         assertFalse(stopFeature.hasProperty("etaText"))
+    }
+
+    @Test
+    fun jsonReaderSafeExtensions_consumeDecimalIntStringsAndMalformedTokensWithoutSticking() {
+        val raw = """
+            {
+              "Id": "10852.0",
+              "routeId": 307.0,
+              "seqNo": "",
+              "badInt": "N/A",
+              "lat": "25.04625",
+              "lon": null,
+              "azimuth": "182.5",
+              "nameZh": "臺北車站"
+            }
+        """.trimIndent()
+
+        JsonReader(StringReader(raw)).use { reader ->
+            reader.isLenient = true
+            reader.beginObject()
+            var id = 0
+            var routeId = 0
+            var seqNo = -99
+            var badInt = -99
+            var lat = Double.NaN
+            var lon = 121.0
+            var azimuth = 0f
+            var nameZh = ""
+
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "Id" -> id = reader.nextIntSafe()
+                    "routeId" -> routeId = reader.nextIntSafe()
+                    "seqNo" -> seqNo = reader.nextIntSafe(defaultValue = 0)
+                    "badInt" -> badInt = reader.nextIntSafe(defaultValue = -1)
+                    "lat" -> lat = reader.nextDoubleSafe()
+                    "lon" -> lon = reader.nextDoubleSafe()
+                    "azimuth" -> azimuth = reader.nextFloatSafe()
+                    "nameZh" -> nameZh = reader.nextStringSafe()
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+
+            assertEquals(10852, id)
+            assertEquals(307, routeId)
+            assertEquals(0, seqNo)
+            assertEquals(-1, badInt)
+            assertEquals(25.04625, lat, 1e-6)
+            assertTrue(lon.isNaN())
+            assertEquals(182.5f, azimuth, 1e-3f)
+            assertEquals("臺北車站", nameZh)
+        }
+    }
+
+    @Test
+    fun taggedStopRouteLinesAndStopBusTiers_preserveDirectionAndClickMetadata() {
+        val taggedLines = listOf(
+            TaggedRoutePolyline(
+                lineKey = "101",
+                mainRouteId = 101,
+                routeName = "307",
+                goBack = "0",
+                stopId = 5501,
+                points = listOf(
+                    Point.fromLngLat(121.5175, 25.0462),
+                    Point.fromLngLat(121.5250, 25.0470),
+                ),
+            ),
+            TaggedRoutePolyline(
+                lineKey = "101",
+                mainRouteId = 101,
+                routeName = "307",
+                goBack = "1",
+                stopId = null,
+                points = listOf(
+                    Point.fromLngLat(121.5250, 25.0472),
+                    Point.fromLngLat(121.5175, 25.0464),
+                ),
+            ),
+        )
+
+        val geoJson = GeoJsonSerializer.buildTaggedRouteLinesGeoJsonString(taggedLines)
+        val fc = FeatureCollection.fromJson(geoJson)
+        val features = fc.features()!!
+        assertEquals(2, features.size)
+        assertEquals("101", features[0].getStringProperty(GeoJsonSerializer.PROP_LINE_KEY))
+        assertEquals("0", features[0].getStringProperty(GeoJsonSerializer.PROP_GO_BACK))
+        assertEquals(5501, features[0].getNumberProperty(GeoJsonSerializer.PROP_STOP_ID).toInt())
+        assertEquals("101", features[1].getStringProperty(GeoJsonSerializer.PROP_LINE_KEY))
+        assertEquals("1", features[1].getStringProperty(GeoJsonSerializer.PROP_GO_BACK))
+        assertFalse(features[1].hasProperty(GeoJsonSerializer.PROP_STOP_ID))
+
+        val servingBus = BusInfo(
+            busId = "SERVING-0",
+            routeId = "101",
+            mainRouteId = 101,
+            pathAttributeId = 101,
+            routeName = "307",
+            subRouteName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
+            goBack = "0",
+            longitude = 121.52,
+            latitude = 25.046,
+            speed = 25,
+            azimuth = 90f,
+            carType = "1",
+            dutyStatus = "1",
+            busStatus = "0",
+            dataTime = "2026-11-02 22:00:00",
+        )
+        val oppositeBus = servingBus.copy(busId = "OPPOSITE-1", goBack = "1")
+        val buses = listOf(servingBus, oppositeBus)
+
+        val (_, highlightedStopBusJson) = GeoJsonSerializer.buildSplitBusesGeoJsonFromSnapshot(
+            buses = buses,
+            tracks = emptyMap(),
+            selectedBusId = null,
+            followingBusId = null,
+            selectedLineKey = null,
+            activeGoBack = null,
+            activeStopLineKeys = setOf("101"),
+            activeStopLineDirections = setOf("101" to "0"),
+            pinnedBusIds = emptySet(),
+            pinnedLineKeys = emptySet(),
+        )
+        val stopBusFc = FeatureCollection.fromJson(highlightedStopBusJson)
+        val tiers = stopBusFc.features()!!.associate {
+            it.getStringProperty("busId") to it.getNumberProperty("tier").toInt()
+        }
+        assertEquals(GeoJsonSerializer.TIER_SAME_LINE, tiers["SERVING-0"])
+        assertEquals(GeoJsonSerializer.TIER_SAME_LINE_OPPOSITE, tiers["OPPOSITE-1"])
     }
 }

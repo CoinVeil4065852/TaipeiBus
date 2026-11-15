@@ -33,6 +33,7 @@ data class AppSettings(
     // Feature toggles
     val isBusEnabled: Boolean = true,
     val isYouBikeEnabled: Boolean = true,
+    val isMetroEnabled: Boolean = true,
     // 3D Building settings
     val is3dBuildingsEnabled: Boolean = true,
     val building3dOpacityPercent: Int = DEFAULT_BUILDING_OPACITY_PERCENT,
@@ -98,6 +99,7 @@ class AppSettingsRepository(context: Context) {
         val themeMode = ThemeMode.fromStorageKey(prefs.getString(KEY_THEME_MODE, null))
         val busEnabled = prefs.getBoolean(KEY_BUS_ENABLED, true)
         val youBikeEnabled = prefs.getBoolean(KEY_YOUBIKE_ENABLED, true)
+        val metroEnabled = prefs.getBoolean(KEY_METRO_ENABLED, true)
         val buildings3dEnabled = prefs.getBoolean(KEY_3D_BUILDINGS_ENABLED, true)
         val buildingOpacity = prefs.getInt(
             KEY_3D_BUILDING_OPACITY_PCT,
@@ -119,6 +121,7 @@ class AppSettingsRepository(context: Context) {
             userLocationUpdateIntervalSeconds = userLocInterval,
             isBusEnabled = busEnabled,
             isYouBikeEnabled = youBikeEnabled,
+            isMetroEnabled = metroEnabled,
             is3dBuildingsEnabled = buildings3dEnabled,
             building3dOpacityPercent = buildingOpacity,
             building3dHeightScalePercent = buildingHeightScale,
@@ -165,6 +168,53 @@ class AppSettingsRepository(context: Context) {
     fun setYouBikeEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_YOUBIKE_ENABLED, enabled).apply()
         _settings.update { it.copy(isYouBikeEnabled = enabled) }
+    }
+
+    fun setMetroEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_METRO_ENABLED, enabled).apply()
+        _settings.update { it.copy(isMetroEnabled = enabled) }
+    }
+
+    fun getPinnedBusIds(): Set<String> {
+        val raw = prefs.getString(KEY_PINNED_BUS_IDS, null).orEmpty()
+        if (raw.isBlank()) return emptySet()
+        val ordered = LinkedHashSet<String>()
+        for (token in raw.split('\n')) {
+            val trimmed = token.trim()
+            if (trimmed.isNotEmpty()) {
+                ordered.add(trimmed)
+            }
+        }
+        return ordered
+    }
+
+    fun setPinnedBusIds(ids: Set<String>) {
+        val serialized = ids.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+        prefs.edit().putString(KEY_PINNED_BUS_IDS, serialized).apply()
+    }
+
+    fun getPinnedLineKeys(): Set<String> {
+        val raw = prefs.getString(KEY_PINNED_LINE_KEYS, null).orEmpty()
+        if (raw.isBlank()) return emptySet()
+        val ordered = LinkedHashSet<String>()
+        for (token in raw.split('\n')) {
+            val trimmed = token.trim()
+            if (trimmed.isNotEmpty()) {
+                ordered.add(trimmed)
+            }
+        }
+        return ordered
+    }
+
+    fun setPinnedLineKeys(keys: Set<String>) {
+        val serialized = keys.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+        prefs.edit().putString(KEY_PINNED_LINE_KEYS, serialized).apply()
     }
 
     fun set3dBuildingsEnabled(enabled: Boolean) {
@@ -220,6 +270,9 @@ class AppSettingsRepository(context: Context) {
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_BUS_ENABLED = "bus_enabled"
         private const val KEY_YOUBIKE_ENABLED = "youbike_enabled"
+        private const val KEY_METRO_ENABLED = "metro_enabled"
+        private const val KEY_PINNED_BUS_IDS = "pinned_bus_ids_ordered"
+        private const val KEY_PINNED_LINE_KEYS = "pinned_line_keys_ordered"
         private const val KEY_3D_BUILDINGS_ENABLED = "buildings_3d_enabled"
         private const val KEY_3D_BUILDING_OPACITY_PCT = "building_3d_opacity_pct"
         private const val KEY_3D_BUILDING_HEIGHT_SCALE_PCT = "building_3d_height_scale_pct"

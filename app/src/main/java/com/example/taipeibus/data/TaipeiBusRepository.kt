@@ -16,10 +16,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.maplibre.geojson.Point
 import java.io.BufferedInputStream
+import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
@@ -36,6 +38,8 @@ class TaipeiBusRepository(context: Context) {
     private val client: OkHttpClient = NetworkClient.getClient(appContext)
 
     private val routeMutex = Mutex()
+    private val stopsMutex = Mutex()
+    private val shapesMutex = Mutex()
     private var routesById: Map<Int, BusRouteMeta>? = null
     private var routesByPathAttr: Map<Int, BusRouteMeta>? = null
 
@@ -87,36 +91,66 @@ class TaipeiBusRepository(context: Context) {
         if (routesById != null && routesByPathAttr != null) return@withContext
         routeMutex.withLock {
             if (routesById != null && routesByPathAttr != null) return@withLock
-            val gzFile = fetchOrUseCachedGz("GetRoute.gz", maxAgeMillis = 12 * 3600_000L)
-            val byId = HashMap<Int, BusRouteMeta>(1024)
-            val byPath = HashMap<Int, BusRouteMeta>(1024)
-
-            FileInputStream(gzFile).use { fis ->
-                openJsonReaderFromGz(fis).use { reader ->
-                    reader.beginObject()
-                    while (reader.hasNext()) {
-                        when (reader.nextName()) {
-                            "BusInfo" -> {
-                                reader.beginArray()
-                                while (reader.hasNext()) {
-                                    val meta = readRouteMeta(reader)
-                                    if (meta != null) {
-                                        byId.putIfAbsent(meta.id, meta)
-                                        byPath[meta.pathAttributeId] = meta
+            val (byId, byPath) = parseCachedOrRefetchGz(
+                fileName = "GetRoute.gz",
+                maxAgeMillis = 12 * 3600_000L,
+            ) { gzFile ->
+                val parsedById = HashMap<Int, BusRouteMeta>(1024)
+                val parsedByPath = HashMap<Int, BusRouteMeta>(1024)
+                FileInputStream(gzFile).use { fis ->
+                    openJsonReaderFromGz(fis).use { reader ->
+                        reader.beginObject()
+                        while (reader.hasNext()) {
+                            when (reader.nextName()) {
+                                "BusInfo" -> {
+                                    reader.beginArray()
+                                    while (reader.hasNext()) {
+                                        val meta = readRouteMeta(reader)
+                                        if (meta != null) {
+                                            val existing = parsedById[meta.id]
+                                            if (existing == null || routeMainScore(meta) > routeMainScore(
+                                                    existing
+                                                )
+                                            ) {
+                                                parsedById[meta.id] = meta
+                                            }
+                                            parsedByPath[meta.pathAttributeId] = meta
+                                        }
                                     }
+                                    reader.endArray()
                                 }
-                                reader.endArray()
+
+                                else -> reader.skipValue()
                             }
-                            else -> reader.skipValue()
                         }
+                        reader.endObject()
                     }
-                    reader.endObject()
                 }
+                if (parsedById.isEmpty()) {
+                    throw IllegalStateException("GetRoute.gz contained no valid routes")
+                }
+                parsedById to parsedByPath
             }
             routesById = byId
             routesByPathAttr = byPath
             uniqueRoutesList = ArrayList(byId.values)
         }
+    }
+
+    private fun routeMainScore(meta: BusRouteMeta): Int {
+        var score = 0
+        if (meta.id == meta.pathAttributeId) score += 1000
+        if (meta.nameZh == meta.pathAttributeName) score += 500
+        val sub = meta.pathAttributeName
+        if (!sub.contains("調度") && !sub.contains("副") && !sub.contains("區") &&
+            !sub.contains("繞") && !sub.contains("延") && !sub.contains("直") &&
+            !sub.contains("夜間") && !sub.contains("假日") && !sub.contains("試辦")
+        ) {
+            score += 200
+        }
+        if (meta.departureZh.isNotBlank() && meta.destinationZh.isNotBlank()) score += 50
+        score -= sub.length
+        return score
     }
 
     suspend fun fetchRunningBuses(): LiveBusesPayload = withContext(Dispatchers.IO) {
@@ -128,6 +162,7 @@ class TaipeiBusRepository(context: Context) {
 
         val req = Request.Builder()
             .url("$BASE_URL/GetBusData.gz")
+            .cacheControl(CacheControl.FORCE_NETWORK)
             .build()
 
         client.newCall(req).execute().use { response ->
@@ -186,6 +221,7 @@ class TaipeiBusRepository(context: Context) {
 
         val req = Request.Builder()
             .url("$BASE_URL/GetEstimateTime.gz")
+            .cacheControl(CacheControl.FORCE_NETWORK)
             .build()
 
         client.newCall(req).execute().use { response ->
@@ -347,6 +383,8 @@ class TaipeiBusRepository(context: Context) {
             val stopIds = HashSet<Int>(group.size * 4 / 3 + 1)
             val routeEntriesByKey = LinkedHashMap<String, StopRouteEntry>()
             val routeLinesByLineKey = LinkedHashMap<String, List<List<Point>>>()
+            val servingRouteLines = ArrayList<TaggedRoutePolyline>()
+            val routeLookupContextByLineKey = LinkedHashMap<String, Triple<Int, Int, String>>()
             var address = ""
 
             for (i in group.indices) {
@@ -378,18 +416,20 @@ class TaipeiBusRepository(context: Context) {
                         stopId = st.id,
                         seqNo = st.seqNo,
                     )
+                    routeLookupContextByLineKey.putIfAbsent(
+                        lineKey,
+                        Triple(mainRouteId, pathAttrId, routeName),
+                    )
 
                     val allRouteStops = stopsByRoute[mainRouteId]
                         ?: stopsByRoute[st.routeId]
                         ?: emptyList()
-                    val candidateShapes: List<BusShapeRecord> = buildList {
-                        addAll(shapeIndex.bySubRouteId[pathAttrId].orEmpty())
-                        if (isEmpty()) {
-                            val mainShapes = shapeIndex.byRouteId[mainRouteId].orEmpty()
-                            val primary = mainShapes.filter { it.subRouteId == -1 }
-                            addAll(primary.ifEmpty { mainShapes })
-                        }
-                    }
+                    val candidateShapes = selectDirectionalShapes(
+                        shapeIndex = shapeIndex,
+                        mainRouteId = mainRouteId,
+                        pathAttrId = pathAttrId,
+                        targetGoBack = st.goBack,
+                    )
                     val (_, lines) = resolveDirectionStopsAndLines(
                         allRouteStops = allRouteStops,
                         candidateShapes = candidateShapes,
@@ -399,6 +439,57 @@ class TaipeiBusRepository(context: Context) {
                     if (lines.isNotEmpty()) {
                         val existingLines = routeLinesByLineKey[lineKey].orEmpty()
                         routeLinesByLineKey[lineKey] = existingLines + lines
+                        for (pts in lines) {
+                            if (pts.size >= 2) {
+                                servingRouteLines.add(
+                                    TaggedRoutePolyline(
+                                        lineKey = lineKey,
+                                        mainRouteId = mainRouteId,
+                                        routeName = routeName,
+                                        goBack = st.goBack,
+                                        stopId = st.id,
+                                        points = pts,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val servingDirectionsSet = routeEntriesByKey.values
+                .mapTo(HashSet()) { it.lineKey to it.goBack }
+            val oppositeRouteLines = ArrayList<TaggedRoutePolyline>()
+            for ((lineKey, ctx) in routeLookupContextByLineKey) {
+                val (mainRouteId, pathAttrId, routeName) = ctx
+                for (oppGoBack in listOf("0", "1")) {
+                    if ((lineKey to oppGoBack) in servingDirectionsSet) continue
+                    val allRouteStops = stopsByRoute[mainRouteId].orEmpty()
+                    val candidateShapes = selectDirectionalShapes(
+                        shapeIndex = shapeIndex,
+                        mainRouteId = mainRouteId,
+                        pathAttrId = pathAttrId,
+                        targetGoBack = oppGoBack,
+                    )
+                    val (_, oppLines) = resolveDirectionStopsAndLines(
+                        allRouteStops = allRouteStops,
+                        candidateShapes = candidateShapes,
+                        targetGoBack = oppGoBack,
+                        fallbackToAll = false,
+                    )
+                    for (pts in oppLines) {
+                        if (pts.size >= 2) {
+                            oppositeRouteLines.add(
+                                TaggedRoutePolyline(
+                                    lineKey = lineKey,
+                                    mainRouteId = mainRouteId,
+                                    routeName = routeName,
+                                    goBack = oppGoBack,
+                                    stopId = null,
+                                    points = pts,
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -434,6 +525,8 @@ class TaipeiBusRepository(context: Context) {
                     stopIds = stopIds,
                     routes = sortedRoutes,
                     routeLinesByLineKey = routeLinesByLineKey,
+                    servingRouteLines = servingRouteLines,
+                    oppositeRouteLines = oppositeRouteLines,
                 ),
             )
         }
@@ -546,26 +639,26 @@ class TaipeiBusRepository(context: Context) {
             ensureShapesDeferred().await()
         }
 
-        val allRouteStops = if (mainRouteId != null) {
-            stopsByRoute[mainRouteId].orEmpty()
-        } else {
-            emptyList()
+        val allRouteStops = when {
+            mainRouteId != null && !stopsByRoute[mainRouteId].isNullOrEmpty() ->
+                stopsByRoute[mainRouteId].orEmpty()
+
+            pathAttrId != null && !stopsByRoute[pathAttrId].isNullOrEmpty() ->
+                stopsByRoute[pathAttrId].orEmpty()
+
+            else -> emptyList()
         }
 
-        val candidateShapes: List<BusShapeRecord> = buildList {
-            if (pathAttrId != null) {
-                addAll(shapeIndex.bySubRouteId[pathAttrId].orEmpty())
-            }
-            if (isEmpty() && mainRouteId != null) {
-                val mainShapes = shapeIndex.byRouteId[mainRouteId].orEmpty()
-                val primary = mainShapes.filter { it.subRouteId == -1 }
-                addAll(primary.ifEmpty { mainShapes })
-            }
-        }
+        val primaryCandidateShapes = selectDirectionalShapes(
+            shapeIndex = shapeIndex,
+            mainRouteId = mainRouteId,
+            pathAttrId = pathAttrId,
+            targetGoBack = goBack,
+        )
 
         val (primaryStops, primaryLines) = resolveDirectionStopsAndLines(
             allRouteStops = allRouteStops,
-            candidateShapes = candidateShapes,
+            candidateShapes = primaryCandidateShapes,
             targetGoBack = goBack,
             fallbackToAll = true,
         )
@@ -576,9 +669,15 @@ class TaipeiBusRepository(context: Context) {
             else -> null
         }
         val (oppositeStops, oppositeLines) = if (oppositeGoBack != null) {
+            val oppositeCandidateShapes = selectDirectionalShapes(
+                shapeIndex = shapeIndex,
+                mainRouteId = mainRouteId,
+                pathAttrId = pathAttrId,
+                targetGoBack = oppositeGoBack,
+            )
             resolveDirectionStopsAndLines(
                 allRouteStops = allRouteStops,
-                candidateShapes = candidateShapes,
+                candidateShapes = oppositeCandidateShapes,
                 targetGoBack = oppositeGoBack,
                 fallbackToAll = false,
             )
@@ -592,6 +691,45 @@ class TaipeiBusRepository(context: Context) {
             oppositeStops = oppositeStops,
             oppositeRouteLines = oppositeLines,
         )
+    }
+
+    /**
+     * Picks sub-route shapes if they cover [targetGoBack]; otherwise supplements with
+     * canonical main-route shapes (`subRouteId == -1` preferred) so opposite directions
+     * and main routes never lose geometry when a sub-route only defines one direction.
+     */
+    private fun selectDirectionalShapes(
+        shapeIndex: ShapeIndex,
+        mainRouteId: Int?,
+        pathAttrId: Int?,
+        targetGoBack: String,
+    ): List<BusShapeRecord> {
+        val goBackInt = targetGoBack.toIntOrNull()
+        val subShapes = if (pathAttrId != null) {
+            shapeIndex.bySubRouteId[pathAttrId].orEmpty()
+        } else {
+            emptyList()
+        }
+        val subHasTargetDirection = if (goBackInt == 0 || goBackInt == 1) {
+            subShapes.any { it.goBack == goBackInt || it.goBack == 2 }
+        } else {
+            subShapes.isNotEmpty()
+        }
+        if (subHasTargetDirection) return subShapes
+
+        val mainShapes = if (mainRouteId != null) {
+            val allMain = shapeIndex.byRouteId[mainRouteId].orEmpty()
+            val canonical = allMain.filter { it.subRouteId == -1 }
+            val canonicalHasDir = if (goBackInt == 0 || goBackInt == 1) {
+                canonical.any { it.goBack == goBackInt || it.goBack == 2 }
+            } else {
+                canonical.isNotEmpty()
+            }
+            if (canonicalHasDir) canonical else allMain
+        } else {
+            emptyList()
+        }
+        return mainShapes.ifEmpty { subShapes }
     }
 
     private fun resolveDirectionStopsAndLines(
@@ -718,93 +856,153 @@ class TaipeiBusRepository(context: Context) {
         return dx * dx + dy * dy
     }
 
-    private fun loadStopsIndex(): Map<Int, List<BusStop>> {
-        val gzFile = fetchOrUseCachedGz("GetStop.gz", maxAgeMillis = 24 * 3600_000L)
-        val map = HashMap<Int, MutableList<BusStop>>(1024)
-
-        FileInputStream(gzFile).use { fis ->
-            openJsonReaderFromGz(fis).use { reader ->
-                reader.beginObject()
-                while (reader.hasNext()) {
-                    when (reader.nextName()) {
-                        "BusInfo" -> {
-                            reader.beginArray()
-                            while (reader.hasNext()) {
-                                val stop = readBusStop(reader)
-                                if (stop != null) {
-                                    map.getOrPut(stop.routeId) { ArrayList() }.add(stop)
-                                }
-                            }
-                            reader.endArray()
-                        }
-                        else -> reader.skipValue()
-                    }
-                }
-                reader.endObject()
-            }
-        }
-        return map
-    }
-
-    private fun loadShapesIndex(): ShapeIndex {
-        val gzFile = fetchOrUseCachedGz("GetBusShape.gz", maxAgeMillis = 24 * 3600_000L)
-        val bySub = HashMap<Int, MutableList<BusShapeRecord>>(256)
-        val byRoute = HashMap<Int, MutableList<BusShapeRecord>>(1024)
-
-        FileInputStream(gzFile).use { fis ->
-            openJsonReaderFromGz(fis).use { reader ->
-                if (reader.peek() == JsonToken.BEGIN_ARRAY) {
-                    reader.beginArray()
-                    while (reader.hasNext()) {
-                        val rec = readShapeRecord(reader)
-                        if (rec != null) {
-                            byRoute.getOrPut(rec.routeId) { ArrayList() }.add(rec)
-                            if (rec.subRouteId > 0) {
-                                bySub.getOrPut(rec.subRouteId) { ArrayList() }.add(rec)
-                            }
-                        }
-                    }
-                    reader.endArray()
-                } else {
+    private suspend fun loadStopsIndex(): Map<Int, List<BusStop>> = stopsMutex.withLock {
+        parseCachedOrRefetchGz(
+            fileName = "GetStop.gz",
+            maxAgeMillis = 24 * 3600_000L,
+        ) { gzFile ->
+            val map = HashMap<Int, MutableList<BusStop>>(1024)
+            FileInputStream(gzFile).use { fis ->
+                openJsonReaderFromGz(fis).use { reader ->
                     reader.beginObject()
                     while (reader.hasNext()) {
                         when (reader.nextName()) {
                             "BusInfo" -> {
                                 reader.beginArray()
                                 while (reader.hasNext()) {
-                                    val rec = readShapeRecord(reader)
-                                    if (rec != null) {
-                                        byRoute.getOrPut(rec.routeId) { ArrayList() }.add(rec)
-                                        if (rec.subRouteId > 0) {
-                                            bySub.getOrPut(rec.subRouteId) { ArrayList() }.add(rec)
-                                        }
+                                    val stop = readBusStop(reader)
+                                    if (stop != null) {
+                                        map.getOrPut(stop.routeId) { ArrayList() }.add(stop)
                                     }
                                 }
                                 reader.endArray()
                             }
+
                             else -> reader.skipValue()
                         }
                     }
                     reader.endObject()
                 }
             }
+            if (map.isEmpty()) {
+                throw IllegalStateException("GetStop.gz contained no valid stops")
+            }
+            map
         }
-        return ShapeIndex(bySubRouteId = bySub, byRouteId = byRoute)
     }
 
-    private fun fetchOrUseCachedGz(fileName: String, maxAgeMillis: Long): File {
+    private suspend fun loadShapesIndex(): ShapeIndex = shapesMutex.withLock {
+        parseCachedOrRefetchGz(
+            fileName = "GetBusShape.gz",
+            maxAgeMillis = 24 * 3600_000L,
+        ) { gzFile ->
+            val bySub = HashMap<Int, MutableList<BusShapeRecord>>(256)
+            val byRoute = HashMap<Int, MutableList<BusShapeRecord>>(1024)
+
+            FileInputStream(gzFile).use { fis ->
+                openJsonReaderFromGz(fis).use { reader ->
+                    if (reader.peek() == JsonToken.BEGIN_ARRAY) {
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            val rec = readShapeRecord(reader)
+                            if (rec != null) {
+                                byRoute.getOrPut(rec.routeId) { ArrayList() }.add(rec)
+                                if (rec.subRouteId > 0) {
+                                    bySub.getOrPut(rec.subRouteId) { ArrayList() }.add(rec)
+                                }
+                            }
+                        }
+                        reader.endArray()
+                    } else {
+                        reader.beginObject()
+                        while (reader.hasNext()) {
+                            when (reader.nextName()) {
+                                "BusInfo" -> {
+                                    reader.beginArray()
+                                    while (reader.hasNext()) {
+                                        val rec = readShapeRecord(reader)
+                                        if (rec != null) {
+                                            byRoute.getOrPut(rec.routeId) { ArrayList() }.add(rec)
+                                            if (rec.subRouteId > 0) {
+                                                bySub.getOrPut(rec.subRouteId) { ArrayList() }
+                                                    .add(rec)
+                                            }
+                                        }
+                                    }
+                                    reader.endArray()
+                                }
+
+                                else -> reader.skipValue()
+                            }
+                        }
+                        reader.endObject()
+                    }
+                }
+            }
+            if (byRoute.isEmpty()) {
+                throw IllegalStateException("GetBusShape.gz contained no valid shapes")
+            }
+            ShapeIndex(bySubRouteId = bySub, byRouteId = byRoute)
+        }
+    }
+
+    /**
+     * Parses a cached `.gz` dataset, and if the cached file is truncated or corrupted,
+     * deletes it and immediately re-fetches a fresh copy bypassing HTTP cache.
+     */
+    private fun <T> parseCachedOrRefetchGz(
+        fileName: String,
+        maxAgeMillis: Long,
+        parser: (File) -> T,
+    ): T {
+        val initialFile = fetchOrUseCachedGz(
+            fileName = fileName,
+            maxAgeMillis = maxAgeMillis,
+            forceNetwork = false,
+        )
+        return try {
+            parser(initialFile)
+        } catch (_: Exception) {
+            initialFile.delete()
+            val freshFile = fetchOrUseCachedGz(
+                fileName = fileName,
+                maxAgeMillis = maxAgeMillis,
+                forceNetwork = true,
+            )
+            try {
+                parser(freshFile)
+            } catch (retryEx: Exception) {
+                freshFile.delete()
+                throw retryEx
+            }
+        }
+    }
+
+    private fun fetchOrUseCachedGz(
+        fileName: String,
+        maxAgeMillis: Long,
+        forceNetwork: Boolean = false,
+    ): File {
         val target = File(cacheDir, fileName)
         val now = System.currentTimeMillis()
-        if (target.exists() && target.length() > 128 && (now - target.lastModified()) < maxAgeMillis) {
+        if (!forceNetwork &&
+            target.exists() &&
+            target.length() > 128 &&
+            (now - target.lastModified()) < maxAgeMillis
+        ) {
             return target
         }
 
-        val tmp = File(cacheDir, "$fileName.tmp")
+        val tmp = File.createTempFile("dl_${fileName.replace('.', '_')}_", ".tmp", cacheDir)
         try {
-            val req = Request.Builder().url("$BASE_URL/$fileName").build()
-            client.newCall(req).execute().use { resp ->
+            val reqBuilder = Request.Builder().url("$BASE_URL/$fileName")
+            if (forceNetwork) {
+                reqBuilder.cacheControl(CacheControl.FORCE_NETWORK)
+            }
+            client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    if (target.exists() && target.length() > 128) return target
+                    tmp.delete()
+                    if (!forceNetwork && target.exists() && target.length() > 128) return target
                     throw IllegalStateException("Download $fileName failed: HTTP ${resp.code}")
                 }
                 resp.body.byteStream().use { input ->
@@ -813,12 +1011,25 @@ class TaipeiBusRepository(context: Context) {
                     }
                 }
             }
-            if (target.exists()) target.delete()
-            tmp.renameTo(target)
+            if (tmp.length() <= 128L) {
+                tmp.delete()
+                if (!forceNetwork && target.exists() && target.length() > 128) return target
+                throw IllegalStateException("Downloaded $fileName is unexpectedly empty (${tmp.length()} bytes)")
+            }
+            if (target.exists() && !target.delete()) {
+                // Overwrite via stream copy if file handle prevents delete
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+                return target
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
             return target
         } catch (e: Exception) {
             tmp.delete()
-            if (target.exists() && target.length() > 128) return target
+            if (!forceNetwork && target.exists() && target.length() > 128) return target
             throw e
         }
     }
@@ -834,7 +1045,15 @@ class TaipeiBusRepository(context: Context) {
         } else {
             buffered
         }
-        return JsonReader(InputStreamReader(decodedStream, StandardCharsets.UTF_8))
+        val charReader =
+            BufferedReader(InputStreamReader(decodedStream, StandardCharsets.UTF_8), 16 * 1024)
+        charReader.mark(2)
+        if (charReader.read() != 0xFEFF) {
+            charReader.reset()
+        }
+        return JsonReader(charReader).apply {
+            isLenient = true
+        }
     }
 
     private fun readRouteMeta(reader: JsonReader): BusRouteMeta? {
