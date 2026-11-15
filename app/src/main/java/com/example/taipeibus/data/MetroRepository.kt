@@ -21,6 +21,7 @@ data class MetroGeoJsonBundle(
     val structuresGeoJson: String,
     val stationsGeoJson: String,
     val exitsGeoJson: String,
+    val exitBadges: Set<String> = emptySet(),
 )
 
 /**
@@ -221,12 +222,14 @@ object MetroRepository {
                     exits = exits,
                 )
                 val exitsJson = buildExitsGeoJson(exits)
+                val exitBadges = exits.mapTo(LinkedHashSet()) { it.badge }
 
                 MetroGeoJsonBundle(
                     linesGeoJson = linesJson,
                     structuresGeoJson = stationsAndStructures.second,
                     stationsGeoJson = stationsAndStructures.first,
                     exitsGeoJson = exitsJson,
+                    exitBadges = exitBadges,
                 ).also { cachedBundle = it }
             }
         }

@@ -2,18 +2,6 @@ package com.example.taipeibus.data
 
 import androidx.annotation.StringRes
 import com.example.taipeibus.R
-import com.example.taipeibus.ui.theme.YouBikeLowBikesBadgeArgb
-import com.example.taipeibus.ui.theme.YouBikeLowBikesDarkTextArgb
-import com.example.taipeibus.ui.theme.YouBikeLowSpacesBadgeArgb
-import com.example.taipeibus.ui.theme.YouBikeLowSpacesDarkTextArgb
-import com.example.taipeibus.ui.theme.YouBikeNoOrdinaryBadgeArgb
-import com.example.taipeibus.ui.theme.YouBikeNoOrdinaryDarkTextArgb
-import com.example.taipeibus.ui.theme.YouBikeNoSpacesBadgeArgb
-import com.example.taipeibus.ui.theme.YouBikeNoSpacesDarkTextArgb
-import com.example.taipeibus.ui.theme.YouBikePlentyBadgeArgb
-import com.example.taipeibus.ui.theme.YouBikePlentyDarkTextArgb
-import com.example.taipeibus.ui.theme.YouBikeUnavailableBadgeArgb
-import com.example.taipeibus.ui.theme.YouBikeUnavailableDarkTextArgb
 
 /**
  * Availability color tier determined by ordinary bikes (`yb2`) and available return spaces (`empty_spaces`).
@@ -28,48 +16,48 @@ enum class YouBikeColorTier(
     PLENTY(
         tierIndex = 0,
         labelRes = R.string.youbike_tier_plenty,
-        badgeArgb = YouBikePlentyBadgeArgb,
-        darkTextArgb = YouBikePlentyDarkTextArgb,
+        badgeArgb = 0xFF2E7D32.toInt(),
+        darkTextArgb = 0xFF81C784.toInt(),
     ),
 
     /** Low ordinary bikes (1..3), with available spaces (>= 1). */
     LOW_BIKES(
         tierIndex = 1,
         labelRes = R.string.youbike_tier_low_bikes,
-        badgeArgb = YouBikeLowBikesBadgeArgb,
-        darkTextArgb = YouBikeLowBikesDarkTextArgb,
+        badgeArgb = 0xFFEF6C00.toInt(),
+        darkTextArgb = 0xFFFFB74D.toInt(),
     ),
 
     /** Plenty of ordinary bikes (>= 4), but low available spaces (1..3). */
     LOW_SPACES(
         tierIndex = 2,
         labelRes = R.string.youbike_tier_low_spaces,
-        badgeArgb = YouBikeLowSpacesBadgeArgb,
-        darkTextArgb = YouBikeLowSpacesDarkTextArgb,
+        badgeArgb = 0xFF00838F.toInt(),
+        darkTextArgb = 0xFF4DD0E1.toInt(),
     ),
 
     /** Ordinary bikes available (> 0), but 0 empty spaces to return. */
     NO_SPACES(
         tierIndex = 3,
         labelRes = R.string.youbike_tier_no_spaces,
-        badgeArgb = YouBikeNoSpacesBadgeArgb,
-        darkTextArgb = YouBikeNoSpacesDarkTextArgb,
+        badgeArgb = 0xFF3949AB.toInt(),
+        darkTextArgb = 0xFF9FA8DA.toInt(),
     ),
 
     /** 0 ordinary bikes available to rent, with return spaces (> 0). */
     NO_ORDINARY_BIKES(
         tierIndex = 4,
         labelRes = R.string.youbike_tier_no_ordinary_bikes,
-        badgeArgb = YouBikeNoOrdinaryBadgeArgb,
-        darkTextArgb = YouBikeNoOrdinaryDarkTextArgb,
+        badgeArgb = 0xFFC62828.toInt(),
+        darkTextArgb = 0xFFFF8A80.toInt(),
     ),
 
     /** Station suspended or 0 ordinary bikes and 0 available spaces. */
     UNAVAILABLE(
         tierIndex = 5,
         labelRes = R.string.youbike_tier_unavailable,
-        badgeArgb = YouBikeUnavailableBadgeArgb,
-        darkTextArgb = YouBikeUnavailableDarkTextArgb,
+        badgeArgb = 0xFF546E7A.toInt(),
+        darkTextArgb = 0xFFB0BEC5.toInt(),
     ),
     ;
 

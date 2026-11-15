@@ -75,7 +75,6 @@
     <string name="cd_switch_3d">切換 3D 視角</string>
     <string name="cd_refresh_now">立即更新動態</string>
     <string name="cd_open_settings">開啟設定</string>
-    <string name="banner_youbike_zoom_hint">放大地圖以顯示雙北 YouBike 站點 (%1$d 站)</string>
     <string name="banner_filter_line_only">僅顯示 %1$s 路線公車 (%2$d 輛)</string>
     <string name="cd_show_all_buses">顯示全部公車</string>
     <string name="pinned_bus_chip_label">%1$s (%2$s)</string>
@@ -84,7 +83,6 @@
     <string name="cd_unpin_line_name">取消釘選路線 %1$s</string>
     <string name="cd_clear_all_pinned">清除全部釘選</string>
     <string name="loading_initial_bus_and_map">正在載入臺北市即時公車與離線地圖…</string>
-    <string name="cd_close">關閉</string>
 
     <!-- Bus Info Sheet & Route Stops Sheet -->
     <string name="same_line_bus_count">同線 %1$d 輛</string>
@@ -97,12 +95,7 @@
     <string name="cd_stop_follow_bus">停止跟隨此公車</string>
     <string name="cd_follow_bus">跟隨此公車移動</string>
     <string name="bus_inactive_route_hint">目前此路線無發車中車輛 · 顯示路線軌跡</string>
-    <string name="bus_open_route_stops_cta">查看路線沿途停靠站與預估到站時間</string>
-    <string name="bus_plate_prefix">車牌 %1$s</string>
-    <string name="bus_car_type_bullet">· %1$s</string>
-    <string name="bus_speed_bullet">· %1$d km/h</string>
     <string name="bus_speed_format">%1$d km/h</string>
-    <string name="bus_azimuth_bullet">· 方位 %1$d°</string>
     <string name="bus_located_at_format">定位於 %1$s (%2$s)</string>
     <string name="bus_default_route_title">公車路線</string>
     <string name="cd_fit_entire_route">檢視整條路線</string>
@@ -122,7 +115,6 @@
     <string name="stop_filter_passing_placeholder">搜尋欲篩選之途經站牌 (如 公館、板橋)…</string>
     <string name="stop_filter_passing_search_banner">點選站牌以篩選「%1$s」途經該站之公車路線</string>
     <string name="stop_filter_passing_active_label">途經：%1$s</string>
-    <string name="stop_filter_passing_candidate_chip">%1$s (%2$d)</string>
     <string name="stop_filter_passing_stops_away">經 %1$d 站至 %2$s</string>
     <string name="stop_filter_passing_via_stop">途經 %1$s</string>
     <string name="stop_filter_passing_empty">此站位無經過「%1$s」的公車路線</string>

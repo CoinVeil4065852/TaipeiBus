@@ -180,6 +180,23 @@ object MapStyleLayerManager {
         }
     }
 
+    fun ensureMetroExitBadgeImages(
+        context: Context,
+        style: Style,
+        badges: Set<String>,
+    ) {
+        for (badge in badges) {
+            if (badge.isBlank()) continue
+            val imageId = BusMarkerBitmaps.metroExitImageId(badge)
+            if (runCatching { style.getImage(imageId) }.getOrNull() == null) {
+                style.addImage(
+                    imageId,
+                    BusMarkerBitmaps.createMetroExitBadgeIcon(context, badge),
+                )
+            }
+        }
+    }
+
     fun apply3dBuildingSettingsToStyle(
         style: Style,
         enabled: Boolean,
@@ -293,23 +310,19 @@ object MapStyleLayerManager {
             BusMarkerBitmaps.IMAGE_METRO_STATION,
             BusMarkerBitmaps.createMetroStationIcon(context),
         )
-        val commonExitBadges = buildList {
+        val commonExitBadges = buildSet {
             add("出")
             for (n in 1..12) add(n.toString())
             add("2A")
             add("3A")
             for (n in 1..8) add("M$n")
             for (n in 1..11) add("R$n")
-            for (n in 1..10) add("Y$n")
+            for (n in 1..28) add("Y$n")
+            add("Y1A")
             for (n in 1..10) add("Z$n")
-            for (n in 1..6) add("K$n")
+            for (n in 1..12) add("K$n")
         }
-        for (badge in commonExitBadges) {
-            style.addImage(
-                BusMarkerBitmaps.metroExitImageId(badge),
-                BusMarkerBitmaps.createMetroExitBadgeIcon(context, badge),
-            )
-        }
+        ensureMetroExitBadgeImages(context, style, commonExitBadges)
         for (ch in 'A'..'H') {
             val code = ch.toString()
             style.addImage(
@@ -1023,7 +1036,9 @@ object MapStyleLayerManager {
         }
 
         // Vector-tile indoor underground station walkways from openmaptiles (when present at zoom >= 15.2)
-        if (style.getSource("openmaptiles") != null && style.getLayer(LAYER_METRO_VT_INDOOR_WALKWAYS) == null) {
+        val hasOpenMapTilesSource =
+            runCatching { style.getSource("openmaptiles") }.getOrNull() != null
+        if (hasOpenMapTilesSource && style.getLayer(LAYER_METRO_VT_INDOOR_WALKWAYS) == null) {
             val indoorWalkways = LineLayer(LAYER_METRO_VT_INDOOR_WALKWAYS, "openmaptiles")
                 .withProperties(
                     PropertyFactory.visibility(metroVis),

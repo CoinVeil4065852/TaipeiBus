@@ -678,7 +678,7 @@ private fun StopVerticalTimelineItem(
 }
 
 @Composable
-private fun StopEtaBadge(
+internal fun StopEtaBadge(
     etaInfo: StopEtaInfo?,
 ) {
     val etaText = etaInfo?.displayText() ?: stringResource(R.string.loading_short)

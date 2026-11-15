@@ -51,14 +51,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class TileUpdateProgressState(
-    val isUpdating: Boolean = false,
-    val completedTiles: Int = 0,
-    val totalTiles: Int = 0,
-    val statusMessage: String? = null,
-    val isError: Boolean = false,
-)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(

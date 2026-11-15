@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,7 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.taipeibus.R
-import com.example.taipeibus.data.EtaStatusCategory
 import com.example.taipeibus.data.SelectedStopGroupOverlay
 import com.example.taipeibus.data.StopEtaInfo
 import com.example.taipeibus.data.StopLocationCluster
@@ -62,15 +63,8 @@ import com.example.taipeibus.ui.theme.BusSameLineAmberBg
 import com.example.taipeibus.ui.theme.BusSameLineAmberDarkText
 import com.example.taipeibus.ui.theme.DirectionTabInactiveDark
 import com.example.taipeibus.ui.theme.DirectionTabInactiveLight
-import com.example.taipeibus.ui.theme.EtaArrivingRed
-import com.example.taipeibus.ui.theme.EtaMinutesBgDark
-import com.example.taipeibus.ui.theme.EtaMinutesBgLight
-import com.example.taipeibus.ui.theme.EtaMinutesTextDark
-import com.example.taipeibus.ui.theme.EtaMinutesTextLight
-import com.example.taipeibus.ui.theme.EtaSoonOrange
 import com.example.taipeibus.ui.theme.PinnedPurple
 import com.example.taipeibus.ui.theme.isAppInDarkTheme
-import com.example.taipeibus.ui.util.displayText
 
 @Composable
 fun BusStopInfoSheet(
@@ -171,9 +165,10 @@ fun BusStopInfoSheet(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Surface(
                     color = if (hasActivePassingFilter) {
@@ -721,46 +716,7 @@ private fun StopRouteRowItem(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            StopInfoEtaBadge(etaInfo = etaInfo)
+            StopEtaBadge(etaInfo = etaInfo)
         }
-    }
-}
-
-@Composable
-private fun StopInfoEtaBadge(
-    etaInfo: StopEtaInfo?,
-) {
-    val etaText = etaInfo?.displayText() ?: stringResource(R.string.loading_short)
-    val category = etaInfo?.category
-
-    val (bgColor, textColor) = when (category) {
-        EtaStatusCategory.ARRIVING -> EtaArrivingRed to Color.White
-        EtaStatusCategory.SOON -> EtaSoonOrange to Color.White
-        EtaStatusCategory.MINUTES -> {
-            if (isAppInDarkTheme()) {
-                EtaMinutesBgDark.copy(alpha = 0.25f) to EtaMinutesTextDark
-            } else {
-                EtaMinutesBgLight to EtaMinutesTextLight
-            }
-        }
-
-        EtaStatusCategory.INACTIVE, null -> {
-            MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
-        }
-    }
-
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = bgColor,
-        modifier = Modifier.widthIn(min = 60.dp),
-    ) {
-        Text(
-            text = etaText,
-            color = textColor,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        )
     }
 }

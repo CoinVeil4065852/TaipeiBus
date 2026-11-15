@@ -20,9 +20,9 @@ class BusPoseTrack(
     var targetLon: Double,
     var targetLat: Double,
     var targetAzimuth: Float,
-    var currentLon: Double = targetLon,
-    var currentLat: Double = targetLat,
-    var currentAzimuth: Float = targetAzimuth,
+    @Volatile var currentLon: Double = targetLon,
+    @Volatile var currentLat: Double = targetLat,
+    @Volatile var currentAzimuth: Float = targetAzimuth,
     var hasMovedInBatch: Boolean = false,
 )
 

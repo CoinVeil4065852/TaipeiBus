@@ -1,6 +1,7 @@
 package com.example.taipeibus.ui.util
 
 import android.content.Context
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.example.taipeibus.R
@@ -50,10 +51,15 @@ fun BusInfo.directionLabel(context: Context): String {
 }
 
 @Composable
-fun BusInfo.endpointsLabel(): String {
+private fun formatEndpointsLabel(
+    departureZh: String,
+    destinationZh: String,
+    providerName: String,
+    @StringRes bothRes: Int,
+): String {
     return when {
         departureZh.isNotBlank() && destinationZh.isNotBlank() -> {
-            stringResource(R.string.bus_endpoints_both, departureZh, destinationZh)
+            stringResource(bothRes, departureZh, destinationZh)
         }
 
         destinationZh.isNotBlank() -> stringResource(R.string.bus_direction_to, destinationZh)
@@ -63,30 +69,28 @@ fun BusInfo.endpointsLabel(): String {
 }
 
 @Composable
-fun BusRouteMeta.endpointsLabel(): String {
-    return when {
-        departureZh.isNotBlank() && destinationZh.isNotBlank() -> {
-            stringResource(R.string.route_endpoints_both, departureZh, destinationZh)
-        }
-
-        destinationZh.isNotBlank() -> stringResource(R.string.bus_direction_to, destinationZh)
-        departureZh.isNotBlank() -> departureZh
-        else -> providerName
-    }
-}
+fun BusInfo.endpointsLabel(): String = formatEndpointsLabel(
+    departureZh = departureZh,
+    destinationZh = destinationZh,
+    providerName = providerName,
+    bothRes = R.string.bus_endpoints_both,
+)
 
 @Composable
-fun BusLineSearchResult.endpointsLabel(): String {
-    return when {
-        departureZh.isNotBlank() && destinationZh.isNotBlank() -> {
-            stringResource(R.string.route_endpoints_both, departureZh, destinationZh)
-        }
+fun BusRouteMeta.endpointsLabel(): String = formatEndpointsLabel(
+    departureZh = departureZh,
+    destinationZh = destinationZh,
+    providerName = providerName,
+    bothRes = R.string.route_endpoints_both,
+)
 
-        destinationZh.isNotBlank() -> stringResource(R.string.bus_direction_to, destinationZh)
-        departureZh.isNotBlank() -> departureZh
-        else -> providerName
-    }
-}
+@Composable
+fun BusLineSearchResult.endpointsLabel(): String = formatEndpointsLabel(
+    departureZh = departureZh,
+    destinationZh = destinationZh,
+    providerName = providerName,
+    bothRes = R.string.route_endpoints_both,
+)
 
 @Composable
 fun BusInfo.carTypeLabel(): String {

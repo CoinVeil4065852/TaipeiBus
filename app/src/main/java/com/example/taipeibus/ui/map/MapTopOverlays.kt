@@ -206,6 +206,7 @@ fun MapTopBannersColumn(
     onUnpinBus: (String) -> Unit,
     onClearAllPinned: () -> Unit,
     modifier: Modifier = Modifier,
+    errorMessage: String? = null,
 ) {
     Column(
         horizontalAlignment = Alignment.Start,
@@ -273,6 +274,10 @@ fun MapTopBannersColumn(
                 onUnpinBus = onUnpinBus,
                 onClearAllPinned = onClearAllPinned,
             )
+        }
+
+        if (!errorMessage.isNullOrBlank()) {
+            MapErrorBanner(errorMessage = errorMessage)
         }
     }
 }

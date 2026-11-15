@@ -4,10 +4,12 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import com.example.taipeibus.data.AppSettings
 import com.example.taipeibus.data.NetworkClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -19,6 +21,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPOutputStream
 import kotlin.math.asinh
 import kotlin.math.tan
@@ -321,6 +324,7 @@ object OfflineTileHelper {
         onProgress(0, total)
 
         val completedCounter = AtomicInteger(0)
+        val lastProgressEmitMs = AtomicLong(0L)
         val semaphore = Semaphore(8)
 
         val downloadedTiles: List<DownloadedTile> = coroutineScope {
@@ -330,7 +334,15 @@ object OfflineTileHelper {
                         ensureActive()
                         val blob = fetchSingleTileGzipped(httpClient, tileTemplate, coord)
                         val done = completedCounter.incrementAndGet()
-                        onProgress(done, total)
+                        val now = System.currentTimeMillis()
+                        val prev = lastProgressEmitMs.get()
+                        if (done == total || done == 1 || (now - prev >= 60L && lastProgressEmitMs.compareAndSet(
+                                prev,
+                                now
+                            ))
+                        ) {
+                            onProgress(done, total)
+                        }
                         if (blob != null) DownloadedTile(coord.z, coord.x, coord.y, blob) else null
                     }
                 }
@@ -397,6 +409,12 @@ object OfflineTileHelper {
             } finally {
                 db.endTransaction()
             }
+        } catch (ce: CancellationException) {
+            db?.close()
+            db = null
+            tmpDbFile.delete()
+            File(context.filesDir, "$newFileName.tmp-journal").delete()
+            throw ce
         } catch (e: Exception) {
             db?.close()
             db = null
@@ -431,7 +449,7 @@ object OfflineTileHelper {
         }
     }
 
-    private fun fetchSingleTileGzipped(
+    private suspend fun fetchSingleTileGzipped(
         httpClient: OkHttpClient,
         template: String,
         coord: TileCoord,
@@ -443,6 +461,7 @@ object OfflineTileHelper {
 
         var lastError: Exception? = null
         repeat(3) {
+            currentCoroutineContext().ensureActive()
             try {
                 val req = Request.Builder()
                     .url(url)
@@ -469,6 +488,8 @@ object OfflineTileHelper {
                         bos.toByteArray()
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 lastError = e
             }

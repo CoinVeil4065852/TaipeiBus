@@ -7,6 +7,7 @@ import com.example.taipeibus.data.BusStopSearchResult
 import com.example.taipeibus.data.EtaStatusCategory
 import com.example.taipeibus.data.PassingStopCandidate
 import com.example.taipeibus.data.SearchFilterTab
+import com.example.taipeibus.data.SelectedStopGroupOverlay
 import com.example.taipeibus.data.StopEtaInfo
 import com.example.taipeibus.data.StopLocationCluster
 import com.example.taipeibus.data.StopRouteEntry
@@ -25,9 +26,12 @@ import com.example.taipeibus.map.CameraViewport
 import com.example.taipeibus.map.GeoJsonSerializer
 import com.example.taipeibus.map.GeoMathUtils
 import com.example.taipeibus.map.RenderedBusPose
+import com.example.taipeibus.ui.BusMapUiState
+import com.example.taipeibus.ui.MapSelectionState
 import com.example.taipeibus.ui.util.cityNameTw
 import com.example.taipeibus.ui.util.displayText
 import com.example.taipeibus.ui.util.formatLocationTimeDiff
+import com.example.taipeibus.ui.util.shortMapLabel
 import com.google.gson.stream.JsonReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -203,7 +207,7 @@ class ExampleUnitTest {
         assertTrue(sampleFeature.hasProperty("azimuth"))
         assertTrue(sampleFeature.hasProperty("tier"))
 
-        // When onlySelectedLine = true, only buses belonging to lineKey "101" or pinnedLineKeys are included
+        // When onlySelectedLine = true, only buses belonging to lineKey "101", pinnedLineKeys, or pinnedBusIds are included
         val filteredJson = GeoJsonSerializer.buildBusesGeoJsonString(
             buses = buses,
             poses = poses,
@@ -215,8 +219,7 @@ class ExampleUnitTest {
         )
         val filteredFc = FeatureCollection.fromJson(filteredJson)
         val filteredIds = filteredFc.features()!!.map { it.getStringProperty("busId") }.toSet()
-        assertEquals(setOf("BUS-SEL", "BUS-SAME", "BUS-OPP", "BUS-PIN2"), filteredIds)
-        assertFalse(filteredIds.contains("BUS-PIN1"))
+        assertEquals(setOf("BUS-SEL", "BUS-SAME", "BUS-OPP", "BUS-PIN1", "BUS-PIN2"), filteredIds)
         assertFalse(filteredIds.contains("BUS-OTHER"))
 
         // When includeOtherBuses = false (all-buses toggle off), selected/same-line/pinned remain visible
@@ -625,6 +628,7 @@ class ExampleUnitTest {
             stops = stops,
             etas = mapOf(9001 to StopEtaInfo(stopId = 9001, estimateSeconds = 180, goBack = "0")),
             selectedStopId = 9001,
+            shortEtaLabelProvider = { it.shortMapLabel() },
         )
         val stopsFc = FeatureCollection.fromJson(stopsJson)
         val stopFeature = stopsFc.features()!!.single()
@@ -768,5 +772,125 @@ class ExampleUnitTest {
         }
         assertEquals(GeoJsonSerializer.TIER_SAME_LINE, tiers["SERVING-0"])
         assertEquals(GeoJsonSerializer.TIER_SAME_LINE_OPPOSITE, tiers["OPPOSITE-1"])
+    }
+
+    @Test
+    fun buildBusesGeoJsonString_preservesPinnedBusesWhenOnlySelectedLineEnabled() {
+        val bus307 = BusInfo(
+            busId = "BUS-307",
+            routeId = "101",
+            mainRouteId = 101,
+            pathAttributeId = 101,
+            routeName = "307",
+            subRouteName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
+            goBack = "0",
+            longitude = 121.52,
+            latitude = 25.04,
+            speed = 25,
+            azimuth = 90f,
+            carType = "1",
+            dutyStatus = "1",
+            busStatus = "0",
+            dataTime = "2026-11-02 22:00:00",
+        )
+        val pinnedBus299 = bus307.copy(
+            busId = "PINNED-299",
+            routeId = "202",
+            mainRouteId = 202,
+            pathAttributeId = 202,
+            routeName = "299",
+            subRouteName = "299",
+        )
+        val unrelatedBus262 = bus307.copy(
+            busId = "OTHER-262",
+            routeId = "303",
+            mainRouteId = 303,
+            pathAttributeId = 303,
+            routeName = "262",
+            subRouteName = "262",
+        )
+
+        val json = GeoJsonSerializer.buildBusesGeoJsonString(
+            buses = listOf(bus307, pinnedBus299, unrelatedBus262),
+            poses = emptyMap(),
+            selectedBusId = "BUS-307",
+            followingBusId = null,
+            selectedLineKey = "101",
+            activeGoBack = "0",
+            onlySelectedLine = true,
+            pinnedBusIds = setOf("PINNED-299"),
+            pinnedLineKeys = emptySet(),
+        )
+        val fc = FeatureCollection.fromJson(json)
+        val ids = fc.features()!!.map { it.getStringProperty("busId") }.toSet()
+        assertEquals(setOf("BUS-307", "PINNED-299"), ids)
+    }
+
+    @Test
+    fun busMapUiState_memoizesDerivedStopAndPinnedProperties() {
+        val bus307Go = BusInfo(
+            busId = "EAA-105",
+            routeId = "101",
+            mainRouteId = 101,
+            pathAttributeId = 101,
+            routeName = "307",
+            subRouteName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
+            goBack = "0",
+            longitude = 121.52,
+            latitude = 25.04,
+            speed = 25,
+            azimuth = 90f,
+            carType = "1",
+            dutyStatus = "1",
+            busStatus = "0",
+            dataTime = "2026-11-02 22:00:00",
+        )
+        val route307Entry = StopRouteEntry(
+            lineKey = "101",
+            mainRouteId = 101,
+            routeName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
+            goBack = "0",
+            stopId = 5001,
+            seqNo = 10,
+        )
+        val cluster = StopLocationCluster(
+            code = "A",
+            nameZh = "臺北車站(忠孝)",
+            latitude = 25.0462,
+            longitude = 121.5175,
+            address = "忠孝西路一段",
+            directionHint = "往板橋",
+            stopIds = setOf(5001),
+            routes = listOf(route307Entry),
+            routeLinesByLineKey = emptyMap(),
+        )
+        val uiState = BusMapUiState(
+            buses = listOf(bus307Go),
+            pinnedLineKeys = setOf("101"),
+            selection = MapSelectionState.StopSelected(
+                stopNameZh = "臺北車站(忠孝)",
+                targetStopId = 5001,
+                stopGroupOverlay = SelectedStopGroupOverlay(
+                    stopNameZh = "臺北車站(忠孝)",
+                    clusters = listOf(cluster),
+                    selectedClusterCode = "A",
+                ),
+            ),
+        )
+
+        assertEquals(setOf("101"), uiState.activeStopLineKeys)
+        assertEquals(setOf("101" to "0"), uiState.activeStopLineDirections)
+        assertEquals(mapOf(("101" to "0") to 1), uiState.activeStopBusCountsByLineDirection)
+        assertEquals(1, uiState.totalServingActiveBusCount)
+        assertEquals(mapOf("101" to "307"), uiState.pinnedLineNames)
     }
 }

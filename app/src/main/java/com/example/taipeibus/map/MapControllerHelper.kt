@@ -243,13 +243,20 @@ object MapControllerHelper {
         runCatching {
             val boundsBuilder = LatLngBounds.Builder()
             points.forEach { boundsBuilder.include(it) }
+            val mapWidth = map.width.toFloat().takeIf { it > 0f } ?: 1080f
+            val mapHeight = map.height.toFloat().takeIf { it > 0f } ?: 1920f
+            val horizontalPad = (mapWidth * 0.13f).toInt().coerceIn(32, 140)
+            val topPad = (mapHeight * 0.12f).toInt().coerceIn(48, 220)
+            val bottomPad = (mapHeight * 0.35f).toInt()
+                .coerceIn(96, 680)
+                .coerceAtMost(((mapHeight * 0.65f).toInt() - topPad).coerceAtLeast(96))
             map.animateCamera(
                 CameraUpdateFactory.newLatLngBounds(
                     boundsBuilder.build(),
-                    140,
-                    220,
-                    140,
-                    680,
+                    horizontalPad,
+                    topPad,
+                    horizontalPad,
+                    bottomPad,
                 ),
                 700,
             )

@@ -48,13 +48,13 @@ import com.example.taipeibus.map.MapStyleLayerManager
 import com.example.taipeibus.ui.bus.BusLineDrawer
 import com.example.taipeibus.ui.bus.BusStopInfoSheet
 import com.example.taipeibus.ui.bus.SelectedBusInfoCard
-import com.example.taipeibus.ui.map.MapErrorBanner
 import com.example.taipeibus.ui.map.MapLoadingOverlayCard
 import com.example.taipeibus.ui.map.MapTopBannersColumn
 import com.example.taipeibus.ui.map.TopRightIconButtonsRow
 import com.example.taipeibus.ui.youbike.SelectedYouBikeStationCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
@@ -151,7 +151,10 @@ fun BusMapScreen(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            renderLoopController.mapView = null
+        }
     }
 
     LaunchedEffect(mapLibreMap, uiState.styleJson, uiState.styleVersion) {
@@ -176,30 +179,12 @@ fun BusMapScreen(
             )
 
             viewModel.metroBundleFlow.value?.let { metro ->
-                loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STRUCTURES)
-                    ?.setGeoJson(metro.structuresGeoJson)
-                loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_LINES)
-                    ?.setGeoJson(metro.linesGeoJson)
-                loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STATIONS)
-                    ?.setGeoJson(metro.stationsGeoJson)
-                loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_EXITS)
-                    ?.setGeoJson(metro.exitsGeoJson)
+                MapStyleLayerManager.ensureMetroExitBadgeImages(
+                    context = context,
+                    style = loadedStyle,
+                    badges = metro.exitBadges,
+                )
             }
-
-            loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_BUSES)
-                ?.setGeoJson(viewModel.busesGeoJsonFlow.value)
-            loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_BUSES_HIGHLIGHTED)
-                ?.setGeoJson(viewModel.highlightedBusesGeoJsonFlow.value)
-            loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_PINNED_ROUTES_LINE)
-                ?.setGeoJson(viewModel.pinnedRoutesLineGeoJsonFlow.value)
-            loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_OPPOSITE_ROUTE_LINE)
-                ?.setGeoJson(viewModel.oppositeRouteLineGeoJsonFlow.value)
-            loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_OPPOSITE_ROUTE_STOPS)
-                ?.setGeoJson(viewModel.oppositeStopsGeoJsonFlow.value)
-            loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_ROUTE_LINE)
-                ?.setGeoJson(viewModel.routeLineGeoJsonFlow.value)
-            loadedStyle.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_ROUTE_STOPS)
-                ?.setGeoJson(viewModel.stopsGeoJsonFlow.value)
 
             MapControllerHelper.syncCameraViewportToViewModel(map, viewModel)
             styleReadyVersion++
@@ -319,22 +304,6 @@ fun BusMapScreen(
         }
     }
 
-    LaunchedEffect(styleReadyVersion) {
-        if (!styleReady) return@LaunchedEffect
-        viewModel.metroBundleFlow.collect { metro ->
-            if (metro == null) return@collect
-            val style = mapLibreMap?.style ?: return@collect
-            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STRUCTURES)
-                ?.setGeoJson(metro.structuresGeoJson)
-            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_LINES)
-                ?.setGeoJson(metro.linesGeoJson)
-            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STATIONS)
-                ?.setGeoJson(metro.stationsGeoJson)
-            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_EXITS)
-                ?.setGeoJson(metro.exitsGeoJson)
-        }
-    }
-
     LaunchedEffect(
         styleReadyVersion,
         uiState.is3dBuildingsEnabled,
@@ -353,82 +322,91 @@ fun BusMapScreen(
 
     LaunchedEffect(styleReadyVersion) {
         if (!styleReady) return@LaunchedEffect
-        viewModel.busesGeoJsonFlow.collect { json ->
-            mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_BUSES)
-                ?.setGeoJson(json)
+        launch {
+            viewModel.metroBundleFlow.collect { metro ->
+                if (metro == null) return@collect
+                val style = mapLibreMap?.style ?: return@collect
+                MapStyleLayerManager.ensureMetroExitBadgeImages(
+                    context = context,
+                    style = style,
+                    badges = metro.exitBadges,
+                )
+                style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STRUCTURES)
+                    ?.setGeoJson(metro.structuresGeoJson)
+                style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_LINES)
+                    ?.setGeoJson(metro.linesGeoJson)
+                style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STATIONS)
+                    ?.setGeoJson(metro.stationsGeoJson)
+                style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_EXITS)
+                    ?.setGeoJson(metro.exitsGeoJson)
+            }
         }
-    }
-
-    LaunchedEffect(styleReadyVersion) {
-        if (!styleReady) return@LaunchedEffect
-        viewModel.highlightedBusesGeoJsonFlow.collect { json ->
-            mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_BUSES_HIGHLIGHTED)
-                ?.setGeoJson(json)
+        launch {
+            viewModel.busesGeoJsonFlow.collect { json ->
+                mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_BUSES)
+                    ?.setGeoJson(json)
+            }
         }
-    }
-
-    LaunchedEffect(styleReadyVersion) {
-        if (!styleReady) return@LaunchedEffect
-        viewModel.pinnedRoutesLineGeoJsonFlow.collect { json ->
-            mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_PINNED_ROUTES_LINE)
-                ?.setGeoJson(json)
+        launch {
+            viewModel.highlightedBusesGeoJsonFlow.collect { json ->
+                mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_BUSES_HIGHLIGHTED)
+                    ?.setGeoJson(json)
+            }
         }
-    }
-
-    LaunchedEffect(styleReadyVersion) {
-        if (!styleReady) return@LaunchedEffect
-        viewModel.oppositeRouteLineGeoJsonFlow.collect { json ->
-            mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_OPPOSITE_ROUTE_LINE)
-                ?.setGeoJson(json)
+        launch {
+            viewModel.pinnedRoutesLineGeoJsonFlow.collect { json ->
+                mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_PINNED_ROUTES_LINE)
+                    ?.setGeoJson(json)
+            }
         }
-    }
-
-    LaunchedEffect(styleReadyVersion) {
-        if (!styleReady) return@LaunchedEffect
-        viewModel.oppositeStopsGeoJsonFlow.collect { json ->
-            mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_OPPOSITE_ROUTE_STOPS)
-                ?.setGeoJson(json)
+        launch {
+            viewModel.oppositeRouteLineGeoJsonFlow.collect { json ->
+                mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_OPPOSITE_ROUTE_LINE)
+                    ?.setGeoJson(json)
+            }
         }
-    }
-
-    LaunchedEffect(styleReadyVersion) {
-        if (!styleReady) return@LaunchedEffect
-        viewModel.routeLineGeoJsonFlow.collect { json ->
-            mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_ROUTE_LINE)
-                ?.setGeoJson(json)
+        launch {
+            viewModel.oppositeStopsGeoJsonFlow.collect { json ->
+                mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_OPPOSITE_ROUTE_STOPS)
+                    ?.setGeoJson(json)
+            }
         }
-    }
-
-    LaunchedEffect(styleReadyVersion) {
-        if (!styleReady) return@LaunchedEffect
-        viewModel.stopsGeoJsonFlow.collect { json ->
-            mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_ROUTE_STOPS)
-                ?.setGeoJson(json)
+        launch {
+            viewModel.routeLineGeoJsonFlow.collect { json ->
+                mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_ROUTE_LINE)
+                    ?.setGeoJson(json)
+            }
         }
-    }
-
-    LaunchedEffect(styleReadyVersion) {
-        if (!styleReady) return@LaunchedEffect
-        viewModel.youBikeGeoJsonFlow.collectLatest { json ->
-            val style = mapLibreMap?.style ?: return@collectLatest
-            val stateSnapshot = viewModel.uiState.value
-            val missing = if (stateSnapshot.isYouBikeEnabled && stateSnapshot.youBikeStations.isNotEmpty()) {
-                withContext(Dispatchers.Default) {
-                    BusMarkerBitmaps.collectMissingYouBikeBitmaps(
-                        context = context,
-                        stations = stateSnapshot.youBikeStations,
-                        selectedStationNo = stateSnapshot.selectedYouBikeStation?.stationNo,
-                        isDarkTheme = stateSnapshot.isDarkTheme,
-                        registeredIds = registeredYouBikeSprites,
-                    )
+        launch {
+            viewModel.stopsGeoJsonFlow.collect { json ->
+                mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_ROUTE_STOPS)
+                    ?.setGeoJson(json)
+            }
+        }
+        launch {
+            viewModel.youBikeGeoJsonFlow.collectLatest { json ->
+                val style = mapLibreMap?.style ?: return@collectLatest
+                val stateSnapshot = viewModel.uiState.value
+                val missing =
+                    if (stateSnapshot.isYouBikeEnabled && stateSnapshot.youBikeStations.isNotEmpty()) {
+                        withContext(Dispatchers.Default) {
+                            BusMarkerBitmaps.collectMissingYouBikeBitmaps(
+                                context = context,
+                                stations = stateSnapshot.youBikeStations,
+                                selectedStationNo = stateSnapshot.selectedYouBikeStation?.stationNo,
+                                isDarkTheme = stateSnapshot.isDarkTheme,
+                                registeredIds = registeredYouBikeSprites,
+                            )
+                        }
+                    } else {
+                        null
+                    }
+                if (!missing.isNullOrEmpty()) {
+                    style.addImages(missing)
                 }
-            } else {
-                null
+                style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_YOUBIKE)
+                    ?.setGeoJson(json)
             }
-            if (!missing.isNullOrEmpty()) {
-                style.addImages(missing)
-            }
-            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_YOUBIKE)?.setGeoJson(json)
         }
     }
 
@@ -750,6 +728,7 @@ fun BusMapScreen(
             onSelectPinnedBus = viewModel::selectPinnedBusFromTopBar,
             onUnpinBus = viewModel::togglePinBus,
             onClearAllPinned = viewModel::clearAllPinnedBuses,
+            errorMessage = uiState.errorMessage,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(top = statusBarTop + 62.dp, start = 12.dp, end = 12.dp),
@@ -757,15 +736,6 @@ fun BusMapScreen(
 
         if (uiState.isLoading && uiState.isBusEnabled) {
             MapLoadingOverlayCard(modifier = Modifier.align(Alignment.Center))
-        }
-
-        uiState.errorMessage?.let { errorMsg ->
-            MapErrorBanner(
-                errorMessage = errorMsg,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = statusBarTop + 68.dp, start = 16.dp, end = 16.dp),
-            )
         }
 
         // Unified Bottom Drawer driven by MapSelectionState

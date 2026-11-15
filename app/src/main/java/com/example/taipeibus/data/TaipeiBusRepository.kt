@@ -8,11 +8,13 @@ import com.example.taipeibus.data.util.nextIntSafe
 import com.example.taipeibus.data.util.nextStringSafe
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -78,6 +80,10 @@ class TaipeiBusRepository(context: Context) {
         val buses: List<BusInfo>,
     )
 
+    fun close() {
+        repoScope.cancel()
+    }
+
     fun warmUpStaticIndexesAsync() {
         val unusedStops = ensureStopsDeferred()
         val unusedShapes = ensureShapesDeferred()
@@ -89,12 +95,7 @@ class TaipeiBusRepository(context: Context) {
             val cached = uniqueStopsList
             if (cached.isNotEmpty()) return@withContext cached
             ensureRoutesLoaded()
-            val stopsByRoute = try {
-                ensureStopsDeferred().await()
-            } catch (_: Exception) {
-                synchronized(this@TaipeiBusRepository) { stopsDeferred = null }
-                ensureStopsDeferred().await()
-            }
+            val stopsByRoute = awaitStopsIndex()
             buildAndCacheStopCatalog(stopsByRoute)
         }
 
@@ -179,6 +180,28 @@ class TaipeiBusRepository(context: Context) {
             val created = repoScope.async { loadShapesIndex() }
             shapesDeferred = created
             return created
+        }
+    }
+
+    private suspend fun awaitStopsIndex(): Map<Int, List<BusStop>> {
+        return try {
+            ensureStopsDeferred().await()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            synchronized(this) { stopsDeferred = null }
+            ensureStopsDeferred().await()
+        }
+    }
+
+    private suspend fun awaitShapesIndex(): ShapeIndex {
+        return try {
+            ensureShapesDeferred().await()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            synchronized(this) { shapesDeferred = null }
+            ensureShapesDeferred().await()
         }
     }
 
@@ -386,18 +409,8 @@ class TaipeiBusRepository(context: Context) {
         val byId = routesById.orEmpty()
         val byPath = routesByPathAttr.orEmpty()
 
-        val stopsByRoute = try {
-            ensureStopsDeferred().await()
-        } catch (_: Exception) {
-            synchronized(this@TaipeiBusRepository) { stopsDeferred = null }
-            ensureStopsDeferred().await()
-        }
-        val shapeIndex = try {
-            ensureShapesDeferred().await()
-        } catch (_: Exception) {
-            synchronized(this@TaipeiBusRepository) { shapesDeferred = null }
-            ensureShapesDeferred().await()
-        }
+        val stopsByRoute = awaitStopsIndex()
+        val shapeIndex = awaitShapesIndex()
 
         var targetStop: BusStop? = null
         for (routeStops in stopsByRoute.values) {
@@ -751,18 +764,8 @@ class TaipeiBusRepository(context: Context) {
         pathAttrId: Int?,
         goBack: String,
     ): ResolvedDirectionalOverlayData {
-        val stopsByRoute = try {
-            ensureStopsDeferred().await()
-        } catch (_: Exception) {
-            synchronized(this@TaipeiBusRepository) { stopsDeferred = null }
-            ensureStopsDeferred().await()
-        }
-        val shapeIndex = try {
-            ensureShapesDeferred().await()
-        } catch (_: Exception) {
-            synchronized(this@TaipeiBusRepository) { shapesDeferred = null }
-            ensureShapesDeferred().await()
-        }
+        val stopsByRoute = awaitStopsIndex()
+        val shapeIndex = awaitShapesIndex()
 
         val allRouteStops = when {
             mainRouteId != null && !stopsByRoute[mainRouteId].isNullOrEmpty() ->
@@ -1087,6 +1090,8 @@ class TaipeiBusRepository(context: Context) {
         )
         return try {
             parser(initialFile)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             initialFile.delete()
             val freshFile = fetchOrUseCachedGz(
@@ -1096,6 +1101,8 @@ class TaipeiBusRepository(context: Context) {
             )
             try {
                 parser(freshFile)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (retryEx: Exception) {
                 freshFile.delete()
                 throw retryEx
@@ -1152,6 +1159,9 @@ class TaipeiBusRepository(context: Context) {
                 tmp.delete()
             }
             return target
+        } catch (ce: CancellationException) {
+            tmp.delete()
+            throw ce
         } catch (e: Exception) {
             tmp.delete()
             if (!forceNetwork && target.exists() && target.length() > 128) return target

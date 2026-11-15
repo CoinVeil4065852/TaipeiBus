@@ -33,8 +33,8 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
             }
 
-            LaunchedEffect(isDarkTheme) {
-                busMapViewModel.syncResolvedDarkTheme(isDarkTheme)
+            LaunchedEffect(systemDark) {
+                busMapViewModel.updateSystemDarkMode(systemDark)
             }
 
             DisposableEffect(isDarkTheme) {

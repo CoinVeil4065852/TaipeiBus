@@ -92,9 +92,12 @@ fun BaseMapBottomDrawer(
     val windowHeightDp = with(density) { windowHeightPx.toDp() }
 
     val collapsedHeightPx = 0f
-    val fourStopsHeightPx = with(density) { fourStopsSectionHeight.toPx() }
-    val expandedSectionHeightDp = (windowHeightDp * 0.88f - headerFixedReserveHeight)
-        .coerceAtLeast(fourStopsSectionHeight + 96.dp)
+    val maxAvailableSectionDp =
+        (windowHeightDp * 0.88f - headerFixedReserveHeight).coerceAtLeast(96.dp)
+    val effectiveFourStopsDp =
+        fourStopsSectionHeight.coerceAtMost((maxAvailableSectionDp * 0.65f).coerceAtLeast(72.dp))
+    val fourStopsHeightPx = with(density) { effectiveFourStopsDp.toPx() }
+    val expandedSectionHeightDp = maxAvailableSectionDp.coerceAtLeast(effectiveFourStopsDp + 32.dp)
     val expandedHeightPx = with(density) { expandedSectionHeightDp.toPx() }
         .coerceAtLeast(fourStopsHeightPx + 1f)
 

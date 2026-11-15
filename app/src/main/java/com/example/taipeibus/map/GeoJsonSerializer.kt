@@ -1,13 +1,11 @@
 package com.example.taipeibus.map
 
-import android.content.Context
 import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusStop
 import com.example.taipeibus.data.SelectedStopGroupOverlay
 import com.example.taipeibus.data.StopEtaInfo
 import com.example.taipeibus.data.TaggedRoutePolyline
 import com.example.taipeibus.data.YouBikeStation
-import com.example.taipeibus.ui.util.shortMapLabel
 import org.maplibre.geojson.Point
 import kotlin.math.roundToLong
 
@@ -247,7 +245,7 @@ object GeoJsonSerializer {
             val isPinnedBus = pinnedBusIds.contains(bus.busId)
             val isPinnedLine = pinnedLineKeys.contains(bus.lineKey)
             val isSameLine = selectedLineKey != null && bus.lineKey == selectedLineKey
-            if (onlySelectedLine && !isSelected && !isSameLine && !isPinnedLine) {
+            if (onlySelectedLine && !isSelected && !isSameLine && !isPinnedBus && !isPinnedLine) {
                 continue
             }
             val pose = poses[bus.busId]
@@ -428,7 +426,7 @@ object GeoJsonSerializer {
         stops: List<BusStop>,
         etas: Map<Int, StopEtaInfo>,
         selectedStopId: Int?,
-        context: Context? = null,
+        shortEtaLabelProvider: (StopEtaInfo) -> String = { "" },
     ): String {
         if (stops.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON
         val sb = StringBuilder(stops.size * 140 + 64)
@@ -436,7 +434,7 @@ object GeoJsonSerializer {
         for (i in stops.indices) {
             val stop = stops[i]
             val eta = etas[stop.id]
-            val shortMapEta = eta?.shortMapLabel(context).orEmpty()
+            val shortMapEta = eta?.let(shortEtaLabelProvider).orEmpty()
             val isSelected = if (stop.id == selectedStopId) 1 else 0
             val iconId = if (isSelected == 1) {
                 BusMarkerBitmaps.IMAGE_STATION_SELECTED
