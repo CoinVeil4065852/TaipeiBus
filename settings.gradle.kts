@@ -23,5 +23,8 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "TaipeiBus"
-include(":app", ":shared", ":backend")
+if (file("app/build.gradle.kts").exists()) {
+    include(":app")
+}
+include(":shared", ":backend")
  
