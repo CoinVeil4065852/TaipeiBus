@@ -38,10 +38,13 @@ interface BusUpstreamSource {
     suspend fun fetchRoutes(): RouteCatalogData
     suspend fun fetchStops(): Map<Int, List<RawBusStop>>
     suspend fun fetchShapes(): List<RawBusShape>
-    suspend fun fetchLiveBuses(routeCatalog: RouteCatalogData): LiveBusBatch
-    suspend fun fetchEstimates(): Map<Int, List<EstimateRecord>>
+    /** Returns null when upstream responds 304 Not Modified. */
+    suspend fun fetchLiveBuses(routeCatalog: RouteCatalogData): LiveBusBatch?
+    /** Returns null when upstream responds 304 Not Modified. */
+    suspend fun fetchEstimates(): Map<Int, List<EstimateRecord>>?
 }
 
 interface YouBikeUpstreamSource {
-    suspend fun fetchStations(): Map<String, YouBikeRecord>
+    /** Returns null when upstream responds 304 Not Modified. */
+    suspend fun fetchStations(): Map<String, YouBikeRecord>?
 }

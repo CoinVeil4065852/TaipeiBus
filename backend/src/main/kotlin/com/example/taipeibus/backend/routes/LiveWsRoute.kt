@@ -62,7 +62,10 @@ fun Route.liveWsRoute(
                 if (subscribe != null) {
                     val needsEta = subscribe.watch_stop_ids.isNotEmpty()
                     val needsYouBike = subscribe.enable_youbike
-                    lease.updateInterest(needsEta = needsEta, needsYouBike = needsYouBike)
+                    lease.updateInterest(
+                        needsEta = needsEta,
+                        needsYouBike = needsYouBike,
+                    )
 
                     // Ensure we have initial bus data before sending the very first snapshot
                     val shouldWakeBuses = subscribe.enable_buses ||
@@ -94,6 +97,12 @@ fun Route.liveWsRoute(
                         includeEta = filter?.watch_stop_ids?.isNotEmpty() == true,
                         includeYouBike = filter?.enable_youbike == true,
                     )
+                    sessionMutex.withLock {
+                        val forcedMsg = session.computeNextMessage(liveStore.current)
+                        if (forcedMsg != null) {
+                            send(Frame.Binary(fin = true, data = ServerMessage.ADAPTER.encode(forcedMsg)))
+                        }
+                    }
                 }
             }
         } catch (ce: CancellationException) {

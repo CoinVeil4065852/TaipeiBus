@@ -65,9 +65,6 @@ fun SettingsScreen(
     is3dBuildingsEnabled: Boolean,
     building3dOpacityPercent: Int,
     building3dHeightScalePercent: Int,
-    busUpdateIntervalSeconds: Int,
-    etaUpdateIntervalSeconds: Int,
-    youBikeUpdateIntervalSeconds: Int,
     userLocationUpdateIntervalSeconds: Int,
     tileStatus: TileBundleStatus?,
     tileUpdateProgress: TileUpdateProgressState,
@@ -78,9 +75,6 @@ fun SettingsScreen(
     onToggle3dBuildings: (Boolean) -> Unit,
     onSelectBuildingOpacityPercent: (Int) -> Unit,
     onSelectBuildingHeightScalePercent: (Int) -> Unit,
-    onSelectBusIntervalSeconds: (Int) -> Unit,
-    onSelectEtaIntervalSeconds: (Int) -> Unit,
-    onSelectYouBikeIntervalSeconds: (Int) -> Unit,
     onSelectUserLocationIntervalSeconds: (Int) -> Unit,
     onStartManualTileUpdate: () -> Unit,
     onCancelTileUpdate: () -> Unit,
@@ -465,7 +459,8 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 4: Decoupled Individual Location & Data Update Frequencies
+            // Section 4: On-Device User GPS Location Update Frequency
+            // (Live bus, ETA, and YouBike updates are pushed immediately by the server)
             Card(
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(
@@ -504,53 +499,28 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    IntervalSelectorSection(
-                        title = stringResource(R.string.settings_interval_bus_title),
-                        subtitle = stringResource(R.string.settings_interval_bus_subtitle),
-                        optionsSeconds = AppSettings.AVAILABLE_BUS_INTERVALS_SEC,
-                        selectedSeconds = busUpdateIntervalSeconds,
-                        defaultSeconds = AppSettings.DEFAULT_BUS_UPDATE_INTERVAL_SEC,
-                        onSelectSeconds = onSelectBusIntervalSeconds,
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    IntervalSelectorSection(
-                        title = stringResource(R.string.settings_interval_eta_title),
-                        subtitle = stringResource(R.string.settings_interval_eta_subtitle),
-                        optionsSeconds = AppSettings.AVAILABLE_ETA_INTERVALS_SEC,
-                        selectedSeconds = etaUpdateIntervalSeconds,
-                        defaultSeconds = AppSettings.DEFAULT_ETA_UPDATE_INTERVAL_SEC,
-                        onSelectSeconds = onSelectEtaIntervalSeconds,
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    IntervalSelectorSection(
-                        title = stringResource(R.string.settings_interval_youbike_title),
-                        subtitle = stringResource(R.string.settings_interval_youbike_subtitle),
-                        optionsSeconds = AppSettings.AVAILABLE_YOUBIKE_INTERVALS_SEC,
-                        selectedSeconds = youBikeUpdateIntervalSeconds,
-                        defaultSeconds = AppSettings.DEFAULT_YOUBIKE_UPDATE_INTERVAL_SEC,
-                        onSelectSeconds = onSelectYouBikeIntervalSeconds,
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    IntervalSelectorSection(
-                        title = stringResource(R.string.settings_interval_location_title),
-                        subtitle = stringResource(R.string.settings_interval_location_subtitle),
-                        optionsSeconds = AppSettings.AVAILABLE_USER_LOCATION_INTERVALS_SEC,
-                        selectedSeconds = userLocationUpdateIntervalSeconds,
-                        defaultSeconds = AppSettings.DEFAULT_USER_LOCATION_INTERVAL_SEC,
-                        onSelectSeconds = onSelectUserLocationIntervalSeconds,
-                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AppSettings.AVAILABLE_USER_LOCATION_INTERVALS_SEC.forEach { sec ->
+                            val selected = userLocationUpdateIntervalSeconds == sec
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectUserLocationIntervalSeconds(sec) },
+                                label = {
+                                    Text(
+                                        text = if (sec == AppSettings.DEFAULT_USER_LOCATION_INTERVAL_SEC) {
+                                            stringResource(R.string.settings_interval_option_default, sec)
+                                        } else {
+                                            stringResource(R.string.settings_interval_option, sec)
+                                        },
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -759,53 +729,5 @@ fun SettingsScreen(
         AttributionAndLicensesDialog(
             onDismiss = { showAttributionDialog = false },
         )
-    }
-}
-
-@Composable
-private fun IntervalSelectorSection(
-    title: String,
-    subtitle: String,
-    optionsSeconds: List<Int>,
-    selectedSeconds: Int,
-    defaultSeconds: Int,
-    onSelectSeconds: (Int) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            optionsSeconds.forEach { sec ->
-                val selected = selectedSeconds == sec
-                FilterChip(
-                    selected = selected,
-                    onClick = { onSelectSeconds(sec) },
-                    label = {
-                        Text(
-                            text = if (sec == defaultSeconds) {
-                                stringResource(R.string.settings_interval_option_default, sec)
-                            } else {
-                                stringResource(R.string.settings_interval_option, sec)
-                            },
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        )
-                    },
-                )
-            }
-        }
     }
 }

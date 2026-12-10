@@ -44,10 +44,13 @@ private val appLogger = LoggerFactory.getLogger("TaipeiBusBackend")
 data class BackendConfig(
     val port: Int = System.getenv("PORT")?.toIntOrNull() ?: 8080,
     val host: String = System.getenv("HOST") ?: "0.0.0.0",
-    val busPollIntervalMs: Long = System.getenv("BUS_POLL_MS")?.toLongOrNull() ?: 6_000L,
-    val etaPollIntervalMs: Long = System.getenv("ETA_POLL_MS")?.toLongOrNull() ?: 12_000L,
-    val youBikePollIntervalMs: Long = System.getenv("YOUBIKE_POLL_MS")?.toLongOrNull() ?: 30_000L,
-    val idleGraceMs: Long = System.getenv("IDLE_GRACE_MS")?.toLongOrNull() ?: 60_000L,
+    val busPollIntervalMs: Long = (System.getenv("BUS_POLL_MS")?.toLongOrNull() ?: PollerConfig.DEFAULT_BUS_POLL_MS)
+        .coerceAtLeast(PollerConfig.MIN_SAFE_BUS_POLL_MS),
+    val etaPollIntervalMs: Long = (System.getenv("ETA_POLL_MS")?.toLongOrNull() ?: PollerConfig.DEFAULT_ETA_POLL_MS)
+        .coerceAtLeast(PollerConfig.MIN_SAFE_ETA_POLL_MS),
+    val youBikePollIntervalMs: Long = (System.getenv("YOUBIKE_POLL_MS")?.toLongOrNull() ?: PollerConfig.DEFAULT_YOUBIKE_POLL_MS)
+        .coerceAtLeast(PollerConfig.MIN_SAFE_YOUBIKE_POLL_MS),
+    val idleGraceMs: Long = System.getenv("IDLE_GRACE_MS")?.toLongOrNull() ?: PollerConfig.DEFAULT_IDLE_GRACE_MS,
     val staticTtlMs: Long = System.getenv("STATIC_TTL_MS")?.toLongOrNull() ?: StaticDataStore.DEFAULT_TTL_MS,
     val apiKey: String? = System.getenv("API_KEY")?.takeIf { it.isNotBlank() },
     val rateLimitPerMinute: Int = System.getenv("RATE_LIMIT_PER_MIN")?.toIntOrNull() ?: 240,

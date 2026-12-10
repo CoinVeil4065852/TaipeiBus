@@ -26,6 +26,14 @@ message SubscribeFilter {
   bool include_all_buses = 9;
   // Optional preferred route ID for disambiguating ETA stop queries.
   int32 watch_eta_route_id = 10;
+  // Former client-requested polling interval fields (now server-controlled with immediate push).
+  reserved 11, 12, 13;
+  reserved "bus_interval_sec", "eta_interval_sec", "youbike_interval_sec";
+  // When true, client has cached YouBikeStaticCatalog locally and requests slim availability frames.
+  bool slim_youbike = 14;
+  // When true, client retains out-of-viewport items in a local spatial cache;
+  // server only emits removals for items that are truly offline/deleted.
+  bool retain_viewport_cache = 15;
 }
 
 message ClientMessage {
@@ -53,6 +61,13 @@ message BusRecord {
   int64 data_time_epoch_ms = 13;
 }
 
+message RouteActiveCount {
+  int32 main_route_id = 1;
+  uint32 go_count = 2;
+  uint32 back_count = 3;
+  uint32 other_count = 4;
+}
+
 message YouBikeRecord {
   string station_no = 1;
   // 0 = "00" (Taipei), 5 = "05" (New Taipei).
@@ -72,6 +87,17 @@ message YouBikeRecord {
   string updated_at = 15;
 }
 
+message YouBikeAvailabilityRecord {
+  string station_no = 1;
+  uint32 status = 2;
+  uint32 available_bikes = 3;
+  uint32 ordinary_bikes = 4;
+  uint32 electric_bikes = 5;
+  uint32 empty_spaces = 6;
+  uint32 forbidden_spaces = 7;
+  string updated_at = 8;
+}
+
 message EstimateRecord {
   int32 stop_id = 1;
   int32 route_id = 2;
@@ -88,6 +114,8 @@ message LiveSnapshot {
   repeated BusRecord buses = 5;
   repeated YouBikeRecord youbike_stations = 6;
   repeated EstimateRecord estimates = 7;
+  repeated RouteActiveCount route_active_counts = 8;
+  repeated YouBikeAvailabilityRecord youbike_availability = 9;
 }
 
 message LiveDelta {
@@ -102,6 +130,8 @@ message LiveDelta {
   repeated string youbike_removals = 9;
   repeated EstimateRecord estimate_upserts = 10;
   repeated int32 estimate_removals = 11;
+  repeated RouteActiveCount route_active_counts = 12;
+  repeated YouBikeAvailabilityRecord youbike_availability_upserts = 13;
 }
 
 message ServerMessage {

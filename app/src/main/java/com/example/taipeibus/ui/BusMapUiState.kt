@@ -5,6 +5,7 @@ import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.BusSearchResults
 import com.example.taipeibus.data.BusStopSearchResult
+import com.example.taipeibus.data.RouteActiveCountInfo
 import com.example.taipeibus.data.SearchFilterTab
 import com.example.taipeibus.data.SelectedBusRouteOverlay
 import com.example.taipeibus.data.SelectedStopGroupOverlay
@@ -90,6 +91,8 @@ data class BusMapUiState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val buses: List<BusInfo> = emptyList(),
     val busesById: Map<String, BusInfo> = emptyMap(),
+    val totalActiveBuses: Int = 0,
+    val routeActiveCounts: Map<Int, RouteActiveCountInfo> = emptyMap(),
     val allRoutes: List<BusRouteMeta> = emptyList(),
     val allStops: List<BusStopSearchResult> = emptyList(),
     // Search overlay state
@@ -98,6 +101,7 @@ data class BusMapUiState(
     val searchQuery: String = "",
     val searchFilterTab: SearchFilterTab = SearchFilterTab.ALL,
     val searchResults: BusSearchResults = BusSearchResults(),
+    val isSearchLoadingRemote: Boolean = false,
     // Unified bottom drawer selection state
     val selection: MapSelectionState = MapSelectionState.None,
     val hasSelectionBackStack: Boolean = false,
@@ -126,11 +130,8 @@ data class BusMapUiState(
     val isYouBikeEnabled: Boolean = true,
     val youBikeStations: List<YouBikeStation> = emptyList(),
     val youBikeStationCount: Int = 0,
-    // Settings & manual tile updates (4 decoupled intervals)
+    // Settings & manual tile updates
     val isSettingsOpen: Boolean = false,
-    val busUpdateIntervalSeconds: Int = AppSettings.DEFAULT_BUS_UPDATE_INTERVAL_SEC,
-    val etaUpdateIntervalSeconds: Int = AppSettings.DEFAULT_ETA_UPDATE_INTERVAL_SEC,
-    val youBikeUpdateIntervalSeconds: Int = AppSettings.DEFAULT_YOUBIKE_UPDATE_INTERVAL_SEC,
     val userLocationUpdateIntervalSeconds: Int = AppSettings.DEFAULT_USER_LOCATION_INTERVAL_SEC,
     val tileBundleStatus: TileBundleStatus? = null,
     val tileUpdateProgress: TileUpdateProgressState = TileUpdateProgressState(),
@@ -187,7 +188,9 @@ data class BusMapUiState(
         LazyThreadSafetyMode.PUBLICATION
     ) {
         val stopLineKeys = activeStopLineKeys
-        if (stopLineKeys.isEmpty() || buses.isEmpty()) return@lazy emptyMap()
+        if (stopLineKeys.isEmpty() || (buses.isEmpty() && routeActiveCounts.isEmpty())) {
+            return@lazy emptyMap()
+        }
         val counts = HashMap<Pair<String, String>, Int>(stopLineKeys.size * 2 + 1)
         for (i in buses.indices) {
             val bus = buses[i]
@@ -196,17 +199,42 @@ data class BusMapUiState(
                 counts[key] = (counts[key] ?: 0) + 1
             }
         }
+        if (routeActiveCounts.isNotEmpty()) {
+            for (lineKey in stopLineKeys) {
+                val routeId = lineKey.toIntOrNull() ?: continue
+                val rc = routeActiveCounts[routeId] ?: continue
+                if (rc.goCount > 0) {
+                    val goKey = lineKey to "0"
+                    counts[goKey] = maxOf(counts[goKey] ?: 0, rc.goCount)
+                }
+                if (rc.backCount > 0) {
+                    val backKey = lineKey to "1"
+                    counts[backKey] = maxOf(counts[backKey] ?: 0, rc.backCount)
+                }
+            }
+        }
         counts
     }
 
     val totalServingActiveBusCount: Int by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val stopLineKeys = activeStopLineKeys
-        if (stopLineKeys.isEmpty() || buses.isEmpty()) return@lazy 0
-        var count = 0
-        for (i in buses.indices) {
-            if (stopLineKeys.contains(buses[i].lineKey)) count++
+        if (stopLineKeys.isEmpty() || (buses.isEmpty() && routeActiveCounts.isEmpty())) {
+            return@lazy 0
         }
-        count
+        val localByLineKey = HashMap<String, Int>(stopLineKeys.size * 4 / 3 + 1)
+        for (i in buses.indices) {
+            val lineKey = buses[i].lineKey
+            if (stopLineKeys.contains(lineKey)) {
+                localByLineKey[lineKey] = (localByLineKey[lineKey] ?: 0) + 1
+            }
+        }
+        var total = 0
+        for (lineKey in stopLineKeys) {
+            val localCount = localByLineKey[lineKey] ?: 0
+            val cityCount = lineKey.toIntOrNull()?.let { routeActiveCounts[it]?.totalCount } ?: 0
+            total += maxOf(localCount, cityCount)
+        }
+        total
     }
 
     val isRouteDrawerOpen: Boolean

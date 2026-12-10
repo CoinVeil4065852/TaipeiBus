@@ -18,20 +18,33 @@ class YouBikeUpstreamClient(
     private val url: String = DEFAULT_YOUBIKE_URL,
 ) : YouBikeUpstreamSource {
 
-    override suspend fun fetchStations(): Map<String, YouBikeRecord> = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
+    @Volatile
+    private var cachedEtag: String? = null
+
+    @Volatile
+    private var cachedLastModified: String? = null
+
+    override suspend fun fetchStations(): Map<String, YouBikeRecord>? = withContext(Dispatchers.IO) {
+        val reqBuilder = Request.Builder()
             .url(url)
             .header("User-Agent", "TaipeiBusBackend/1.0 (+https://github.com/CoinVeil4065852/TaipeiBus)")
             .cacheControl(CacheControl.FORCE_NETWORK)
-            .build()
+        cachedEtag?.let { reqBuilder.header("If-None-Match", it) }
+        cachedLastModified?.let { reqBuilder.header("If-Modified-Since", it) }
 
-        httpClient.newCall(request).execute().use { response ->
+        httpClient.newCall(reqBuilder.build()).execute().use { response ->
+            if (response.code == 304) {
+                return@withContext null
+            }
             if (!response.isSuccessful) {
                 throw IllegalStateException("YouBike upstream HTTP ${response.code}")
             }
-            JsonReader(InputStreamReader(response.body.byteStream(), StandardCharsets.UTF_8)).use { reader ->
+            val parsed = JsonReader(InputStreamReader(response.body.byteStream(), StandardCharsets.UTF_8)).use { reader ->
                 parseStationsFromReader(reader)
             }
+            response.header("ETag")?.takeIf { it.isNotBlank() }?.let { cachedEtag = it }
+            response.header("Last-Modified")?.takeIf { it.isNotBlank() }?.let { cachedLastModified = it }
+            parsed
         }
     }
 

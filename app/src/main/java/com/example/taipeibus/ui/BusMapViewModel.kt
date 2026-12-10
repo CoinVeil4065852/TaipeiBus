@@ -1,6 +1,7 @@
 package com.example.taipeibus.ui
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.taipeibus.R
@@ -15,6 +16,7 @@ import com.example.taipeibus.data.LiveStreamClient
 import com.example.taipeibus.data.LiveStreamEvent
 import com.example.taipeibus.data.MetroGeoJsonBundle
 import com.example.taipeibus.data.MetroRepository
+import com.example.taipeibus.data.RouteActiveCountInfo
 import com.example.taipeibus.data.SearchFilterTab
 import com.example.taipeibus.data.SelectedBusRouteOverlay
 import com.example.taipeibus.data.SelectedStopGroupOverlay
@@ -37,7 +39,6 @@ import com.example.taipeibus.proto.v1.SubscribeFilter
 import com.example.taipeibus.ui.util.shortMapLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -47,7 +48,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -57,6 +57,13 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+
+data class YouBikeRenderPayload(
+    val geoJson: String = EMPTY_FEATURE_COLLECTION_JSON,
+    val renderedStations: List<YouBikeStation> = emptyList(),
+    val selectedStationNo: String? = null,
+    val isDarkTheme: Boolean = false,
+)
 
 class BusMapViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -72,6 +79,12 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
 
+    private val youBikeGeoJsonRebuildRequests = MutableSharedFlow<Unit>(
+        replay = 1,
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
     private val poseInterpolator = BusPoseInterpolator(
         scope = viewModelScope,
         onRebuildRequested = ::requestBusesGeoJsonRebuild,
@@ -82,9 +95,6 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(
         BusMapUiState(
             lastUpdatedText = appContext.getString(R.string.loading_short),
-            busUpdateIntervalSeconds = settingsRepository.settings.value.busUpdateIntervalSeconds,
-            etaUpdateIntervalSeconds = settingsRepository.settings.value.etaUpdateIntervalSeconds,
-            youBikeUpdateIntervalSeconds = settingsRepository.settings.value.youBikeUpdateIntervalSeconds,
             userLocationUpdateIntervalSeconds = settingsRepository.settings.value.userLocationUpdateIntervalSeconds,
             themeMode = settingsRepository.settings.value.themeMode,
             isBusEnabled = settingsRepository.settings.value.isBusEnabled,
@@ -109,12 +119,16 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     val userLocationFlow: StateFlow<UserLocationState?> = _userLocationFlow.asStateFlow()
 
     private val isAppInForeground = MutableStateFlow(true)
+    private val youBikeCatalogReadyFlow = MutableStateFlow(false)
 
     @Volatile
     private var cameraViewport = CameraViewport()
 
     @Volatile
     private var lastBuiltViewport: CameraViewport? = null
+
+    @Volatile
+    private var lastBuiltYouBikeViewport: CameraViewport? = null
 
     @Volatile
     private var viewedRouteStop: BusStop? = null
@@ -143,12 +157,15 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     private val _oppositeStopsGeoJsonFlow = MutableStateFlow(EMPTY_FEATURE_COLLECTION_JSON)
     val oppositeStopsGeoJsonFlow: StateFlow<String> = _oppositeStopsGeoJsonFlow.asStateFlow()
 
-    private val _youBikeGeoJsonFlow = MutableStateFlow(EMPTY_FEATURE_COLLECTION_JSON)
-    val youBikeGeoJsonFlow: StateFlow<String> = _youBikeGeoJsonFlow.asStateFlow()
+    private val _youBikeRenderFlow = MutableStateFlow(YouBikeRenderPayload())
+    val youBikeRenderFlow: StateFlow<YouBikeRenderPayload> = _youBikeRenderFlow.asStateFlow()
 
     private val _youBikeStationsByNo = MutableStateFlow<Map<String, YouBikeStation>>(emptyMap())
 
     private val viewportFilterSignals = MutableStateFlow(0L)
+
+    @Volatile
+    private var lastViewportFilterSignalMs: Long = 0L
 
     @Volatile
     private var lastSentPaddedBBox: BBox? = null
@@ -156,10 +173,34 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile
     private var lastSentFilterZoom: Double? = null
 
+    @Volatile
+    private var lastUnknownYouBikeResyncMs: Long = 0L
+
+    @Volatile
+    private var lastPersistElapsedMs: Long = 0L
+
+    @Volatile
+    private var dirtyPersistBuses: Boolean = false
+
+    @Volatile
+    private var dirtyPersistYouBike: Boolean = false
+
+    @Volatile
+    private var dirtyPersistCounts: Boolean = false
+
+    @Volatile
+    private var cachedRemoteSearchKey: Pair<String, SearchFilterTab>? = null
+
+    @Volatile
+    private var cachedRemoteBuses: List<BusInfo> = emptyList()
+
     private var systemDarkMode: Boolean? = null
     private var selectionLoadJob: Job? = null
     private var tileUpdateJob: Job? = null
     private var searchComputeJob: Job? = null
+    private var remoteSearchJob: Job? = null
+    private var pendingViewportFilterJob: Job? = null
+    private var persistJob: Job? = null
 
     init {
         prepareOfflineMapStyle()
@@ -172,7 +213,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         observePinnedRoutesLineGeoJson()
         observeStopsGeoJson()
         observeYouBikeGeoJson()
-        loadInitialRouteCatalog()
+        hydrateOfflineCachesAndSync()
         restorePersistedPinnedLineOverlays()
     }
 
@@ -297,11 +338,11 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
                 else -> null
             }
-            val sameLineCount = if (activeLineKey != null) {
-                state.buses.count { it.lineKey == activeLineKey }
-            } else {
-                0
-            }
+            val sameLineCount = resolveSameLineBusCount(
+                lineKey = activeLineKey,
+                buses = state.buses,
+                routeActiveCounts = state.routeActiveCounts,
+            )
             state.copy(
                 selection = entry.selection,
                 hasSelectionBackStack = selectionBackStack.isNotEmpty(),
@@ -322,6 +363,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         isAppInForeground.value = inForeground
         if (!inForeground) {
             poseInterpolator.cancelAnimation()
+            persistDirtyLiveSnapshotAsync(force = true)
         }
     }
 
@@ -347,13 +389,41 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         if (built == null || !nextViewport.isCoveredBy(built)) {
             requestBusesGeoJsonRebuild()
         }
+        if (_uiState.value.isYouBikeEnabled) {
+            val ybBuilt = lastBuiltYouBikeViewport
+            if (ybBuilt == null || !nextViewport.isYouBikeCoveredBy(ybBuilt)) {
+                requestYouBikeGeoJsonRebuild()
+            }
+        }
         if (ViewportFilterHelper.needsFilterUpdateForViewport(
                 viewport = nextViewport,
                 lastSentPaddedBBox = lastSentPaddedBBox,
                 lastSentZoom = lastSentFilterZoom,
             )
         ) {
+            scheduleViewportFilterUpdate()
+        }
+    }
+
+    /**
+     * Leading + trailing 80ms throttle for WebSocket viewport filter updates.
+     * Fires immediately (0ms) when panning crosses the 35% inner prefetch margin of the 3.0x bbox,
+     * and coalesces rapid fling frames with an 80ms trailing flush.
+     */
+    private fun scheduleViewportFilterUpdate() {
+        val now = SystemClock.elapsedRealtime()
+        val elapsed = now - lastViewportFilterSignalMs
+        if (elapsed >= VIEWPORT_FILTER_THROTTLE_MS) {
+            pendingViewportFilterJob?.cancel()
+            lastViewportFilterSignalMs = now
             viewportFilterSignals.update { it + 1L }
+        } else if (pendingViewportFilterJob?.isActive != true) {
+            val waitMs = (VIEWPORT_FILTER_THROTTLE_MS - elapsed).coerceAtLeast(16L)
+            pendingViewportFilterJob = viewModelScope.launch {
+                delay(waitMs)
+                lastViewportFilterSignalMs = SystemClock.elapsedRealtime()
+                viewportFilterSignals.update { it + 1L }
+            }
         }
     }
 
@@ -394,35 +464,123 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         return overlay.copy(initialScrollStopId = nearestId)
     }
 
-    private fun loadInitialRouteCatalog() {
+    private fun resolveSameLineBusCount(
+        lineKey: String?,
+        buses: List<BusInfo>,
+        routeActiveCounts: Map<Int, RouteActiveCountInfo>,
+    ): Int {
+        if (lineKey == null) return 0
+        var localCount = 0
+        for (i in buses.indices) {
+            if (buses[i].lineKey == lineKey) localCount++
+        }
+        val cityCount = lineKey.toIntOrNull()?.let { routeActiveCounts[it]?.totalCount } ?: 0
+        return maxOf(localCount, cityCount)
+    }
+
+    /**
+     * Cold-start instant offline hydration from local SQLite followed by parallel
+     * stale-while-revalidate background syncs for StaticBundle and YouBikeStaticCatalog.
+     */
+    private fun hydrateOfflineCachesAndSync() {
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                repository.ensureStaticBundleLoaded()
-            }.onSuccess {
-                val routes = repository.getCachedRoutes()
-                val stops = repository.getCachedStops()
-                val enriched = liveAccumulator.enrichBusesWithStaticRoutes(
-                    routesById = repository.getCachedRoutesById(),
-                    routesByPathAttr = repository.getCachedRoutesByPathAttr(),
-                )
+            // 1. Instant local disk hydration (zero network wait)
+            repository.hydrateStaticBundleFromDisk()
+            val cachedRoutes = repository.getCachedRoutes()
+            val cachedStops = repository.getCachedStops()
+            val cachedYouBike = repository.loadCachedYouBikeStations()
+            val cachedLive = repository.loadCachedLiveSnapshot()
+
+            if (cachedRoutes.isNotEmpty() || cachedStops.isNotEmpty()) {
                 _uiState.update { state ->
+                    state.copy(
+                        allRoutes = if (cachedRoutes.isNotEmpty()) cachedRoutes else state.allRoutes,
+                        allStops = if (cachedStops.isNotEmpty()) cachedStops else state.allStops,
+                    )
+                }
+            }
+
+            if (cachedYouBike.isNotEmpty()) {
+                youBikeCatalogReadyFlow.value = true
+            }
+
+            if (cachedLive.buses.isNotEmpty() ||
+                cachedYouBike.isNotEmpty() ||
+                cachedLive.routeActiveCounts.isNotEmpty()
+            ) {
+                val hydrated = liveAccumulator.hydrateFromCache(
+                    buses = cachedLive.buses,
+                    youBikeStations = cachedYouBike,
+                    routeActiveCounts = cachedLive.routeActiveCounts,
+                    busUpdateTime = cachedLive.busUpdateTime,
+                    totalActiveBuses = cachedLive.totalActiveBuses,
+                )
+                applyLiveStateToUi(hydrated, fromDiskCache = true)
+            }
+
+            // 2. Background stale-while-revalidate sync for StaticBundle
+            launch {
+                runCatching {
+                    repository.ensureStaticBundleLoaded()
+                }.onSuccess {
+                    val routes = repository.getCachedRoutes()
+                    val stops = repository.getCachedStops()
+                    val enriched = liveAccumulator.enrichBusesWithStaticRoutes(
+                        routesById = repository.getCachedRoutesById(),
+                        routesByPathAttr = repository.getCachedRoutesByPathAttr(),
+                    )
+                    _uiState.update { state ->
+                        if (enriched != null) {
+                            state.copy(
+                                allRoutes = routes,
+                                allStops = stops,
+                                buses = enriched.buses,
+                                busesById = enriched.busesById,
+                            )
+                        } else {
+                            state.copy(allRoutes = routes, allStops = stops)
+                        }
+                    }
                     if (enriched != null) {
-                        state.copy(
-                            allRoutes = routes,
-                            allStops = stops,
-                            buses = enriched.buses,
-                            busesById = enriched.busesById,
-                        )
-                    } else {
-                        state.copy(allRoutes = routes, allStops = stops)
+                        requestBusesGeoJsonRebuild()
+                    }
+                    if (_uiState.value.isSearchOpen) {
+                        recomputeSearchResults(triggerRemoteFetch = false)
                     }
                 }
-                if (enriched != null) {
-                    requestBusesGeoJsonRebuild()
+            }
+
+            // 3. Background stale-while-revalidate sync for full ~2,800-station YouBike catalog
+            launch {
+                syncYouBikeStaticCatalog(forceRefresh = false)
+            }
+        }
+    }
+
+    private suspend fun syncYouBikeStaticCatalog(forceRefresh: Boolean) {
+        val syncedStations = runCatching {
+            repository.ensureYouBikeStaticCatalogLoaded(forceRefresh = forceRefresh)
+        }.getOrDefault(emptyList())
+        if (syncedStations.isNotEmpty()) {
+            youBikeCatalogReadyFlow.value = true
+            val merged = liveAccumulator.mergeYouBikeCatalog(syncedStations)
+            if (merged.youBikeChanged) {
+                _youBikeStationsByNo.value = merged.youBikeByNo
+                _uiState.update { state ->
+                    val updatedSel = when (val sel = state.selection) {
+                        is MapSelectionState.YouBikeSelected -> {
+                            val refreshed = merged.youBikeByNo[sel.station.stationNo]
+                            if (refreshed != null) MapSelectionState.YouBikeSelected(refreshed) else sel
+                        }
+                        else -> sel
+                    }
+                    state.copy(
+                        youBikeStations = merged.youBikeStations,
+                        youBikeStationCount = merged.youBikeStations.size,
+                        selection = updatedSel,
+                    )
                 }
-                if (_uiState.value.isSearchOpen) {
-                    recomputeSearchResults()
-                }
+                requestYouBikeGeoJsonRebuild()
             }
         }
     }
@@ -651,17 +809,40 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 .distinctUntilChanged()
-                .collectLatest { key ->
-                    if (!key.enabled || key.stations.isEmpty()) {
-                        _youBikeGeoJsonFlow.value = EMPTY_FEATURE_COLLECTION_JSON
-                    } else {
-                        _youBikeGeoJsonFlow.value = GeoJsonSerializer.buildYouBikeGeoJsonString(
-                            stations = key.stations,
-                            selectedStationNo = key.selectedStationNo,
-                            isDarkTheme = key.isDarkTheme,
-                        )
-                    }
+                .collect {
+                    requestYouBikeGeoJsonRebuild()
                 }
+        }
+
+        viewModelScope.launch(Dispatchers.Default) {
+            youBikeGeoJsonRebuildRequests.collect {
+                val state = _uiState.value
+                if (!state.isYouBikeEnabled || state.youBikeStations.isEmpty()) {
+                    lastBuiltYouBikeViewport = null
+                    _youBikeRenderFlow.value = YouBikeRenderPayload(
+                        geoJson = EMPTY_FEATURE_COLLECTION_JSON,
+                        renderedStations = emptyList(),
+                        selectedStationNo = null,
+                        isDarkTheme = state.isDarkTheme,
+                    )
+                    return@collect
+                }
+                val activeViewport = cameraViewport
+                val selectedNo = state.selectedYouBikeStation?.stationNo
+                val (json, renderedStations) = GeoJsonSerializer.buildYouBikeGeoJsonForViewport(
+                    stations = state.youBikeStations,
+                    selectedStationNo = selectedNo,
+                    isDarkTheme = state.isDarkTheme,
+                    viewport = activeViewport,
+                )
+                lastBuiltYouBikeViewport = activeViewport
+                _youBikeRenderFlow.value = YouBikeRenderPayload(
+                    geoJson = json,
+                    renderedStations = renderedStations,
+                    selectedStationNo = selectedNo,
+                    isDarkTheme = state.isDarkTheme,
+                )
+            }
         }
     }
 
@@ -674,6 +855,10 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun requestBusesGeoJsonRebuild() {
         geoJsonRebuildRequests.tryEmit(Unit)
+    }
+
+    private fun requestYouBikeGeoJsonRebuild() {
+        youBikeGeoJsonRebuildRequests.tryEmit(Unit)
     }
 
     fun updateSystemDarkMode(isSystemDark: Boolean) {
@@ -737,9 +922,9 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         val pinnedBusIds: List<String>,
         val watchStopIds: List<Int>,
         val watchEtaRouteId: Int,
+        val slimYouBike: Boolean,
     )
 
-    @OptIn(FlowPreview::class)
     private fun observeSettingsAndLiveStream() {
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
@@ -749,9 +934,6 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                 val prevBusEnabled = _uiState.value.isBusEnabled
                 _uiState.update {
                     it.copy(
-                        busUpdateIntervalSeconds = settings.busUpdateIntervalSeconds,
-                        etaUpdateIntervalSeconds = settings.etaUpdateIntervalSeconds,
-                        youBikeUpdateIntervalSeconds = settings.youBikeUpdateIntervalSeconds,
                         userLocationUpdateIntervalSeconds = settings.userLocationUpdateIntervalSeconds,
                         themeMode = settings.themeMode,
                         isDarkTheme = effectiveDark,
@@ -803,59 +985,66 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        // Build & push SubscribeFilter on structural changes (immediate) or viewport pans/zooms (250ms debounce)
-        val structuralFlow = _uiState.map { state ->
-            val pinnedRouteIds = LinkedHashSet<Int>()
-            for (lineKey in state.pinnedLineKeys) {
-                lineKey.toIntOrNull()?.let { pinnedRouteIds.add(it) }
-            }
-            state.activeLineKey?.toIntOrNull()?.let { pinnedRouteIds.add(it) }
-            state.selectedRoute?.bus?.mainRouteId?.let { pinnedRouteIds.add(it) }
-            state.selectedBus?.mainRouteId?.let { pinnedRouteIds.add(it) }
-            for (lineKey in state.activeStopLineKeys) {
-                lineKey.toIntOrNull()?.let { pinnedRouteIds.add(it) }
-            }
-
-            val pinnedBusIds = LinkedHashSet<String>()
-            pinnedBusIds.addAll(state.pinnedBusIds)
-            state.selectedBus?.takeIf { !it.isInactiveRoutePlaceholder }?.busId?.let {
-                pinnedBusIds.add(it)
-            }
-            state.followingBusId?.let { pinnedBusIds.add(it) }
-
-            val watchStopIds = ArrayList<Int>()
-            var watchEtaRouteId = 0
-            val route = state.selectedRoute
-            val stopGroup = state.selectedStopGroup
-            if (route != null) {
-                for (st in route.stops) watchStopIds.add(st.id)
-                watchEtaRouteId = route.bus.mainRouteId ?: 0
-            } else if (stopGroup != null) {
-                val uniqueIds = LinkedHashSet<Int>()
-                for (cluster in stopGroup.clusters) {
-                    uniqueIds.addAll(cluster.stopIds)
+        // Build & push SubscribeFilter on structural changes (immediate) or viewport pans/zooms
+        // (leading+trailing 80ms throttle via viewportFilterSignals)
+        val structuralFlow = combine(
+            _uiState.map { state ->
+                val pinnedRouteIds = LinkedHashSet<Int>()
+                for (lineKey in state.pinnedLineKeys) {
+                    lineKey.toIntOrNull()?.let { pinnedRouteIds.add(it) }
                 }
-                watchStopIds.addAll(uniqueIds)
-            }
+                state.activeLineKey?.toIntOrNull()?.let { pinnedRouteIds.add(it) }
+                state.selectedRoute?.bus?.mainRouteId?.let { pinnedRouteIds.add(it) }
+                state.selectedBus?.mainRouteId?.let { pinnedRouteIds.add(it) }
+                for (lineKey in state.activeStopLineKeys) {
+                    lineKey.toIntOrNull()?.let { pinnedRouteIds.add(it) }
+                }
 
-            val filteringOnly = state.isFilteringSelectedLineOnly &&
-                (!state.activeLineKey.isNullOrBlank() || state.activeStopLineKeys.isNotEmpty())
+                val pinnedBusIds = LinkedHashSet<String>()
+                pinnedBusIds.addAll(state.pinnedBusIds)
+                state.selectedBus?.takeIf { !it.isInactiveRoutePlaceholder }?.busId?.let {
+                    pinnedBusIds.add(it)
+                }
+                state.followingBusId?.let { pinnedBusIds.add(it) }
 
-            StructuralSubscribeKey(
-                enableBuses = state.isBusEnabled || pinnedRouteIds.isNotEmpty() || pinnedBusIds.isNotEmpty(),
-                enableYouBike = state.isYouBikeEnabled,
-                includeAllBuses = state.isBusEnabled && !filteringOnly,
-                pinnedRouteIds = pinnedRouteIds.sorted(),
-                pinnedBusIds = pinnedBusIds.sorted(),
-                watchStopIds = watchStopIds.distinct().sorted(),
-                watchEtaRouteId = watchEtaRouteId,
-            )
+                val watchStopIds = ArrayList<Int>()
+                var watchEtaRouteId = 0
+                val route = state.selectedRoute
+                val stopGroup = state.selectedStopGroup
+                if (route != null) {
+                    for (st in route.stops) watchStopIds.add(st.id)
+                    watchEtaRouteId = route.bus.mainRouteId ?: 0
+                } else if (stopGroup != null) {
+                    val uniqueIds = LinkedHashSet<Int>()
+                    for (cluster in stopGroup.clusters) {
+                        uniqueIds.addAll(cluster.stopIds)
+                    }
+                    watchStopIds.addAll(uniqueIds)
+                }
+
+                val filteringOnly = state.isFilteringSelectedLineOnly &&
+                    (!state.activeLineKey.isNullOrBlank() || state.activeStopLineKeys.isNotEmpty())
+
+                StructuralSubscribeKey(
+                    enableBuses = state.isBusEnabled || pinnedRouteIds.isNotEmpty() || pinnedBusIds.isNotEmpty(),
+                    enableYouBike = state.isYouBikeEnabled,
+                    includeAllBuses = state.isBusEnabled && !filteringOnly,
+                    pinnedRouteIds = pinnedRouteIds.sorted(),
+                    pinnedBusIds = pinnedBusIds.sorted(),
+                    watchStopIds = watchStopIds.distinct().sorted(),
+                    watchEtaRouteId = watchEtaRouteId,
+                    slimYouBike = false,
+                )
+            }.distinctUntilChanged(),
+            youBikeCatalogReadyFlow,
+        ) { baseKey, catalogReady ->
+            baseKey.copy(slimYouBike = catalogReady && repository.hasCachedYouBikeCatalog())
         }.distinctUntilChanged()
 
         viewModelScope.launch(Dispatchers.Default) {
             combine(
                 structuralFlow,
-                viewportFilterSignals.debounce(250L),
+                viewportFilterSignals,
             ) { structural, _ ->
                 structural
             }.collect { structural ->
@@ -875,6 +1064,8 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                     last_revision = liveAccumulator.lastRevision,
                     include_all_buses = structural.includeAllBuses,
                     watch_eta_route_id = structural.watchEtaRouteId,
+                    slim_youbike = structural.slimYouBike,
+                    retain_viewport_cache = true,
                 )
                 liveStreamClient.updateFilter(filter)
             }
@@ -913,15 +1104,19 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                             message = event.message,
                             routesById = repository.getCachedRoutesById(),
                             routesByPathAttr = repository.getCachedRoutesByPathAttr(),
+                            retainCache = true,
                         ) ?: return@collect
-                        applyLiveStateToUi(applied)
+                        applyLiveStateToUi(applied, fromDiskCache = false)
                     }
                 }
             }
         }
     }
 
-    private fun applyLiveStateToUi(applied: AppliedLiveState) {
+    private fun applyLiveStateToUi(
+        applied: AppliedLiveState,
+        fromDiskCache: Boolean = false,
+    ) {
         if (applied.youBikeChanged) {
             _youBikeStationsByNo.value = applied.youBikeByNo
         }
@@ -953,15 +1148,17 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                         ?: updatedSelection.pendingBus?.lineKey
                 else -> null
             }
-            val sameLineCount = if (activeLineKey != null) {
-                var count = 0
-                for (i in applied.buses.indices) {
-                    if (applied.buses[i].lineKey == activeLineKey) count++
+            val effectiveRouteCounts =
+                if (applied.routeActiveCountsChanged || state.routeActiveCounts.isEmpty()) {
+                    applied.routeActiveCounts
+                } else {
+                    state.routeActiveCounts
                 }
-                count
-            } else {
-                0
-            }
+            val sameLineCount = resolveSameLineBusCount(
+                lineKey = activeLineKey,
+                buses = applied.buses,
+                routeActiveCounts = effectiveRouteCounts,
+            )
 
             val hasEtaTarget = state.selectedRoute != null || state.selectedStopGroup != null
             val updatedEtas = if (hasEtaTarget && applied.estimatesChanged) {
@@ -987,9 +1184,15 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
             state.copy(
                 isLoading = false,
-                isRefreshing = false,
+                isRefreshing = if (fromDiskCache) state.isRefreshing else false,
                 buses = applied.buses,
                 busesById = applied.busesById,
+                totalActiveBuses = if (applied.totalActiveBuses > 0) {
+                    applied.totalActiveBuses
+                } else {
+                    state.totalActiveBuses
+                },
+                routeActiveCounts = effectiveRouteCounts,
                 allRoutes = if (allRoutes.isNotEmpty()) allRoutes else state.allRoutes,
                 selection = updatedSelection,
                 sameLineBusCount = sameLineCount,
@@ -997,27 +1200,86 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                 youBikeStations = if (applied.youBikeChanged) applied.youBikeStations else state.youBikeStations,
                 youBikeStationCount = if (applied.youBikeChanged) applied.youBikeStations.size else state.youBikeStationCount,
                 lastUpdatedText = updatedTimeText,
-                errorMessage = null,
+                errorMessage = if (fromDiskCache) state.errorMessage else null,
             )
         }
 
-        if (_uiState.value.isSearchOpen && applied.busesChanged) {
-            recomputeSearchResults()
+        if (_uiState.value.isSearchOpen && (applied.busesChanged || applied.routeActiveCountsChanged)) {
+            recomputeSearchResults(triggerRemoteFetch = false)
         }
 
         if (applied.busesChanged) {
             val currentSnap = _uiState.value
-            poseInterpolator.animateBusPosesToNewSnapshot(
-                newBuses = applied.buses,
-                selectedBusId = currentSnap.selectedBus?.busId,
-                followingBusIdProvider = { _uiState.value.followingBusId },
-                pinnedBusIds = currentSnap.pinnedBusIds,
-                pinnedLineKeys = currentSnap.pinnedLineKeys,
-                activeLineKey = currentSnap.activeLineKey,
-                activeStopLineKeys = currentSnap.activeStopLineKeys,
-                isBusEnabledProvider = { _uiState.value.isBusEnabled },
-                isAppInForegroundProvider = { isAppInForeground.value },
-                cameraViewportProvider = { cameraViewport },
+            if (fromDiskCache) {
+                requestBusesGeoJsonRebuild()
+            } else {
+                poseInterpolator.animateBusPosesToNewSnapshot(
+                    newBuses = applied.buses,
+                    selectedBusId = currentSnap.selectedBus?.busId,
+                    followingBusIdProvider = { _uiState.value.followingBusId },
+                    pinnedBusIds = currentSnap.pinnedBusIds,
+                    pinnedLineKeys = currentSnap.pinnedLineKeys,
+                    activeLineKey = currentSnap.activeLineKey,
+                    activeStopLineKeys = currentSnap.activeStopLineKeys,
+                    isBusEnabledProvider = { _uiState.value.isBusEnabled },
+                    isAppInForegroundProvider = { isAppInForeground.value },
+                    cameraViewportProvider = { cameraViewport },
+                )
+            }
+        }
+
+        if (!fromDiskCache) {
+            if (applied.busesChanged) dirtyPersistBuses = true
+            if (applied.youBikeChanged) dirtyPersistYouBike = true
+            if (applied.routeActiveCountsChanged) dirtyPersistCounts = true
+            persistDirtyLiveSnapshotAsync(force = false)
+
+            if (applied.hasUnknownYouBikeStation) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastUnknownYouBikeResyncMs >= UNKNOWN_YOUBIKE_RESYNC_COOLDOWN_MS) {
+                    lastUnknownYouBikeResyncMs = now
+                    viewModelScope.launch(Dispatchers.IO) {
+                        syncYouBikeStaticCatalog(forceRefresh = true)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun persistDirtyLiveSnapshotAsync(force: Boolean) {
+        val wantBuses = dirtyPersistBuses
+        val wantYouBike = dirtyPersistYouBike
+        val wantCounts = dirtyPersistCounts
+        if (!wantBuses && !wantYouBike && !wantCounts) return
+
+        val now = SystemClock.elapsedRealtime()
+        if (!force && (now - lastPersistElapsedMs) < PERSIST_THROTTLE_MS) return
+        if (persistJob?.isActive == true && !force) return
+
+        lastPersistElapsedMs = now
+        dirtyPersistBuses = false
+        dirtyPersistYouBike = false
+        dirtyPersistCounts = false
+
+        val state = _uiState.value
+        val busesSnap = state.buses
+        val youBikeSnap = state.youBikeStations
+        val countsSnap = state.routeActiveCounts
+        val totalActive = state.totalActiveBuses
+        val updateTime = state.lastUpdatedText.substringBefore(" ·").takeIf {
+            it.isNotBlank() && it != appContext.getString(R.string.loading_short)
+        }.orEmpty()
+
+        persistJob = viewModelScope.launch(Dispatchers.IO) {
+            repository.persistLiveStateSnapshot(
+                buses = busesSnap,
+                youBikeStations = youBikeSnap,
+                routeActiveCounts = countsSnap,
+                busUpdateTime = updateTime,
+                totalActiveBuses = totalActive,
+                persistBuses = wantBuses,
+                persistYouBike = wantYouBike,
+                persistCounts = wantCounts,
             )
         }
     }
@@ -1027,6 +1289,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         liveStreamClient.requestForceRefresh()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repository.ensureStaticBundleLoaded() }
+            runCatching { syncYouBikeStaticCatalog(forceRefresh = false) }
             delay(1_200L)
             _uiState.update { it.copy(isRefreshing = false) }
         }
@@ -1035,13 +1298,14 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Search Overlay Actions ----
 
     fun openSearch() {
+        cachedRemoteSearchKey = null
         _uiState.update {
             it.copy(
                 isSearchOpen = true,
                 isPickingPassingStopFilter = false,
             )
         }
-        recomputeSearchResults()
+        recomputeSearchResults(triggerRemoteFetch = true)
     }
 
     fun openPassingStopFilterSearch() {
@@ -1058,38 +1322,48 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun closeSearch() {
+        remoteSearchJob?.cancel()
         _uiState.update {
             it.copy(
                 isSearchOpen = false,
                 isPickingPassingStopFilter = false,
+                isSearchLoadingRemote = false,
             )
         }
     }
 
     fun updateSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
-        recomputeSearchResults()
+        recomputeSearchResults(triggerRemoteFetch = true)
     }
 
     fun selectSearchFilterTab(tab: SearchFilterTab) {
         if (_uiState.value.isPickingPassingStopFilter) return
         if (_uiState.value.searchFilterTab == tab) return
         _uiState.update { it.copy(searchFilterTab = tab) }
-        recomputeSearchResults()
+        recomputeSearchResults(triggerRemoteFetch = true)
     }
 
-    private fun recomputeSearchResults() {
+    private fun recomputeSearchResults(triggerRemoteFetch: Boolean = true) {
         searchComputeJob?.cancel()
         val snapshotState = _uiState.value
         val query = snapshotState.searchQuery
+        val trimmedQuery = query.trim()
         val isPickingPassingStop = snapshotState.isPickingPassingStopFilter
         val stopGroup = snapshotState.selectedStopGroup
         val tab = if (isPickingPassingStop) SearchFilterTab.STOPS else snapshotState.searchFilterTab
         val buses = snapshotState.buses
         val allRoutes = snapshotState.allRoutes
         val allStops = snapshotState.allStops
+        val routeActiveCounts = snapshotState.routeActiveCounts
         val pinnedIds = snapshotState.pinnedBusIds
         val pinnedLines = snapshotState.pinnedLineKeys
+        val cacheKey = trimmedQuery to tab
+        val existingRemote = if (!isPickingPassingStop && cachedRemoteSearchKey == cacheKey) {
+            cachedRemoteBuses
+        } else {
+            emptyList()
+        }
 
         searchComputeJob = viewModelScope.launch(Dispatchers.Default) {
             val resolvedStops = if (allStops.isNotEmpty()) {
@@ -1114,42 +1388,111 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     resolvedStops
                 }
+
+            val mergedLocalBuses = if (isPickingPassingStop) {
+                emptyList()
+            } else if (existingRemote.isEmpty()) {
+                buses
+            } else {
+                val byId = LinkedHashMap<String, BusInfo>(buses.size + existingRemote.size)
+                for (b in buses) byId[b.busId] = b
+                for (b in existingRemote) byId.putIfAbsent(b.busId, b)
+                ArrayList(byId.values)
+            }
+
             val computed = BusSearchEngine.search(
                 query = query,
                 tab = tab,
-                liveBuses = if (isPickingPassingStop) emptyList() else buses,
+                liveBuses = mergedLocalBuses,
                 allRoutes = if (isPickingPassingStop) emptyList() else allRoutes,
                 allStops = effectiveStops,
                 pinnedBusIds = pinnedIds,
                 pinnedLineKeys = pinnedLines,
+                routeActiveCounts = if (isPickingPassingStop) emptyMap() else routeActiveCounts,
                 maxStops = if (isPickingPassingStop) 120 else 40,
             )
             _uiState.update { it.copy(searchResults = computed) }
 
-            // Also search city-wide live license plates on backend when query is non-blank
-            if (!isPickingPassingStop && query.isNotBlank() &&
-                (tab == SearchFilterTab.ALL || tab == SearchFilterTab.PLATES ||
-                    (computed.lines.isEmpty() && computed.stops.isEmpty()))
-            ) {
-                delay(180L)
-                val remoteBuses = runCatching {
-                    repository.searchRemoteBusesByPlate(query)
-                }.getOrDefault(emptyList())
-                if (remoteBuses.isNotEmpty()) {
-                    val mergedById = LinkedHashMap<String, BusInfo>(buses.size + remoteBuses.size)
-                    for (b in buses) mergedById[b.busId] = b
+            if (!triggerRemoteFetch) return@launch
+
+            val wantsRemotePlates = !isPickingPassingStop && (
+                tab == SearchFilterTab.PLATES ||
+                    (trimmedQuery.isNotEmpty() && (
+                        tab == SearchFilterTab.ALL ||
+                            (computed.lines.isEmpty() && computed.stops.isEmpty())
+                        ))
+                )
+
+            if (!wantsRemotePlates) {
+                remoteSearchJob?.cancel()
+                if (_uiState.value.isSearchLoadingRemote) {
+                    _uiState.update { it.copy(isSearchLoadingRemote = false) }
+                }
+                return@launch
+            }
+
+            if (cachedRemoteSearchKey == cacheKey && cachedRemoteBuses.isNotEmpty()) {
+                if (_uiState.value.isSearchLoadingRemote) {
+                    _uiState.update { it.copy(isSearchLoadingRemote = false) }
+                }
+                return@launch
+            }
+
+            remoteSearchJob?.cancel()
+            _uiState.update { it.copy(isSearchLoadingRemote = true) }
+            val allowRouteMatch = (tab == SearchFilterTab.PLATES)
+            val debounceMs = if (trimmedQuery.isEmpty()) 0L else 150L
+
+            remoteSearchJob = viewModelScope.launch(Dispatchers.Default) {
+                try {
+                    if (debounceMs > 0L) delay(debounceMs)
+                    val remoteBuses = runCatching {
+                        repository.searchRemoteBusesByPlate(
+                            query = trimmedQuery,
+                            allowRouteMatch = allowRouteMatch,
+                        )
+                    }.getOrDefault(emptyList())
+
+                    val latestState = _uiState.value
+                    if (!latestState.isSearchOpen ||
+                        latestState.isPickingPassingStopFilter ||
+                        latestState.searchQuery.trim() != trimmedQuery ||
+                        latestState.searchFilterTab != tab
+                    ) {
+                        return@launch
+                    }
+
+                    cachedRemoteSearchKey = cacheKey
+                    cachedRemoteBuses = remoteBuses
+
+                    val mergedById = LinkedHashMap<String, BusInfo>(latestState.buses.size + remoteBuses.size)
+                    for (b in latestState.buses) mergedById[b.busId] = b
                     for (b in remoteBuses) mergedById.putIfAbsent(b.busId, b)
+
                     val mergedComputed = BusSearchEngine.search(
-                        query = query,
+                        query = latestState.searchQuery,
                         tab = tab,
                         liveBuses = ArrayList(mergedById.values),
-                        allRoutes = allRoutes,
+                        allRoutes = latestState.allRoutes,
                         allStops = effectiveStops,
-                        pinnedBusIds = pinnedIds,
-                        pinnedLineKeys = pinnedLines,
+                        pinnedBusIds = latestState.pinnedBusIds,
+                        pinnedLineKeys = latestState.pinnedLineKeys,
+                        routeActiveCounts = latestState.routeActiveCounts,
                         maxStops = 40,
                     )
-                    _uiState.update { it.copy(searchResults = mergedComputed) }
+                    _uiState.update {
+                        it.copy(
+                            searchResults = mergedComputed,
+                            isSearchLoadingRemote = false,
+                        )
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } finally {
+                    val cur = _uiState.value
+                    if (cur.searchQuery.trim() == trimmedQuery && cur.searchFilterTab == tab) {
+                        _uiState.update { it.copy(isSearchLoadingRemote = false) }
+                    }
                 }
             }
         }
@@ -1351,18 +1694,30 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         initialSelectedStopId: Int? = null,
     ) {
         val state = _uiState.value
-        val goCount = state.buses.count { it.lineKey == lineKey && it.goBack == "0" }
-        val backCount = state.buses.count { it.lineKey == lineKey && it.goBack == "1" }
-        val goBack = preferredGoBack ?: if (goCount == 0 && backCount > 0) "1" else "0"
-        val sameLineCount = state.buses.count { it.lineKey == lineKey }
-        val sampleBus = state.buses.firstOrNull {
-            it.lineKey == lineKey && it.goBack == goBack
-        } ?: state.buses.firstOrNull { it.lineKey == lineKey }
         val matchingRoute = state.allRoutes.firstOrNull {
             it.id == mainRouteIdHint || it.id.toString() == lineKey || it.nameZh == lineKey
         }
+        val sampleBusAny = state.buses.firstOrNull { it.lineKey == lineKey }
         val mainRouteId =
-            mainRouteIdHint ?: matchingRoute?.id ?: sampleBus?.mainRouteId ?: lineKey.toIntOrNull()
+            mainRouteIdHint ?: matchingRoute?.id ?: sampleBusAny?.mainRouteId ?: lineKey.toIntOrNull()
+        val cityCounts = mainRouteId?.let { state.routeActiveCounts[it] }
+        val goCount = maxOf(
+            state.buses.count { it.lineKey == lineKey && it.goBack == "0" },
+            cityCounts?.goCount ?: 0,
+        )
+        val backCount = maxOf(
+            state.buses.count { it.lineKey == lineKey && it.goBack == "1" },
+            cityCounts?.backCount ?: 0,
+        )
+        val goBack = preferredGoBack ?: if (goCount == 0 && backCount > 0) "1" else "0"
+        val sameLineCount = resolveSameLineBusCount(
+            lineKey = lineKey,
+            buses = state.buses,
+            routeActiveCounts = state.routeActiveCounts,
+        )
+        val sampleBus = state.buses.firstOrNull {
+            it.lineKey == lineKey && it.goBack == goBack
+        } ?: sampleBusAny
 
         if (mainRouteId == null && sampleBus == null) return
 
@@ -1656,15 +2011,32 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         busId: String,
         moveCamera: Boolean = false,
     ) {
-        val bus = _uiState.value.busesById[busId]
-            ?: _uiState.value.searchResults.buses.firstOrNull { it.busId == busId }
+        val currentState = _uiState.value
+        val wasInLiveMap = currentState.busesById.containsKey(busId)
+        val bus = currentState.busesById[busId]
+            ?: currentState.searchResults.buses.firstOrNull { it.busId == busId }
+            ?: cachedRemoteBuses.firstOrNull { it.busId == busId }
             ?: return
-        val currentSelection = _uiState.value.selection
+
+        // If this bus came from citywide remote search outside the current viewport,
+        // seed it into the live accumulator immediately so it renders at 0ms while WS subscribes.
+        val seededState = if (!wasInLiveMap && !bus.isInactiveRoutePlaceholder) {
+            liveAccumulator.seedBus(bus)
+        } else {
+            null
+        }
+
+        val currentSelection = currentState.selection
         if (currentSelection !is MapSelectionState.BusSelected || currentSelection.bus.busId != busId) {
             pushCurrentSelectionToBackStack()
         }
-        val sameLineCount = _uiState.value.buses.count { it.lineKey == bus.lineKey }
-        val keepFollowing = if (_uiState.value.followingBusId != null) bus.busId else null
+        val effectiveBuses = seededState?.buses ?: currentState.buses
+        val sameLineCount = resolveSameLineBusCount(
+            lineKey = bus.lineKey,
+            buses = effectiveBuses,
+            routeActiveCounts = currentState.routeActiveCounts,
+        )
+        val keepFollowing = if (currentState.followingBusId != null) bus.busId else null
         if (keepFollowing != null) {
             poseInterpolator.updateFollowedBusPoseImmediate(bus)
         } else {
@@ -1673,6 +2045,8 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
         _uiState.update {
             it.copy(
+                buses = seededState?.buses ?: it.buses,
+                busesById = seededState?.busesById ?: it.busesById,
                 selection = MapSelectionState.BusSelected(bus = bus, routeOverlay = null),
                 hasSelectionBackStack = selectionBackStack.isNotEmpty(),
                 cameraCommand = if (moveCamera) {
@@ -2247,18 +2621,6 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(isSettingsOpen = false) }
     }
 
-    fun setBusUpdateIntervalSeconds(seconds: Int) {
-        settingsRepository.setBusUpdateIntervalSeconds(seconds)
-    }
-
-    fun setEtaUpdateIntervalSeconds(seconds: Int) {
-        settingsRepository.setEtaUpdateIntervalSeconds(seconds)
-    }
-
-    fun setYouBikeUpdateIntervalSeconds(seconds: Int) {
-        settingsRepository.setYouBikeUpdateIntervalSeconds(seconds)
-    }
-
     fun setUserLocationUpdateIntervalSeconds(seconds: Int) {
         settingsRepository.setUserLocationUpdateIntervalSeconds(seconds)
     }
@@ -2376,8 +2738,16 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        pendingViewportFilterJob?.cancel()
+        remoteSearchJob?.cancel()
         poseInterpolator.cancelAnimation()
         liveStreamClient.close()
         repository.close()
+    }
+
+    companion object {
+        private const val VIEWPORT_FILTER_THROTTLE_MS = 80L
+        private const val PERSIST_THROTTLE_MS = 15_000L
+        private const val UNKNOWN_YOUBIKE_RESYNC_COOLDOWN_MS = 60_000L
     }
 }

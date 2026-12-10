@@ -18,11 +18,22 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 data class PollerConfig(
-    val busPollIntervalMs: Long = 6_000L,
-    val etaPollIntervalMs: Long = 12_000L,
-    val youBikePollIntervalMs: Long = 30_000L,
-    val idleGraceMs: Long = 60_000L,
-)
+    val busPollIntervalMs: Long = DEFAULT_BUS_POLL_MS,
+    val etaPollIntervalMs: Long = DEFAULT_ETA_POLL_MS,
+    val youBikePollIntervalMs: Long = DEFAULT_YOUBIKE_POLL_MS,
+    val idleGraceMs: Long = DEFAULT_IDLE_GRACE_MS,
+) {
+    companion object {
+        const val DEFAULT_BUS_POLL_MS = 5_000L
+        const val DEFAULT_ETA_POLL_MS = 10_000L
+        const val DEFAULT_YOUBIKE_POLL_MS = 15_000L
+        const val DEFAULT_IDLE_GRACE_MS = 60_000L
+
+        const val MIN_SAFE_BUS_POLL_MS = 5_000L
+        const val MIN_SAFE_ETA_POLL_MS = 10_000L
+        const val MIN_SAFE_YOUBIKE_POLL_MS = 15_000L
+    }
+}
 
 data class PollerHealthStats(
     val activeSubscribers: Int,
@@ -58,6 +69,11 @@ class DemandDrivenPoller(
     private val lastEtaActivityEpochMs = AtomicLong(0L)
     private val lastYouBikeActivityEpochMs = AtomicLong(0L)
 
+    // Tracks last successful check (including HTTP 304 Not Modified) to prevent redundant fetches.
+    private val lastBusCheckEpochMs = AtomicLong(0L)
+    private val lastEtaCheckEpochMs = AtomicLong(0L)
+    private val lastYouBikeCheckEpochMs = AtomicLong(0L)
+
     private val loopMutex = Mutex()
     private var busLoopJob: Job? = null
     private var etaLoopJob: Job? = null
@@ -80,6 +96,7 @@ class DemandDrivenPoller(
         fun updateInterest(needsEta: Boolean, needsYouBike: Boolean) {
             if (closed.get()) return
             touchActivity()
+
             if (watchingEta.compareAndSet(!needsEta, needsEta)) {
                 if (needsEta) {
                     etaWatchers.incrementAndGet()
@@ -125,11 +142,12 @@ class DemandDrivenPoller(
     }
 
     fun acquireSession(): SessionLease {
+        val lease = SessionLease()
         val count = activeSessions.incrementAndGet()
         lastActivityEpochMs.set(clock())
         logger.info("Subscriber connected (active={})", count)
         scope.launch { ensureBusLoopStarted() }
-        return SessionLease()
+        return lease
     }
 
     fun touchActivity() {
@@ -142,8 +160,8 @@ class DemandDrivenPoller(
     suspend fun ensureBusesFresh(maxAgeMs: Long = config.busPollIntervalMs) {
         touchActivity()
         ensureBusLoopStarted()
-        val snap = liveStore.current
-        if (snap.lastBusPollMs > 0L && (clock() - snap.lastBusPollMs) < maxAgeMs) {
+        val lastCheck = lastBusCheckEpochMs.get()
+        if (lastCheck > 0L && (clock() - lastCheck) < maxAgeMs) {
             return
         }
         runSingleFlightBusFetch()
@@ -151,8 +169,8 @@ class DemandDrivenPoller(
 
     suspend fun ensureEtasFresh(maxAgeMs: Long = config.etaPollIntervalMs) {
         lastEtaActivityEpochMs.set(clock())
-        val snap = liveStore.current
-        if (snap.lastEtaPollMs > 0L && (clock() - snap.lastEtaPollMs) < maxAgeMs) {
+        val lastCheck = lastEtaCheckEpochMs.get()
+        if (lastCheck > 0L && (clock() - lastCheck) < maxAgeMs) {
             return
         }
         runSingleFlightEtaFetch()
@@ -160,8 +178,8 @@ class DemandDrivenPoller(
 
     suspend fun ensureYouBikeFresh(maxAgeMs: Long = config.youBikePollIntervalMs) {
         lastYouBikeActivityEpochMs.set(clock())
-        val snap = liveStore.current
-        if (snap.lastYouBikePollMs > 0L && (clock() - snap.lastYouBikePollMs) < maxAgeMs) {
+        val lastCheck = lastYouBikeCheckEpochMs.get()
+        if (lastCheck > 0L && (clock() - lastCheck) < maxAgeMs) {
             return
         }
         runSingleFlightYouBikeFetch()
@@ -196,16 +214,24 @@ class DemandDrivenPoller(
     private suspend fun ensureBusLoopStarted() {
         loopMutex.withLock {
             if (busLoopJob?.isActive == true) return
-            logger.info("Starting on-demand bus poller (interval={}ms, idleGrace={}ms)", config.busPollIntervalMs, config.idleGraceMs)
+            logger.info(
+                "Starting on-demand bus poller (interval={}ms, idleGrace={}ms)",
+                config.busPollIntervalMs,
+                config.idleGraceMs,
+            )
             busLoopJob = scope.launch {
                 try {
                     while (isActive && isBusDemandActive()) {
                         val now = clock()
-                        val elapsed = now - liveStore.current.lastBusPollMs
-                        if (liveStore.current.lastBusPollMs == 0L || elapsed >= config.busPollIntervalMs) {
+                        val lastCheck = lastBusCheckEpochMs.get()
+                        val elapsed = now - lastCheck
+                        if (lastCheck == 0L || elapsed >= config.busPollIntervalMs) {
                             runSingleFlightBusFetch()
+                            delay(config.busPollIntervalMs.coerceAtLeast(MIN_LOOP_SLEEP_MS))
+                        } else {
+                            val remaining = (config.busPollIntervalMs - elapsed).coerceAtLeast(MIN_LOOP_SLEEP_MS)
+                            delay(remaining)
                         }
-                        delay(config.busPollIntervalMs.coerceAtLeast(100L))
                     }
                 } finally {
                     logger.info("Bus poller stopped (idle)")
@@ -222,11 +248,15 @@ class DemandDrivenPoller(
                 try {
                     while (isActive && isEtaDemandActive()) {
                         val now = clock()
-                        val elapsed = now - liveStore.current.lastEtaPollMs
-                        if (liveStore.current.lastEtaPollMs == 0L || elapsed >= config.etaPollIntervalMs) {
+                        val lastCheck = lastEtaCheckEpochMs.get()
+                        val elapsed = now - lastCheck
+                        if (lastCheck == 0L || elapsed >= config.etaPollIntervalMs) {
                             runSingleFlightEtaFetch()
+                            delay(config.etaPollIntervalMs.coerceAtLeast(MIN_LOOP_SLEEP_MS))
+                        } else {
+                            val remaining = (config.etaPollIntervalMs - elapsed).coerceAtLeast(MIN_LOOP_SLEEP_MS)
+                            delay(remaining)
                         }
-                        delay(config.etaPollIntervalMs.coerceAtLeast(100L))
                     }
                 } finally {
                     logger.info("ETA poller stopped (idle)")
@@ -243,11 +273,15 @@ class DemandDrivenPoller(
                 try {
                     while (isActive && isYouBikeDemandActive()) {
                         val now = clock()
-                        val elapsed = now - liveStore.current.lastYouBikePollMs
-                        if (liveStore.current.lastYouBikePollMs == 0L || elapsed >= config.youBikePollIntervalMs) {
+                        val lastCheck = lastYouBikeCheckEpochMs.get()
+                        val elapsed = now - lastCheck
+                        if (lastCheck == 0L || elapsed >= config.youBikePollIntervalMs) {
                             runSingleFlightYouBikeFetch()
+                            delay(config.youBikePollIntervalMs.coerceAtLeast(MIN_LOOP_SLEEP_MS))
+                        } else {
+                            val remaining = (config.youBikePollIntervalMs - elapsed).coerceAtLeast(MIN_LOOP_SLEEP_MS)
+                            delay(remaining)
                         }
-                        delay(config.youBikePollIntervalMs.coerceAtLeast(100L))
                     }
                 } finally {
                     logger.info("YouBike poller stopped (idle)")
@@ -278,7 +312,10 @@ class DemandDrivenPoller(
                     try {
                         val catalog = staticStore.getRouteCatalog()
                         val batch = busUpstream.fetchLiveBuses(catalog)
-                        liveStore.updateBuses(batch.updateTime, batch.buses)
+                        lastBusCheckEpochMs.set(clock())
+                        if (batch != null) {
+                            liveStore.updateBuses(batch.updateTime, batch.buses)
+                        }
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (e: Exception) {
@@ -308,7 +345,10 @@ class DemandDrivenPoller(
                 scope.async<Unit> {
                     try {
                         val estimates = busUpstream.fetchEstimates()
-                        liveStore.updateEstimates(estimates)
+                        lastEtaCheckEpochMs.set(clock())
+                        if (estimates != null) {
+                            liveStore.updateEstimates(estimates)
+                        }
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (e: Exception) {
@@ -338,7 +378,10 @@ class DemandDrivenPoller(
                 scope.async<Unit> {
                     try {
                         val stations = youBikeUpstream.fetchStations()
-                        liveStore.updateYouBike(stations)
+                        lastYouBikeCheckEpochMs.set(clock())
+                        if (stations != null) {
+                            liveStore.updateYouBike(stations)
+                        }
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (e: Exception) {
@@ -357,5 +400,9 @@ class DemandDrivenPoller(
             }
         }
         deferred.await()
+    }
+
+    companion object {
+        private const val MIN_LOOP_SLEEP_MS = 50L
     }
 }

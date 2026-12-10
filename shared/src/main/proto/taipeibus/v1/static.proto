@@ -82,3 +82,21 @@ message RouteShapeResponse {
 message BatchRouteShapesResponse {
   repeated RouteShapeResponse routes = 1;
 }
+
+message YouBikeStaticRecord {
+  string station_no = 1;
+  // 0 = "00" (Taipei), 5 = "05" (New Taipei).
+  uint32 area_code_num = 2;
+  string name_tw = 3;
+  uint32 district_idx = 4;
+  string address_tw = 5;
+  uint32 total_spaces = 6;
+  sint32 lat_e6 = 7;
+  sint32 lon_e6 = 8;
+}
+
+message YouBikeStaticCatalog {
+  int64 generated_at_ms = 1;
+  repeated string districts = 2;
+  repeated YouBikeStaticRecord stations = 3;
+}

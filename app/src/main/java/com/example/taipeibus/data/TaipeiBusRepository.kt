@@ -6,12 +6,14 @@ import com.example.taipeibus.proto.v1.BatchRouteShapesResponse
 import com.example.taipeibus.proto.v1.BusSearchResponse
 import com.example.taipeibus.proto.v1.RouteShapeResponse
 import com.example.taipeibus.proto.v1.StaticBundle
+import com.example.taipeibus.proto.v1.YouBikeStaticCatalog
 import com.example.taipeibus.shared.CoordPacker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -22,19 +24,28 @@ import org.maplibre.geojson.Point
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
+data class CachedLiveSnapshot(
+    val buses: List<BusInfo>,
+    val routeActiveCounts: Map<Int, RouteActiveCountInfo>,
+    val busUpdateTime: String,
+    val totalActiveBuses: Int,
+)
+
 class TaipeiBusRepository(
     context: Context,
     private val baseUrl: String = BuildConfig.BACKEND_BASE_URL,
     private val apiKey: String = BuildConfig.BACKEND_API_KEY,
 ) {
     private val appContext = context.applicationContext
-    private val cacheDir = File(appContext.cacheDir, "taipei_bus_backend").apply { mkdirs() }
-    private val shapesCacheDir = File(cacheDir, "shapes").apply { mkdirs() }
+    private val legacyCacheDir = File(appContext.cacheDir, "taipei_bus_backend")
+    private val localDb = TaipeiBusLocalCacheDb(appContext)
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val client: OkHttpClient = NetworkClient.getClient(appContext)
     private val staticMutex = Mutex()
+    private val youBikeCatalogMutex = Mutex()
     private val shapeFetchMutex = Mutex()
+    private val revalidatingShapeIds = ConcurrentHashMap.newKeySet<Int>()
 
     @Volatile
     private var routesById: Map<Int, BusRouteMeta> = emptyMap()
@@ -54,6 +65,12 @@ class TaipeiBusRepository(
     @Volatile
     private var staticBundleLoadedAtMs: Long = 0L
 
+    @Volatile
+    private var youBikeCatalogLoadedAtMs: Long = 0L
+
+    @Volatile
+    private var hasYouBikeStaticCatalog: Boolean = false
+
     private val shapesByRouteId = ConcurrentHashMap<Int, List<DecodedRouteShape>>(64)
     private val shapesBySubRouteId = ConcurrentHashMap<Int, List<DecodedRouteShape>>(64)
 
@@ -65,13 +82,96 @@ class TaipeiBusRepository(
 
     fun getCachedStops(): List<BusStopSearchResult> = uniqueStopsList
 
+    fun hasCachedYouBikeCatalog(): Boolean = hasYouBikeStaticCatalog
+
     fun close() {
         repoScope.cancel()
+        runCatching { localDb.close() }
     }
 
     /**
-     * Ensures the compact Protobuf [StaticBundle] is loaded into memory.
-     * Uses `If-None-Match` with a persisted `ETag` (`304 Not Modified`) and falls back to disk cache offline.
+     * Hydrates the static route + stop catalog directly from persistent SQLite storage on cold
+     * start with zero network wait. Also migrates legacy `cacheDir/static_bundle.pb` once if found.
+     */
+    suspend fun hydrateStaticBundleFromDisk(): Boolean = withContext(Dispatchers.IO) {
+        if (uniqueRoutesList.isNotEmpty()) return@withContext true
+        val record = runCatching { localDb.getBlob(TaipeiBusLocalCacheDb.KEY_STATIC_BUNDLE) }.getOrNull()
+        if (record != null && record.bytes.isNotEmpty()) {
+            val ok = runCatching {
+                applyStaticBundle(StaticBundle.ADAPTER.decode(record.bytes))
+            }.isSuccess
+            if (ok) {
+                return@withContext true
+            }
+        }
+        val legacyBundle = File(legacyCacheDir, "static_bundle.pb")
+        if (legacyBundle.isFile && legacyBundle.length() > 0L) {
+            return@withContext runCatching {
+                val bytes = legacyBundle.readBytes()
+                val etag = File(legacyCacheDir, "static_bundle.etag")
+                    .takeIf { it.isFile }?.readText()?.trim().orEmpty()
+                applyStaticBundle(StaticBundle.ADAPTER.decode(bytes))
+                localDb.putBlob(
+                    key = TaipeiBusLocalCacheDb.KEY_STATIC_BUNDLE,
+                    bytes = bytes,
+                    etag = etag,
+                    updatedAtMs = legacyBundle.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis(),
+                )
+                true
+            }.getOrDefault(false)
+        }
+        false
+    }
+
+    suspend fun loadCachedYouBikeStations(): List<YouBikeStation> = withContext(Dispatchers.IO) {
+        val list = runCatching { localDb.loadAllYouBikeStations() }.getOrDefault(emptyList())
+        if (list.isNotEmpty()) {
+            hasYouBikeStaticCatalog = true
+        }
+        list
+    }
+
+    suspend fun loadCachedLiveSnapshot(): CachedLiveSnapshot = withContext(Dispatchers.IO) {
+        val meta = runCatching { localDb.loadLiveMetadata() }.getOrDefault(CachedLiveMetadata("", 0))
+        val buses = runCatching { localDb.loadCachedBuses(routesById, routesByPathAttr) }.getOrDefault(emptyList())
+        val counts = runCatching { localDb.loadRouteActiveCounts() }.getOrDefault(emptyMap())
+        CachedLiveSnapshot(
+            buses = buses,
+            routeActiveCounts = counts,
+            busUpdateTime = meta.busUpdateTime,
+            totalActiveBuses = meta.totalActiveBuses,
+        )
+    }
+
+    suspend fun persistLiveStateSnapshot(
+        buses: List<BusInfo>,
+        youBikeStations: List<YouBikeStation>,
+        routeActiveCounts: Map<Int, RouteActiveCountInfo>,
+        busUpdateTime: String,
+        totalActiveBuses: Int,
+        persistBuses: Boolean,
+        persistYouBike: Boolean,
+        persistCounts: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (persistBuses && buses.isNotEmpty()) {
+            runCatching { localDb.replaceCachedBuses(buses, now) }
+        }
+        if (persistYouBike && youBikeStations.isNotEmpty()) {
+            runCatching { localDb.upsertYouBikeStationsBatch(youBikeStations, now) }
+        }
+        if (persistCounts && routeActiveCounts.isNotEmpty()) {
+            runCatching { localDb.replaceRouteActiveCounts(routeActiveCounts) }
+        }
+        if (busUpdateTime.isNotBlank() || totalActiveBuses > 0) {
+            runCatching { localDb.saveLiveMetadata(busUpdateTime, totalActiveBuses) }
+        }
+    }
+
+    /**
+     * Ensures the compact Protobuf [StaticBundle] is loaded into memory and revalidated.
+     * Persists in non-evictable SQLite (`kv_blobs`) with `If-None-Match` (`304 Not Modified`)
+     * and stale-while-revalidate offline fallback.
      */
     suspend fun ensureStaticBundleLoaded(forceRefresh: Boolean = false) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
@@ -91,20 +191,27 @@ class TaipeiBusRepository(
                 return@withLock
             }
 
-            val bundleFile = File(cacheDir, "static_bundle.pb")
-            val etagFile = File(cacheDir, "static_bundle.etag")
-            val savedEtag = etagFile.takeIf { it.isFile }?.readText()?.trim().orEmpty()
+            // First hydrate immediately from SQLite if memory is empty
+            if (uniqueRoutesList.isEmpty()) {
+                hydrateStaticBundleFromDisk()
+            }
 
-            // First hydrate immediately from disk cache if memory is empty so UI/search is instant
-            if (uniqueRoutesList.isEmpty() && bundleFile.isFile && bundleFile.length() > 0L) {
-                runCatching {
-                    val cachedBundle = StaticBundle.ADAPTER.decode(bundleFile.readBytes())
-                    applyStaticBundle(cachedBundle)
-                }
+            val cachedRecord = runCatching {
+                localDb.getBlob(TaipeiBusLocalCacheDb.KEY_STATIC_BUNDLE)
+            }.getOrNull()
+
+            if (!forceRefresh &&
+                cachedRecord != null &&
+                uniqueRoutesList.isNotEmpty() &&
+                (lockedNow - cachedRecord.updatedAtMs) < STATIC_REFRESH_INTERVAL_MS
+            ) {
+                staticBundleLoadedAtMs = cachedRecord.updatedAtMs
+                return@withLock
             }
 
             val reqBuilder = newRequestBuilder("$baseUrl/v1/static/bundle")
-            if (savedEtag.isNotBlank() && bundleFile.isFile && bundleFile.length() > 0L) {
+            val savedEtag = cachedRecord?.etag.orEmpty()
+            if (savedEtag.isNotBlank() && cachedRecord != null && cachedRecord.bytes.isNotEmpty()) {
                 reqBuilder.header("If-None-Match", savedEtag)
             }
 
@@ -112,23 +219,31 @@ class TaipeiBusRepository(
                 client.newCall(reqBuilder.build()).execute().use { response ->
                     when {
                         response.code == 304 -> {
-                            if (uniqueRoutesList.isEmpty() && bundleFile.isFile) {
-                                val cachedBundle = StaticBundle.ADAPTER.decode(bundleFile.readBytes())
-                                applyStaticBundle(cachedBundle)
+                            val ts = System.currentTimeMillis()
+                            if (uniqueRoutesList.isEmpty() && cachedRecord != null) {
+                                applyStaticBundle(StaticBundle.ADAPTER.decode(cachedRecord.bytes))
                             }
-                            staticBundleLoadedAtMs = System.currentTimeMillis()
+                            runCatching {
+                                localDb.touchBlobTimestamp(TaipeiBusLocalCacheDb.KEY_STATIC_BUNDLE, ts)
+                            }
+                            staticBundleLoadedAtMs = ts
                         }
 
                         response.isSuccessful -> {
                             val bytes = response.body.bytes()
                             val decoded = StaticBundle.ADAPTER.decode(bytes)
                             applyStaticBundle(decoded)
-                            writeAtomic(bundleFile, bytes)
-                            val newEtag = response.header("ETag")?.trim()
-                            if (!newEtag.isNullOrBlank()) {
-                                etagFile.writeText(newEtag)
+                            val newEtag = response.header("ETag")?.trim().orEmpty()
+                            val ts = System.currentTimeMillis()
+                            runCatching {
+                                localDb.putBlob(
+                                    key = TaipeiBusLocalCacheDb.KEY_STATIC_BUNDLE,
+                                    bytes = bytes,
+                                    etag = newEtag,
+                                    updatedAtMs = ts,
+                                )
                             }
-                            staticBundleLoadedAtMs = System.currentTimeMillis()
+                            staticBundleLoadedAtMs = ts
                         }
 
                         else -> {
@@ -148,6 +263,110 @@ class TaipeiBusRepository(
         }
     }
 
+    /**
+     * Syncs the full ~2,800-station Taipei + New Taipei [YouBikeStaticCatalog] (~100 KB)
+     * with `ETag` / `304 Not Modified` into the local SQLite `youbike_stations` table,
+     * preserving previously-known live bike/dock availability counts.
+     */
+    suspend fun ensureYouBikeStaticCatalogLoaded(forceRefresh: Boolean = false): List<YouBikeStation> =
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            if (!forceRefresh &&
+                hasYouBikeStaticCatalog &&
+                (now - youBikeCatalogLoadedAtMs) < YOUBIKE_CATALOG_REFRESH_INTERVAL_MS
+            ) {
+                return@withContext localDb.loadAllYouBikeStations()
+            }
+
+            youBikeCatalogMutex.withLock {
+                val lockedNow = System.currentTimeMillis()
+                if (!forceRefresh &&
+                    hasYouBikeStaticCatalog &&
+                    (lockedNow - youBikeCatalogLoadedAtMs) < YOUBIKE_CATALOG_REFRESH_INTERVAL_MS
+                ) {
+                    return@withLock localDb.loadAllYouBikeStations()
+                }
+
+                val cachedBlob = runCatching {
+                    localDb.getBlob(TaipeiBusLocalCacheDb.KEY_YOUBIKE_CATALOG)
+                }.getOrNull()
+
+                if (!forceRefresh &&
+                    cachedBlob != null &&
+                    (lockedNow - cachedBlob.updatedAtMs) < YOUBIKE_CATALOG_REFRESH_INTERVAL_MS
+                ) {
+                    val existing = localDb.loadAllYouBikeStations()
+                    if (existing.isNotEmpty()) {
+                        hasYouBikeStaticCatalog = true
+                        youBikeCatalogLoadedAtMs = cachedBlob.updatedAtMs
+                        return@withLock existing
+                    }
+                }
+
+                val reqBuilder = newRequestBuilder("$baseUrl/v1/static/youbike")
+                val savedEtag = cachedBlob?.etag.orEmpty()
+                if (savedEtag.isNotBlank() && cachedBlob != null && cachedBlob.bytes.isNotEmpty()) {
+                    reqBuilder.header("If-None-Match", savedEtag)
+                }
+
+                try {
+                    client.newCall(reqBuilder.build()).execute().use { response ->
+                        when {
+                            response.code == 304 -> {
+                                val ts = System.currentTimeMillis()
+                                runCatching {
+                                    localDb.touchBlobTimestamp(TaipeiBusLocalCacheDb.KEY_YOUBIKE_CATALOG, ts)
+                                }
+                                var stations = localDb.loadAllYouBikeStations()
+                                if (stations.isEmpty() && cachedBlob != null && cachedBlob.bytes.isNotEmpty()) {
+                                    val decoded = YouBikeStaticCatalog.ADAPTER.decode(cachedBlob.bytes)
+                                    stations = localDb.upsertYouBikeStaticCatalog(decoded, ts)
+                                }
+                                if (stations.isNotEmpty()) {
+                                    hasYouBikeStaticCatalog = true
+                                    youBikeCatalogLoadedAtMs = ts
+                                }
+                                stations
+                            }
+
+                            response.isSuccessful -> {
+                                val bytes = response.body.bytes()
+                                val decoded = YouBikeStaticCatalog.ADAPTER.decode(bytes)
+                                val newEtag = response.header("ETag")?.trim().orEmpty()
+                                val ts = System.currentTimeMillis()
+                                runCatching {
+                                    localDb.putBlob(
+                                        key = TaipeiBusLocalCacheDb.KEY_YOUBIKE_CATALOG,
+                                        bytes = bytes,
+                                        etag = newEtag,
+                                        updatedAtMs = ts,
+                                    )
+                                }
+                                val merged = localDb.upsertYouBikeStaticCatalog(decoded, ts)
+                                if (merged.isNotEmpty()) {
+                                    hasYouBikeStaticCatalog = true
+                                    youBikeCatalogLoadedAtMs = ts
+                                }
+                                merged
+                            }
+
+                            else -> {
+                                localDb.loadAllYouBikeStations().also {
+                                    if (it.isNotEmpty()) hasYouBikeStaticCatalog = true
+                                }
+                            }
+                        }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    localDb.loadAllYouBikeStations().also {
+                        if (it.isNotEmpty()) hasYouBikeStaticCatalog = true
+                    }
+                }
+            }
+        }
+
     suspend fun ensureRoutesLoaded() = ensureStaticBundleLoaded()
 
     suspend fun ensureStopsCatalogLoaded(): List<BusStopSearchResult> {
@@ -156,20 +375,26 @@ class TaipeiBusRepository(
     }
 
     /**
-     * Queries the backend's complete in-memory live bus store by license plate so search works
-     * city-wide even when the user's map viewport is zoomed into a small neighborhood.
+     * Queries the backend's complete in-memory live bus store by license plate (and optionally
+     * route name when on the Plates tab, or blank query for top active buses) so search matches
+     * the pre-server full-city behavior even when the map viewport is zoomed into one neighborhood.
      */
-    suspend fun searchRemoteBusesByPlate(query: String, limit: Int = 60): List<BusInfo> =
+    suspend fun searchRemoteBusesByPlate(
+        query: String,
+        allowRouteMatch: Boolean = false,
+        limit: Int = 60,
+    ): List<BusInfo> =
         withContext(Dispatchers.IO) {
             val trimmed = query.trim()
-            if (trimmed.isEmpty()) return@withContext emptyList()
             runCatching { ensureStaticBundleLoaded() }
 
-            val url = "$baseUrl/v1/search/buses".toHttpUrl().newBuilder()
+            val urlBuilder = "$baseUrl/v1/search/buses".toHttpUrl().newBuilder()
                 .addQueryParameter("q", trimmed)
                 .addQueryParameter("limit", limit.toString())
-                .build()
-            val req = newRequestBuilder(url.toString()).build()
+            if (allowRouteMatch) {
+                urlBuilder.addQueryParameter("allowRoute", "1")
+            }
+            val req = newRequestBuilder(urlBuilder.build().toString()).build()
 
             client.newCall(req).execute().use { response ->
                 if (!response.isSuccessful) return@withContext emptyList()
@@ -599,71 +824,103 @@ class TaipeiBusRepository(
 
         shapeFetchMutex.withLock {
             if (shapesByRouteId.containsKey(routeId)) return@withLock
-            val diskFile = File(shapesCacheDir, "route_$routeId.pb")
-            val etagFile = File(shapesCacheDir, "route_$routeId.etag")
             val now = System.currentTimeMillis()
-            if (diskFile.isFile && diskFile.length() > 0L &&
-                (now - diskFile.lastModified()) < SHAPE_DISK_FRESH_MS
-            ) {
-                runCatching {
-                    val decoded = RouteShapeResponse.ADAPTER.decode(diskFile.readBytes())
-                    storeDecodedShape(decoded)
+            val cached = runCatching { localDb.getRouteShape(routeId) }.getOrNull()
+            if (cached != null && cached.bytes.isNotEmpty()) {
+                val decodedOk = runCatching {
+                    storeDecodedShape(RouteShapeResponse.ADAPTER.decode(cached.bytes))
+                }.isSuccess
+                if (decodedOk) {
+                    if ((now - cached.updatedAtMs) >= SHAPE_DISK_FRESH_MS) {
+                        scheduleBackgroundShapeRevalidate(routeId, cached.etag)
+                    }
                     return@withLock
                 }
             }
 
             val reqBuilder = newRequestBuilder("$baseUrl/v1/routes/$routeId/shape")
-            val savedEtag = etagFile.takeIf { it.isFile }?.readText()?.trim().orEmpty()
-            if (savedEtag.isNotBlank() && diskFile.isFile && diskFile.length() > 0L) {
-                reqBuilder.header("If-None-Match", savedEtag)
+            if (cached != null && cached.etag.isNotBlank()) {
+                reqBuilder.header("If-None-Match", cached.etag)
             }
 
             runCatching {
                 client.newCall(reqBuilder.build()).execute().use { resp ->
                     when {
-                        resp.code == 304 && diskFile.isFile -> {
-                            diskFile.setLastModified(System.currentTimeMillis())
-                            storeDecodedShape(RouteShapeResponse.ADAPTER.decode(diskFile.readBytes()))
+                        resp.code == 304 && cached != null -> {
+                            val ts = System.currentTimeMillis()
+                            runCatching { localDb.touchRouteShapeTimestamp(routeId, ts) }
+                            storeDecodedShape(RouteShapeResponse.ADAPTER.decode(cached.bytes))
                         }
+
                         resp.isSuccessful -> {
                             val bytes = resp.body.bytes()
                             val decoded = RouteShapeResponse.ADAPTER.decode(bytes)
                             storeDecodedShape(decoded)
-                            writeAtomic(diskFile, bytes)
-                            resp.header("ETag")?.trim()?.takeIf { it.isNotBlank() }?.let {
-                                etagFile.writeText(it)
+                            val newEtag = resp.header("ETag")?.trim().orEmpty()
+                            runCatching {
+                                localDb.putRouteShape(routeId, bytes, newEtag, System.currentTimeMillis())
                             }
                         }
-                        else -> {
-                            if (diskFile.isFile && diskFile.length() > 0L) {
-                                storeDecodedShape(RouteShapeResponse.ADAPTER.decode(diskFile.readBytes()))
-                            }
-                        }
-                    }
-                }
-            }.onFailure {
-                if (diskFile.isFile && diskFile.length() > 0L) {
-                    runCatching {
-                        storeDecodedShape(RouteShapeResponse.ADAPTER.decode(diskFile.readBytes()))
+
+                        else -> Unit
                     }
                 }
             }
         }
     }
 
+    private fun scheduleBackgroundShapeRevalidate(routeId: Int, savedEtag: String) {
+        if (!revalidatingShapeIds.add(routeId)) return
+        repoScope.launch {
+            try {
+                val reqBuilder = newRequestBuilder("$baseUrl/v1/routes/$routeId/shape")
+                if (savedEtag.isNotBlank()) {
+                    reqBuilder.header("If-None-Match", savedEtag)
+                }
+                client.newCall(reqBuilder.build()).execute().use { resp ->
+                    val ts = System.currentTimeMillis()
+                    when {
+                        resp.code == 304 -> {
+                            runCatching { localDb.touchRouteShapeTimestamp(routeId, ts) }
+                        }
+
+                        resp.isSuccessful -> {
+                            val bytes = resp.body.bytes()
+                            val decoded = RouteShapeResponse.ADAPTER.decode(bytes)
+                            storeDecodedShape(decoded)
+                            val newEtag = resp.header("ETag")?.trim().orEmpty()
+                            runCatching { localDb.putRouteShape(routeId, bytes, newEtag, ts) }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Keep stale-while-revalidate cached shape
+            } finally {
+                revalidatingShapeIds.remove(routeId)
+            }
+        }
+    }
+
     private suspend fun ensureShapesLoadedBatch(routeIds: Set<Int>) {
-        val missing = ArrayList<Int>()
+        val candidateIds = routeIds.filter { it > 0 && !shapesByRouteId.containsKey(it) }
+        if (candidateIds.isEmpty()) return
+
         val now = System.currentTimeMillis()
-        for (id in routeIds) {
-            if (id <= 0 || shapesByRouteId.containsKey(id)) continue
-            val diskFile = File(shapesCacheDir, "route_$id.pb")
-            if (diskFile.isFile && diskFile.length() > 0L &&
-                (now - diskFile.lastModified()) < SHAPE_DISK_FRESH_MS
-            ) {
+        val cachedMap = runCatching { localDb.getRouteShapesBatch(candidateIds) }.getOrDefault(emptyMap())
+        val missing = ArrayList<Int>()
+
+        for (id in candidateIds) {
+            val cached = cachedMap[id]
+            if (cached != null && cached.bytes.isNotEmpty()) {
                 val loaded = runCatching {
-                    storeDecodedShape(RouteShapeResponse.ADAPTER.decode(diskFile.readBytes()))
+                    storeDecodedShape(RouteShapeResponse.ADAPTER.decode(cached.bytes))
                 }.isSuccess
-                if (loaded) continue
+                if (loaded) {
+                    if ((now - cached.updatedAtMs) >= SHAPE_DISK_FRESH_MS) {
+                        scheduleBackgroundShapeRevalidate(id, cached.etag)
+                    }
+                    continue
+                }
             }
             missing.add(id)
         }
@@ -682,10 +939,19 @@ class TaipeiBusRepository(
                     client.newCall(newRequestBuilder(url.toString()).build()).execute().use { resp ->
                         if (resp.isSuccessful) {
                             val batch = BatchRouteShapesResponse.ADAPTER.decode(resp.body.bytes())
+                            val toPersist = ArrayList<Triple<Int, ByteArray, String>>(batch.routes.size)
                             for (routeShape in batch.routes) {
                                 storeDecodedShape(routeShape)
-                                val diskFile = File(shapesCacheDir, "route_${routeShape.route_id}.pb")
-                                writeAtomic(diskFile, RouteShapeResponse.ADAPTER.encode(routeShape))
+                                toPersist.add(
+                                    Triple(
+                                        routeShape.route_id,
+                                        RouteShapeResponse.ADAPTER.encode(routeShape),
+                                        "",
+                                    ),
+                                )
+                            }
+                            runCatching {
+                                localDb.putRouteShapesBatch(toPersist, System.currentTimeMillis())
                             }
                         }
                     }
@@ -934,20 +1200,9 @@ class TaipeiBusRepository(
         return builder
     }
 
-    private fun writeAtomic(target: File, bytes: ByteArray) {
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        tmp.writeBytes(bytes)
-        if (target.exists() && !target.delete()) {
-            tmp.copyTo(target, overwrite = true)
-            tmp.delete()
-        } else if (!tmp.renameTo(target)) {
-            tmp.copyTo(target, overwrite = true)
-            tmp.delete()
-        }
-    }
-
     companion object {
         private const val STATIC_REFRESH_INTERVAL_MS = 6L * 3600_000L
-        private const val SHAPE_DISK_FRESH_MS = 12L * 3600_000L
+        private const val YOUBIKE_CATALOG_REFRESH_INTERVAL_MS = 6L * 3600_000L
+        private const val SHAPE_DISK_FRESH_MS = 24L * 3600_000L
     }
 }

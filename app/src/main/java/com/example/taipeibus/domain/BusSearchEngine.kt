@@ -6,6 +6,7 @@ import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.BusSearchResults
 import com.example.taipeibus.data.BusStopSearchResult
 import com.example.taipeibus.data.PassingStopCandidate
+import com.example.taipeibus.data.RouteActiveCountInfo
 import com.example.taipeibus.data.SearchFilterTab
 
 object BusSearchEngine {
@@ -112,6 +113,7 @@ object BusSearchEngine {
         allStops: List<BusStopSearchResult> = emptyList(),
         pinnedBusIds: Set<String>,
         pinnedLineKeys: Set<String> = emptySet(),
+        routeActiveCounts: Map<Int, RouteActiveCountInfo> = emptyMap(),
         maxLines: Int = 40,
         maxStops: Int = 40,
         maxPlates: Int = 60,
@@ -181,6 +183,23 @@ object BusSearchEngine {
                 }
                 if (pinnedBusIds.contains(bus.busId)) {
                     group.pinnedCount++
+                }
+            }
+
+            // Merge citywide active counts from backend so routes outside the current viewport
+            // still show accurate active bus counts, Go/Back pills, and popular-route ranking.
+            if (routeActiveCounts.isNotEmpty()) {
+                for ((mainRouteId, countInfo) in routeActiveCounts) {
+                    val group = groupsByKey[mainRouteId.toString()] ?: continue
+                    if (countInfo.goCount > group.goCount) {
+                        group.goCount = countInfo.goCount
+                    }
+                    if (countInfo.backCount > group.backCount) {
+                        group.backCount = countInfo.backCount
+                    }
+                    if (countInfo.totalCount > group.activeBusCount) {
+                        group.activeBusCount = countInfo.totalCount
+                    }
                 }
             }
 

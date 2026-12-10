@@ -12,9 +12,9 @@ services:
     environment:
       PORT: "8080"
       HOST: "0.0.0.0"
-      BUS_POLL_MS: "6000"
-      ETA_POLL_MS: "12000"
-      YOUBIKE_POLL_MS: "30000"
+      BUS_POLL_MS: "5000"
+      ETA_POLL_MS: "10000"
+      YOUBIKE_POLL_MS: "15000"
       IDLE_GRACE_MS: "60000"
       STATIC_TTL_MS: "43200000"
       RATE_LIMIT_PER_MIN: "240"

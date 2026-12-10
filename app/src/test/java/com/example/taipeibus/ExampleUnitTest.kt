@@ -8,6 +8,7 @@ import com.example.taipeibus.data.EtaStatusCategory
 import com.example.taipeibus.data.LiveStreamAccumulator
 import com.example.taipeibus.data.PassingStopCandidate
 import com.example.taipeibus.data.ProtoMappers
+import com.example.taipeibus.data.RouteActiveCountInfo
 import com.example.taipeibus.data.SearchFilterTab
 import com.example.taipeibus.data.SelectedStopGroupOverlay
 import com.example.taipeibus.data.StopEtaInfo
@@ -16,6 +17,7 @@ import com.example.taipeibus.data.StopRouteEntry
 import com.example.taipeibus.data.TaggedRoutePolyline
 import com.example.taipeibus.data.ViewportFilterHelper
 import com.example.taipeibus.data.YouBikeColorTier
+import com.example.taipeibus.data.YouBikeStation
 import com.example.taipeibus.data.etaSortRankSeconds
 import com.example.taipeibus.data.util.TaipeiTimeParser
 import com.example.taipeibus.domain.BusSearchEngine
@@ -27,7 +29,9 @@ import com.example.taipeibus.proto.v1.BusRecord
 import com.example.taipeibus.proto.v1.EstimateRecord
 import com.example.taipeibus.proto.v1.LiveDelta
 import com.example.taipeibus.proto.v1.LiveSnapshot
+import com.example.taipeibus.proto.v1.RouteActiveCount
 import com.example.taipeibus.proto.v1.ServerMessage
+import com.example.taipeibus.proto.v1.YouBikeAvailabilityRecord
 import com.example.taipeibus.proto.v1.YouBikeRecord
 import com.example.taipeibus.shared.CoordPacker
 import com.example.taipeibus.ui.BusMapUiState
@@ -168,7 +172,7 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun viewportFilterHelper_pads1_5xAndTriggersUpdateOnlyWhenMovingOutside() {
+    fun viewportFilterHelper_pads3xAndTriggersEarlyPrefetchWithHysteresis() {
         val initial = CameraViewport(
             minLat = 25.02,
             maxLat = 25.06,
@@ -176,18 +180,231 @@ class ExampleUnitTest {
             maxLon = 121.54,
             zoom = 14.0,
         )
+        // 3.0x bbox = +100% span on each side: [24.98, 25.10] x [121.46, 121.58]
         val padded = ViewportFilterHelper.computePaddedBBox(initial)
-        assertEquals(CoordPacker.toE6(25.01), padded.min_lat_e6)
-        assertEquals(CoordPacker.toE6(25.07), padded.max_lat_e6)
+        assertEquals(CoordPacker.toE6(24.98), padded.min_lat_e6)
+        assertEquals(CoordPacker.toE6(25.10), padded.max_lat_e6)
+        assertEquals(CoordPacker.toE6(121.46), padded.min_lon_e6)
+        assertEquals(CoordPacker.toE6(121.58), padded.max_lon_e6)
 
-        val smallPan = initial.copy(minLat = 25.025, maxLat = 25.065)
-        assertFalse(ViewportFilterHelper.needsFilterUpdateForViewport(smallPan, padded, 14.0))
+        // Moderate pan well inside the 3.0x buffer does not re-subscribe yet
+        val moderatePan = initial.copy(minLat = 25.035, maxLat = 25.075)
+        assertFalse(ViewportFilterHelper.needsFilterUpdateForViewport(moderatePan, padded, 14.0))
 
-        val bigPan = initial.copy(minLat = 25.04, maxLat = 25.08)
-        assertTrue(ViewportFilterHelper.needsFilterUpdateForViewport(bigPan, padded, 14.0))
+        // Approaching within 35% of screen span from padded edge triggers early prefetch
+        val earlyEdgePan = initial.copy(minLat = 25.05, maxLat = 25.09)
+        assertTrue(ViewportFilterHelper.needsFilterUpdateForViewport(earlyEdgePan, padded, 14.0))
 
-        val crossedZoom = initial.copy(zoom = 11.5)
-        assertTrue(ViewportFilterHelper.needsFilterUpdateForViewport(crossedZoom, padded, 14.0))
+        // Crossing bus zoom threshold (10.5) triggers update
+        val crossedBusZoom = initial.copy(zoom = 10.0)
+        assertTrue(ViewportFilterHelper.needsFilterUpdateForViewport(crossedBusZoom, padded, 11.0))
+    }
+
+    @Test
+    fun liveStreamAccumulator_hydratesCacheMergesSlimYouBikeTracksRouteCountsAndRetainsCache() {
+        val route307 = BusRouteMeta(
+            id = 101,
+            pathAttributeId = 1010,
+            nameZh = "307",
+            nameEn = "307",
+            pathAttributeName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
+        )
+        val routesById = mapOf(101 to route307)
+        val routesByPath = mapOf(1010 to route307)
+        val accumulator = LiveStreamAccumulator()
+
+        val cachedStation = YouBikeStation(
+            stationNo = "500101001",
+            areaCode = YouBikeStation.AREA_CODE_TAIPEI,
+            nameTw = "捷運科技大樓站",
+            districtTw = "大安區",
+            addressTw = "復興南路二段",
+            status = 1,
+            totalSpaces = 28,
+            availableBikes = 10,
+            ordinaryBikes = 8,
+            electricBikes = 2,
+            emptySpaces = 18,
+            forbiddenSpaces = 0,
+            latitude = 25.02605,
+            longitude = 121.5436,
+            updatedAt = "2026-11-02 21:00:00",
+        )
+        val cachedBus = BusInfo(
+            busId = "OLD-001",
+            routeId = "101",
+            mainRouteId = 101,
+            pathAttributeId = 1010,
+            routeName = "307",
+            subRouteName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
+            goBack = "0",
+            longitude = 121.52,
+            latitude = 25.04,
+            speed = 20,
+            azimuth = 90f,
+            carType = "1",
+            dutyStatus = "1",
+            busStatus = "0",
+            dataTime = "2026-11-02 21:00:00",
+        )
+
+        val t0 = 1_000_000L
+        val hydrated = accumulator.hydrateFromCache(
+            buses = listOf(cachedBus),
+            youBikeStations = listOf(cachedStation),
+            routeActiveCounts = mapOf(101 to RouteActiveCountInfo(101, goCount = 12, backCount = 9)),
+            busUpdateTime = "2026-11-02 21:00:00",
+            totalActiveBuses = 1400,
+            nowMs = t0,
+        )
+        assertEquals(1, hydrated.buses.size)
+        assertEquals(1, hydrated.youBikeStations.size)
+        assertEquals(21, hydrated.routeActiveCounts[101]!!.totalCount)
+
+        // Apply slim YouBike snapshot + new bus with retainCache=true:
+        // OLD-001 stays in cache (within 180s TTL), slim YouBike updates counts while keeping name/coords
+        val snap = ServerMessage(
+            snapshot = LiveSnapshot(
+                revision = 20L,
+                server_time_ms = t0 + 10_000L,
+                bus_update_time = "2026-11-02 21:00:10",
+                total_active_buses = 1410,
+                buses = listOf(
+                    BusRecord(
+                        bus_id = "NEW-002",
+                        main_route_id = 101,
+                        path_attribute_id = 1010,
+                        go_back = 1,
+                        lat_e6 = CoordPacker.toE6(25.05),
+                        lon_e6 = CoordPacker.toE6(121.53),
+                    ),
+                ),
+                youbike_availability = listOf(
+                    YouBikeAvailabilityRecord(
+                        station_no = "500101001",
+                        status = 1,
+                        available_bikes = 15,
+                        ordinary_bikes = 12,
+                        electric_bikes = 3,
+                        empty_spaces = 13,
+                        forbidden_spaces = 0,
+                        updated_at = "2026-11-02 21:00:10",
+                    ),
+                    YouBikeAvailabilityRecord(
+                        station_no = "999999999", // unknown station triggers catalog re-sync flag
+                        status = 1,
+                        available_bikes = 5,
+                        ordinary_bikes = 5,
+                        electric_bikes = 0,
+                        empty_spaces = 5,
+                    ),
+                ),
+                route_active_counts = listOf(
+                    RouteActiveCount(main_route_id = 101, go_count = 14, back_count = 10, other_count = 1),
+                ),
+            ),
+        )
+        val state2 = accumulator.apply(
+            message = snap,
+            routesById = routesById,
+            routesByPathAttr = routesByPath,
+            retainCache = true,
+            nowMs = t0 + 10_000L,
+        )!!
+        assertEquals(2, state2.buses.size)
+        assertNotNull(state2.busesById["OLD-001"])
+        assertNotNull(state2.busesById["NEW-002"])
+        assertTrue(state2.hasUnknownYouBikeStation)
+        val updatedSt = state2.youBikeByNo["500101001"]!!
+        assertEquals("捷運科技大樓站", updatedSt.nameTw)
+        assertEquals(12, updatedSt.ordinaryBikes)
+        assertEquals(3, updatedSt.electricBikes)
+        assertEquals(13, updatedSt.emptySpaces)
+        assertEquals(25, state2.routeActiveCounts[101]!!.totalCount)
+
+        // After >180s without refresh, OLD-001 is lazily pruned while NEW-002 stays when updated
+        val state3 = accumulator.apply(
+            message = ServerMessage(
+                delta = LiveDelta(
+                    base_revision = 20L,
+                    revision = 21L,
+                    bus_upserts = listOf(
+                        BusRecord(
+                            bus_id = "NEW-002",
+                            main_route_id = 101,
+                            path_attribute_id = 1010,
+                            go_back = 1,
+                            lat_e6 = CoordPacker.toE6(25.051),
+                            lon_e6 = CoordPacker.toE6(121.531),
+                        ),
+                    ),
+                ),
+            ),
+            routesById = routesById,
+            routesByPathAttr = routesByPath,
+            retainCache = true,
+            nowMs = t0 + LiveStreamAccumulator.STALE_BUS_TTL_MS + 5_000L,
+        )!!
+        assertNull(state3.busesById["OLD-001"])
+        assertNotNull(state3.busesById["NEW-002"])
+    }
+
+    @Test
+    fun buildYouBikeGeoJsonForViewport_cullsDistantStationsAndRespectsMinRenderZoom() {
+        val near = YouBikeStation(
+            stationNo = "5001",
+            areaCode = YouBikeStation.AREA_CODE_TAIPEI,
+            nameTw = "近站",
+            districtTw = "中正區",
+            addressTw = "忠孝西路",
+            status = 1,
+            totalSpaces = 20,
+            availableBikes = 10,
+            ordinaryBikes = 10,
+            electricBikes = 0,
+            emptySpaces = 10,
+            forbiddenSpaces = 0,
+            latitude = 25.0462,
+            longitude = 121.5175,
+            updatedAt = "2026-11-02 21:00:00",
+        )
+        val far = near.copy(stationNo = "5002", nameTw = "遠站", latitude = 25.1800, longitude = 121.4400)
+        val zoomedInViewport = CameraViewport(
+            minLat = 25.04,
+            maxLat = 25.05,
+            minLon = 121.51,
+            maxLon = 121.52,
+            zoom = 14.5,
+        )
+        val (jsonIn, renderedIn) = GeoJsonSerializer.buildYouBikeGeoJsonForViewport(
+            stations = listOf(near, far),
+            selectedStationNo = null,
+            viewport = zoomedInViewport,
+        )
+        assertEquals(listOf("5001"), renderedIn.map { it.stationNo })
+        assertEquals(1, FeatureCollection.fromJson(jsonIn).features()!!.size)
+
+        // When zoomed out below 13.0, only the selected station (if any) is rendered
+        val zoomedOutViewport = zoomedInViewport.copy(zoom = 11.5)
+        val (_, renderedOutNone) = GeoJsonSerializer.buildYouBikeGeoJsonForViewport(
+            stations = listOf(near, far),
+            selectedStationNo = null,
+            viewport = zoomedOutViewport,
+        )
+        assertTrue(renderedOutNone.isEmpty())
+
+        val (_, renderedOutSelected) = GeoJsonSerializer.buildYouBikeGeoJsonForViewport(
+            stations = listOf(near, far),
+            selectedStationNo = "5002",
+            viewport = zoomedOutViewport,
+        )
+        assertEquals(listOf("5002"), renderedOutSelected.map { it.stationNo })
     }
 
     @Test
@@ -583,6 +800,25 @@ class ExampleUnitTest {
         assertEquals(1, inactiveLine.lines.size)
         assertEquals("市民小巴9", inactiveLine.lines[0].routeName)
         assertEquals(0, inactiveLine.lines[0].activeBusCount)
+
+        // 5. Citywide routeActiveCounts populate accurate counts even when liveBuses is viewport-scoped
+        val withCityCounts = BusSearchEngine.search(
+            query = "",
+            tab = SearchFilterTab.ROUTES,
+            liveBuses = emptyList(),
+            allRoutes = allRoutes,
+            pinnedBusIds = emptySet(),
+            routeActiveCounts = mapOf(
+                101 to RouteActiveCountInfo(101, goCount = 18, backCount = 15),
+                202 to RouteActiveCountInfo(202, goCount = 4, backCount = 3),
+            ),
+        )
+        assertEquals("307", withCityCounts.lines[0].routeName)
+        assertEquals(33, withCityCounts.lines[0].activeBusCount)
+        assertEquals(18, withCityCounts.lines[0].goCount)
+        assertEquals(15, withCityCounts.lines[0].backCount)
+        assertEquals("紅30", withCityCounts.lines[1].routeName)
+        assertEquals(7, withCityCounts.lines[1].activeBusCount)
     }
 
     @Test

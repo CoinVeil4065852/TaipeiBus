@@ -18,6 +18,7 @@ import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import kotlin.math.roundToInt
 
@@ -25,6 +26,13 @@ class BusUpstreamClient(
     private val httpClient: OkHttpClient,
     private val baseUrl: String = DEFAULT_BASE_URL,
 ) : BusUpstreamSource {
+
+    private data class ConditionalHeaders(
+        val etag: String?,
+        val lastModified: String?,
+    )
+
+    private val conditionalCache = ConcurrentHashMap<String, ConditionalHeaders>()
 
     override suspend fun fetchRoutes(): RouteCatalogData = withContext(Dispatchers.IO) {
         streamGzJson("GetRoute.gz") { reader ->
@@ -120,9 +128,9 @@ class BusUpstreamClient(
         }
     }
 
-    override suspend fun fetchLiveBuses(routeCatalog: RouteCatalogData): LiveBusBatch =
+    override suspend fun fetchLiveBuses(routeCatalog: RouteCatalogData): LiveBusBatch? =
         withContext(Dispatchers.IO) {
-            streamGzJson("GetBusData.gz") { reader ->
+            streamGzJsonConditional("GetBusData.gz") { reader ->
                 var updateTime = ""
                 val buses = HashMap<String, BusRecord>(2500)
 
@@ -159,9 +167,9 @@ class BusUpstreamClient(
             }
         }
 
-    override suspend fun fetchEstimates(): Map<Int, List<EstimateRecord>> =
+    override suspend fun fetchEstimates(): Map<Int, List<EstimateRecord>>? =
         withContext(Dispatchers.IO) {
-            streamGzJson("GetEstimateTime.gz") { reader ->
+            streamGzJsonConditional("GetEstimateTime.gz") { reader ->
                 val byStop = HashMap<Int, MutableList<EstimateRecord>>(32_768)
                 reader.beginObject()
                 while (reader.hasNext()) {
@@ -220,6 +228,38 @@ class BusUpstreamClient(
             openJsonReaderFromGz(response.body.byteStream()).use { reader ->
                 return parser(reader)
             }
+        }
+    }
+
+    private fun <T> streamGzJsonConditional(fileName: String, parser: (JsonReader) -> T): T? {
+        val cached = conditionalCache[fileName]
+        val reqBuilder = Request.Builder()
+            .url("$baseUrl/$fileName")
+            .header("User-Agent", "TaipeiBusBackend/1.0 (+https://github.com/CoinVeil4065852/TaipeiBus)")
+            .cacheControl(CacheControl.FORCE_NETWORK)
+        cached?.etag?.takeIf { it.isNotBlank() }?.let {
+            reqBuilder.header("If-None-Match", it)
+        }
+        cached?.lastModified?.takeIf { it.isNotBlank() }?.let {
+            reqBuilder.header("If-Modified-Since", it)
+        }
+
+        httpClient.newCall(reqBuilder.build()).execute().use { response ->
+            if (response.code == 304) {
+                return null
+            }
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Upstream $fileName failed: HTTP ${response.code}")
+            }
+            val parsed = openJsonReaderFromGz(response.body.byteStream()).use { reader ->
+                parser(reader)
+            }
+            val nextEtag = response.header("ETag")?.takeIf { it.isNotBlank() }
+            val nextLastMod = response.header("Last-Modified")?.takeIf { it.isNotBlank() }
+            if (nextEtag != null || nextLastMod != null) {
+                conditionalCache[fileName] = ConditionalHeaders(nextEtag, nextLastMod)
+            }
+            return parsed
         }
     }
 

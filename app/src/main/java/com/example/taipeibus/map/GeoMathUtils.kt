@@ -11,8 +11,9 @@ data class RenderedBusPose(
 )
 
 /**
- * Represents the current MapLibre camera viewport with a precomputed 60% overscan buffer
- * for culling live bus features outside the visible region.
+ * Represents the current MapLibre camera viewport with precomputed overscan buffers
+ * for culling live bus (90% overscan) and YouBike (110% overscan) features outside
+ * the visible region while keeping fast panning completely pop-in-free.
  */
 data class CameraViewport(
     val minLat: Double = 24.4,
@@ -29,13 +30,22 @@ data class CameraViewport(
     val paddedMinLon: Double = minLon - lonSpan * VIEWPORT_OVERSCAN_RATIO
     val paddedMaxLon: Double = maxLon + lonSpan * VIEWPORT_OVERSCAN_RATIO
 
+    val ybPaddedMinLat: Double = minLat - latSpan * YOUBIKE_OVERSCAN_RATIO
+    val ybPaddedMaxLat: Double = maxLat + latSpan * YOUBIKE_OVERSCAN_RATIO
+    val ybPaddedMinLon: Double = minLon - lonSpan * YOUBIKE_OVERSCAN_RATIO
+    val ybPaddedMaxLon: Double = maxLon + lonSpan * YOUBIKE_OVERSCAN_RATIO
+
     fun containsWithOverscan(lat: Double, lon: Double): Boolean {
         return lat in paddedMinLat..paddedMaxLat && lon in paddedMinLon..paddedMaxLon
     }
 
+    fun containsWithYouBikeOverscan(lat: Double, lon: Double): Boolean {
+        return lat in ybPaddedMinLat..ybPaddedMaxLat && lon in ybPaddedMinLon..ybPaddedMaxLon
+    }
+
     /**
-     * Returns true if this viewport (plus a 15% inner safety margin on all 4 edges)
-     * is completely contained within [built]'s 60%-overscanned bounds, and [built]
+     * Returns true if this viewport (plus a 30% inner safety margin on all 4 edges)
+     * is completely contained within [built]'s 90%-overscanned bounds, and [built]
      * is not more than 7x larger in area (after zooming in by > ~1.4 zoom levels).
      */
     fun isCoveredBy(built: CameraViewport): Boolean {
@@ -50,9 +60,31 @@ data class CameraViewport(
         return areaRatio <= 7.0
     }
 
+    /**
+     * Returns true if YouBike stations rendered for [built] still cover this viewport
+     * with a 35% inner safety margin and matching render-zoom visibility state.
+     */
+    fun isYouBikeCoveredBy(built: CameraViewport): Boolean {
+        val wasVisible = built.zoom >= YOUBIKE_MIN_RENDER_ZOOM
+        val nowVisible = zoom >= YOUBIKE_MIN_RENDER_ZOOM
+        if (wasVisible != nowVisible) return false
+        if (!nowVisible) return true
+        val marginLat = latSpan * 0.35
+        val marginLon = lonSpan * 0.35
+        val insideBounds = (minLat - marginLat) >= built.ybPaddedMinLat &&
+                (maxLat + marginLat) <= built.ybPaddedMaxLat &&
+                (minLon - marginLon) >= built.ybPaddedMinLon &&
+                (maxLon + marginLon) <= built.ybPaddedMaxLon
+        if (!insideBounds) return false
+        val areaRatio = (built.latSpan * built.lonSpan) / (latSpan * lonSpan)
+        return areaRatio <= 7.0
+    }
+
     companion object {
-        const val VIEWPORT_OVERSCAN_RATIO = 0.60
-        const val SAFETY_MARGIN_RATIO = 0.15
+        const val VIEWPORT_OVERSCAN_RATIO = 0.90
+        const val SAFETY_MARGIN_RATIO = 0.30
+        const val YOUBIKE_OVERSCAN_RATIO = 1.10
+        const val YOUBIKE_MIN_RENDER_ZOOM = 13.0
     }
 }
 

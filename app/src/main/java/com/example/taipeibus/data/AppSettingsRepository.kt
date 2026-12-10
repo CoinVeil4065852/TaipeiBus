@@ -25,10 +25,8 @@ enum class ThemeMode(
 }
 
 data class AppSettings(
-    // Decoupled individual update intervals (in seconds)
-    val busUpdateIntervalSeconds: Int = DEFAULT_BUS_UPDATE_INTERVAL_SEC,
-    val etaUpdateIntervalSeconds: Int = DEFAULT_ETA_UPDATE_INTERVAL_SEC,
-    val youBikeUpdateIntervalSeconds: Int = DEFAULT_YOUBIKE_UPDATE_INTERVAL_SEC,
+    // On-device GPS location sensor update interval (in seconds).
+    // Live bus, ETA, and YouBike updates are pushed automatically by the server.
     val userLocationUpdateIntervalSeconds: Int = DEFAULT_USER_LOCATION_INTERVAL_SEC,
     // Feature toggles
     val isBusEnabled: Boolean = true,
@@ -44,17 +42,11 @@ data class AppSettings(
     val lastTileUpdateEpochMillis: Long = 0L,
 ) {
     companion object {
-        const val DEFAULT_BUS_UPDATE_INTERVAL_SEC = 15
-        const val DEFAULT_ETA_UPDATE_INTERVAL_SEC = 15
-        const val DEFAULT_YOUBIKE_UPDATE_INTERVAL_SEC = 30
         const val DEFAULT_USER_LOCATION_INTERVAL_SEC = 5
 
         const val DEFAULT_BUILDING_OPACITY_PERCENT = 86
         const val DEFAULT_BUILDING_HEIGHT_SCALE_PERCENT = 100
 
-        val AVAILABLE_BUS_INTERVALS_SEC = listOf(5, 10, 15, 30, 60)
-        val AVAILABLE_ETA_INTERVALS_SEC = listOf(10, 15, 30, 60)
-        val AVAILABLE_YOUBIKE_INTERVALS_SEC = listOf(15, 30, 60, 120)
         val AVAILABLE_USER_LOCATION_INTERVALS_SEC = listOf(2, 5, 10, 15, 30)
 
         val AVAILABLE_BUILDING_OPACITIES_PERCENT = listOf(45, 65, 86, 100)
@@ -71,26 +63,6 @@ class AppSettingsRepository(context: Context) {
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private fun readFromPrefs(): AppSettings {
-        val legacyInterval = prefs.getInt(
-            KEY_LEGACY_UPDATE_INTERVAL_SEC,
-            AppSettings.DEFAULT_BUS_UPDATE_INTERVAL_SEC,
-        ).coerceIn(3, 300)
-
-        val busInterval = prefs.getInt(
-            KEY_BUS_UPDATE_INTERVAL_SEC,
-            legacyInterval,
-        ).coerceIn(3, 300)
-
-        val etaInterval = prefs.getInt(
-            KEY_ETA_UPDATE_INTERVAL_SEC,
-            legacyInterval,
-        ).coerceIn(5, 300)
-
-        val youBikeInterval = prefs.getInt(
-            KEY_YOUBIKE_UPDATE_INTERVAL_SEC,
-            AppSettings.DEFAULT_YOUBIKE_UPDATE_INTERVAL_SEC,
-        ).coerceIn(10, 600)
-
         val userLocInterval = prefs.getInt(
             KEY_USER_LOC_UPDATE_INTERVAL_SEC,
             AppSettings.DEFAULT_USER_LOCATION_INTERVAL_SEC,
@@ -115,9 +87,6 @@ class AppSettingsRepository(context: Context) {
         val lastUpdate = prefs.getLong(KEY_LAST_TILE_UPDATE_MS, 0L)
 
         return AppSettings(
-            busUpdateIntervalSeconds = busInterval,
-            etaUpdateIntervalSeconds = etaInterval,
-            youBikeUpdateIntervalSeconds = youBikeInterval,
             userLocationUpdateIntervalSeconds = userLocInterval,
             isBusEnabled = busEnabled,
             isYouBikeEnabled = youBikeEnabled,
@@ -129,24 +98,6 @@ class AppSettingsRepository(context: Context) {
             customMbtilesFileName = customFile,
             lastTileUpdateEpochMillis = lastUpdate,
         )
-    }
-
-    fun setBusUpdateIntervalSeconds(seconds: Int) {
-        val clamped = seconds.coerceIn(3, 300)
-        prefs.edit().putInt(KEY_BUS_UPDATE_INTERVAL_SEC, clamped).apply()
-        _settings.update { it.copy(busUpdateIntervalSeconds = clamped) }
-    }
-
-    fun setEtaUpdateIntervalSeconds(seconds: Int) {
-        val clamped = seconds.coerceIn(5, 300)
-        prefs.edit().putInt(KEY_ETA_UPDATE_INTERVAL_SEC, clamped).apply()
-        _settings.update { it.copy(etaUpdateIntervalSeconds = clamped) }
-    }
-
-    fun setYouBikeUpdateIntervalSeconds(seconds: Int) {
-        val clamped = seconds.coerceIn(10, 600)
-        prefs.edit().putInt(KEY_YOUBIKE_UPDATE_INTERVAL_SEC, clamped).apply()
-        _settings.update { it.copy(youBikeUpdateIntervalSeconds = clamped) }
     }
 
     fun setUserLocationUpdateIntervalSeconds(seconds: Int) {
@@ -262,10 +213,6 @@ class AppSettingsRepository(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "taipei_bus_settings"
-        private const val KEY_LEGACY_UPDATE_INTERVAL_SEC = "update_interval_sec"
-        private const val KEY_BUS_UPDATE_INTERVAL_SEC = "bus_update_interval_sec"
-        private const val KEY_ETA_UPDATE_INTERVAL_SEC = "eta_update_interval_sec"
-        private const val KEY_YOUBIKE_UPDATE_INTERVAL_SEC = "youbike_update_interval_sec"
         private const val KEY_USER_LOC_UPDATE_INTERVAL_SEC = "user_loc_update_interval_sec"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_BUS_ENABLED = "bus_enabled"

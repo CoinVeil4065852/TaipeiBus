@@ -26,6 +26,7 @@ import com.example.taipeibus.proto.v1.ServerMessage
 import com.example.taipeibus.proto.v1.StaticBundle
 import com.example.taipeibus.proto.v1.SubscribeFilter
 import com.example.taipeibus.proto.v1.YouBikeRecord
+import com.example.taipeibus.proto.v1.YouBikeStaticCatalog
 import com.example.taipeibus.shared.CoordPacker
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.client.plugins.websocket.webSocket
@@ -64,6 +65,9 @@ private class FakeBusUpstream(
     val shapeFetches = AtomicInteger(0)
     val busFetches = AtomicInteger(0)
     val etaFetches = AtomicInteger(0)
+
+    @Volatile
+    var returnNotModifiedForBuses: Boolean = false
 
     @Volatile
     var liveBuses: Map<String, BusRecord> = mapOf(
@@ -165,9 +169,10 @@ private class FakeBusUpstream(
         )
     }
 
-    override suspend fun fetchLiveBuses(routeCatalog: RouteCatalogData): LiveBusBatch {
+    override suspend fun fetchLiveBuses(routeCatalog: RouteCatalogData): LiveBusBatch? {
         if (fetchDelayMs > 0) delay(fetchDelayMs)
         busFetches.incrementAndGet()
+        if (returnNotModifiedForBuses) return null
         return LiveBusBatch(
             updateTime = "2026-11-02 21:27:06",
             buses = liveBuses,
@@ -357,6 +362,17 @@ class BackendTest {
             val fetchesAfterStop = fakeBus.busFetches.get()
             delay(180L)
             assertEquals(fetchesAfterStop, fakeBus.busFetches.get())
+
+            // 5. HTTP 304 Not Modified (null upstream result) does not bump revision or emit spurious updates
+            val revBefore304 = liveStore.current.revision
+            fakeBus.returnNotModifiedForBuses = true
+            poller.forceRefreshAll(includeEta = false, includeYouBike = false)
+            assertEquals(revBefore304, liveStore.current.revision)
+
+            // 6. Real upstream change immediately bumps revision
+            fakeBus.returnNotModifiedForBuses = false
+            poller.forceRefreshAll(includeEta = false, includeYouBike = false)
+            assertEquals(revBefore304 + 1L, liveStore.current.revision)
         } finally {
             scope.cancel()
         }
@@ -484,7 +500,7 @@ class BackendTest {
         assertEquals(listOf("BUS-B"), msg5!!.delta!!.bus_upserts.map { it.bus_id })
         assertEquals(listOf("BUS-A"), msg5.delta!!.bus_removals)
 
-        // 6. Zoom out below 12 -> BUS-B exits, BUS-PIN stays
+        // 6. Zoom out to 10.5 keeps buses visible; below 10.5 (9.5) -> BUS-B exits, BUS-PIN stays
         session.updateFilter(
             filter1.copy(
                 bbox = BBox(
@@ -493,13 +509,123 @@ class BackendTest {
                     max_lat_e6 = CoordPacker.toE6(25.30),
                     max_lon_e6 = CoordPacker.toE6(121.80),
                 ),
-                zoom_level = 10.5f,
+                zoom_level = 9.5f,
             ),
         )
         val msg6 = session.computeNextMessage(store.current)
         assertNotNull(msg6?.delta)
         assertTrue(msg6!!.delta!!.bus_upserts.isEmpty())
         assertEquals(listOf("BUS-B"), msg6.delta!!.bus_removals)
+    }
+
+    @Test
+    fun liveStreamSession_supportsSlimYouBike_routeActiveCounts_retainCache_andImmediatePush() {
+        val nowMs = AtomicLong(10_000L)
+        val store = LiveStateStore(clock = nowMs::get)
+        val busA = BusRecord(
+            bus_id = "BUS-A",
+            main_route_id = 101,
+            path_attribute_id = 101,
+            go_back = 0,
+            lat_e6 = CoordPacker.toE6(25.0462),
+            lon_e6 = CoordPacker.toE6(121.5175),
+        )
+        val busB = BusRecord(
+            bus_id = "BUS-B",
+            main_route_id = 202,
+            path_attribute_id = 202,
+            go_back = 1,
+            lat_e6 = CoordPacker.toE6(25.1200),
+            lon_e6 = CoordPacker.toE6(121.6200),
+        )
+        val yb1 = YouBikeRecord(
+            station_no = "500101001",
+            area_code_num = 0,
+            name_tw = "捷運科技大樓站",
+            district_tw = "大安區",
+            address_tw = "復興南路二段",
+            status = 1,
+            total_spaces = 28,
+            available_bikes = 12,
+            ordinary_bikes = 10,
+            electric_bikes = 2,
+            empty_spaces = 16,
+            lat_e6 = CoordPacker.toE6(25.0462),
+            lon_e6 = CoordPacker.toE6(121.5175),
+            updated_at = "2026-11-02 21:49:32",
+        )
+
+        store.updateBuses("2026-11-02 21:27:06", mapOf(busA.bus_id to busA, busB.bus_id to busB))
+        store.updateYouBike(mapOf(yb1.station_no to yb1))
+
+        val session = LiveStreamSession()
+        val filter = SubscribeFilter(
+            bbox = BBox(
+                min_lat_e6 = CoordPacker.toE6(25.02),
+                min_lon_e6 = CoordPacker.toE6(121.50),
+                max_lat_e6 = CoordPacker.toE6(25.07),
+                max_lon_e6 = CoordPacker.toE6(121.55),
+            ),
+            zoom_level = 14.0f,
+            enable_buses = true,
+            include_all_buses = true,
+            enable_youbike = true,
+            slim_youbike = true,
+            retain_viewport_cache = true,
+        )
+        session.updateFilter(filter)
+
+        // 1. Initial snapshot contains citywide route_active_counts & slim youbike_availability
+        val snapMsg = session.computeNextMessage(store.current)!!
+        val snap = snapMsg.snapshot!!
+        assertTrue(snap.youbike_stations.isEmpty())
+        assertEquals(1, snap.youbike_availability.size)
+        assertEquals(12, snap.youbike_availability.single().available_bikes)
+        val countsById = snap.route_active_counts.associateBy { it.main_route_id }
+        assertEquals(1, countsById[101]?.go_count)
+        assertEquals(1, countsById[202]?.back_count)
+
+        // 2. Move busA even 1 second later -> pushed IMMEDIATELY with zero throttle
+        nowMs.addAndGet(1_000L)
+        store.updateBuses("2026-11-02 21:27:07", mapOf(busA.bus_id to busA.copy(speed = 40), busB.bus_id to busB))
+        val delta1 = session.computeNextMessage(store.current)!!.delta!!
+        assertEquals(listOf("BUS-A"), delta1.bus_upserts.map { it.bus_id })
+        assertEquals(40, delta1.bus_upserts.single().speed)
+
+        // 3. YouBike update 1 second later -> slim availability pushed IMMEDIATELY
+        nowMs.addAndGet(1_000L)
+        store.updateYouBike(mapOf(yb1.station_no to yb1.copy(available_bikes = 11, empty_spaces = 17)))
+        val ybDelta = session.computeNextMessage(store.current)!!.delta!!
+        assertTrue(ybDelta.youbike_upserts.isEmpty())
+        assertEquals(1, ybDelta.youbike_availability_upserts.size)
+        assertEquals(11, ybDelta.youbike_availability_upserts.single().available_bikes)
+
+        // 4. Pan away with retain_viewport_cache=true -> BUS-A and YouBike NOT emitted in removals,
+        //    while BUS-B enters immediately
+        session.updateFilter(
+            filter.copy(
+                bbox = BBox(
+                    min_lat_e6 = CoordPacker.toE6(25.10),
+                    min_lon_e6 = CoordPacker.toE6(121.60),
+                    max_lat_e6 = CoordPacker.toE6(25.15),
+                    max_lon_e6 = CoordPacker.toE6(121.65),
+                ),
+            ),
+        )
+        val panDelta = session.computeNextMessage(store.current)!!.delta!!
+        assertEquals(listOf("BUS-B"), panDelta.bus_upserts.map { it.bus_id })
+        assertTrue(panDelta.bus_removals.isEmpty())
+        assertTrue(panDelta.youbike_removals.isEmpty())
+
+        // 5. BUS-B goes offline (removed from snapshot.buses) -> removal emitted & route 202 zeroed out immediately
+        nowMs.addAndGet(1_000L)
+        store.updateBuses("2026-11-02 21:27:09", mapOf(busA.bus_id to busA))
+        val offlineDelta = session.computeNextMessage(store.current)!!.delta!!
+        assertEquals(listOf("BUS-B"), offlineDelta.bus_removals)
+        val zeroed202 = offlineDelta.route_active_counts.firstOrNull { it.main_route_id == 202 }
+        assertNotNull(zeroed202)
+        assertEquals(0, zeroed202!!.go_count)
+        assertEquals(0, zeroed202.back_count)
     }
 
     @Test
@@ -547,11 +673,36 @@ class BackendTest {
         val batchProto = BatchRouteShapesResponse.ADAPTER.decode(batchResp.bodyAsBytes())
         assertEquals(1, batchProto.routes.size)
 
-        // 3. Bus license plate search
+        // 3. Bus license plate search (plate, blank query, and route-name match)
         val searchResp = client.get("/v1/search/buses?q=eaa105")
         assertEquals(HttpStatusCode.OK, searchResp.status)
         val searchProto = BusSearchResponse.ADAPTER.decode(searchResp.bodyAsBytes())
         assertEquals(listOf("EAA-105"), searchProto.buses.map { it.bus_id })
+
+        val blankSearchResp = client.get("/v1/search/buses?q=")
+        assertEquals(HttpStatusCode.OK, blankSearchResp.status)
+        val blankSearchProto = BusSearchResponse.ADAPTER.decode(blankSearchResp.bodyAsBytes())
+        assertEquals(2, blankSearchProto.buses.size)
+
+        val routeSearchResp = client.get("/v1/search/buses?q=307&allowRoute=1")
+        assertEquals(HttpStatusCode.OK, routeSearchResp.status)
+        val routeSearchProto = BusSearchResponse.ADAPTER.decode(routeSearchResp.bodyAsBytes())
+        assertEquals(listOf("EAA-105"), routeSearchProto.buses.map { it.bus_id })
+
+        // 3b. Static YouBike catalog with ETag -> 200 then 304
+        val ybStaticResp = client.get("/v1/static/youbike")
+        assertEquals(HttpStatusCode.OK, ybStaticResp.status)
+        val ybEtag = ybStaticResp.headers[HttpHeaders.ETag]
+        assertNotNull(ybEtag)
+        val ybCatalog = YouBikeStaticCatalog.ADAPTER.decode(ybStaticResp.bodyAsBytes())
+        assertEquals(1, ybCatalog.stations.size)
+        assertEquals("500101001", ybCatalog.stations.single().station_no)
+        assertEquals("大安區", ybCatalog.districts[ybCatalog.stations.single().district_idx])
+
+        val ybStatic304 = client.get("/v1/static/youbike") {
+            header(HttpHeaders.IfNoneMatch, ybEtag!!)
+        }
+        assertEquals(HttpStatusCode.NotModified, ybStatic304.status)
 
         // 4. Healthz
         val healthResp = client.get("/healthz")

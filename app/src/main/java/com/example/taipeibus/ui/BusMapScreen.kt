@@ -385,28 +385,26 @@ fun BusMapScreen(
             }
         }
         launch {
-            viewModel.youBikeGeoJsonFlow.collectLatest { json ->
+            viewModel.youBikeRenderFlow.collectLatest { payload ->
                 val style = mapLibreMap?.style ?: return@collectLatest
-                val stateSnapshot = viewModel.uiState.value
-                val missing =
-                    if (stateSnapshot.isYouBikeEnabled && stateSnapshot.youBikeStations.isNotEmpty()) {
-                        withContext(Dispatchers.Default) {
-                            BusMarkerBitmaps.collectMissingYouBikeBitmaps(
-                                context = context,
-                                stations = stateSnapshot.youBikeStations,
-                                selectedStationNo = stateSnapshot.selectedYouBikeStation?.stationNo,
-                                isDarkTheme = stateSnapshot.isDarkTheme,
-                                registeredIds = registeredYouBikeSprites,
-                            )
-                        }
-                    } else {
-                        null
+                val missing = if (payload.renderedStations.isNotEmpty()) {
+                    withContext(Dispatchers.Default) {
+                        BusMarkerBitmaps.collectMissingYouBikeBitmaps(
+                            context = context,
+                            stations = payload.renderedStations,
+                            selectedStationNo = payload.selectedStationNo,
+                            isDarkTheme = payload.isDarkTheme,
+                            registeredIds = registeredYouBikeSprites,
+                        )
                     }
+                } else {
+                    null
+                }
                 if (!missing.isNullOrEmpty()) {
                     style.addImages(missing)
                 }
                 style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_YOUBIKE)
-                    ?.setGeoJson(json)
+                    ?.setGeoJson(payload.geoJson)
             }
         }
     }
@@ -512,7 +510,7 @@ fun BusMapScreen(
 
                         map.addOnCameraMoveListener {
                             val now = SystemClock.elapsedRealtime()
-                            if (now - lastMoveSyncElapsedMs >= 250L) {
+                            if (now - lastMoveSyncElapsedMs >= 60L) {
                                 lastMoveSyncElapsedMs = now
                                 MapControllerHelper.syncCameraViewportToViewModel(map, viewModel)
                             }
@@ -892,7 +890,7 @@ fun BusMapScreen(
                 selectedTab = uiState.searchFilterTab,
                 results = uiState.searchResults,
                 pinnedBusIds = uiState.pinnedBusIds,
-                totalLiveBusesCount = uiState.buses.size,
+                totalLiveBusesCount = maxOf(uiState.totalActiveBuses, uiState.buses.size),
                 onQueryChange = viewModel::updateSearchQuery,
                 onSelectTab = viewModel::selectSearchFilterTab,
                 onSelectBusLine = viewModel::selectBusLineFromSearch,
@@ -902,6 +900,7 @@ fun BusMapScreen(
                 onTogglePinBus = viewModel::togglePinBus,
                 onClose = viewModel::closeSearch,
                 passingFilterOriginStopName = uiState.passingFilterOriginStopName,
+                isLoadingRemote = uiState.isSearchLoadingRemote,
             )
         }
 
@@ -919,9 +918,6 @@ fun BusMapScreen(
                 is3dBuildingsEnabled = uiState.is3dBuildingsEnabled,
                 building3dOpacityPercent = uiState.building3dOpacityPercent,
                 building3dHeightScalePercent = uiState.building3dHeightScalePercent,
-                busUpdateIntervalSeconds = uiState.busUpdateIntervalSeconds,
-                etaUpdateIntervalSeconds = uiState.etaUpdateIntervalSeconds,
-                youBikeUpdateIntervalSeconds = uiState.youBikeUpdateIntervalSeconds,
                 userLocationUpdateIntervalSeconds = uiState.userLocationUpdateIntervalSeconds,
                 tileStatus = uiState.tileBundleStatus,
                 tileUpdateProgress = uiState.tileUpdateProgress,
@@ -932,9 +928,6 @@ fun BusMapScreen(
                 onToggle3dBuildings = viewModel::set3dBuildingsEnabled,
                 onSelectBuildingOpacityPercent = viewModel::setBuilding3dOpacityPercent,
                 onSelectBuildingHeightScalePercent = viewModel::setBuilding3dHeightScalePercent,
-                onSelectBusIntervalSeconds = viewModel::setBusUpdateIntervalSeconds,
-                onSelectEtaIntervalSeconds = viewModel::setEtaUpdateIntervalSeconds,
-                onSelectYouBikeIntervalSeconds = viewModel::setYouBikeUpdateIntervalSeconds,
                 onSelectUserLocationIntervalSeconds = viewModel::setUserLocationUpdateIntervalSeconds,
                 onStartManualTileUpdate = viewModel::startManualTileUpdate,
                 onCancelTileUpdate = viewModel::cancelManualTileUpdate,

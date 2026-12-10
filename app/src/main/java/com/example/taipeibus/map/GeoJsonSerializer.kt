@@ -537,13 +537,46 @@ object GeoJsonSerializer {
         selectedStationNo: String?,
         isDarkTheme: Boolean = false,
     ): String {
-        if (stations.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON
-        val sb = StringBuilder(stations.size * 145 + 64)
+        return buildYouBikeGeoJsonForViewport(
+            stations = stations,
+            selectedStationNo = selectedStationNo,
+            isDarkTheme = isDarkTheme,
+            viewport = null,
+        ).first
+    }
+
+    /**
+     * Serializes YouBike stations visible within [viewport]'s 110% overscan (plus the selected
+     * station) when `zoom >= CameraViewport.YOUBIKE_MIN_RENDER_ZOOM`, returning both the GeoJSON
+     * string and the exact subset of rendered stations so bitmap synthesis only runs for nearby
+     * stations (~80–250) rather than all ~2,800 locally-cached stations.
+     */
+    fun buildYouBikeGeoJsonForViewport(
+        stations: List<YouBikeStation>,
+        selectedStationNo: String?,
+        isDarkTheme: Boolean = false,
+        viewport: CameraViewport? = null,
+    ): Pair<String, List<YouBikeStation>> {
+        if (stations.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON to emptyList()
+        val onlySelected = viewport != null && viewport.zoom < CameraViewport.YOUBIKE_MIN_RENDER_ZOOM
+        if (onlySelected && selectedStationNo.isNullOrBlank()) {
+            return EMPTY_FEATURE_COLLECTION_JSON to emptyList()
+        }
+
+        val rendered = ArrayList<YouBikeStation>(minOf(stations.size, 256))
+        val sb = StringBuilder(minOf(stations.size, 256) * 145 + 64)
         sb.append("""{"type":"FeatureCollection","features":[""")
+        var written = 0
         for (i in stations.indices) {
             val st = stations[i]
             val isSel = st.stationNo == selectedStationNo
-            if (i > 0) sb.append(',')
+            if (onlySelected && !isSel) continue
+            if (!isSel && viewport != null && !viewport.containsWithYouBikeOverscan(st.latitude, st.longitude)) {
+                continue
+            }
+            rendered.add(st)
+            if (written > 0) sb.append(',')
+            written++
             sb.append("""{"type":"Feature","geometry":{"type":"Point","coordinates":[""")
             appendFixed6(sb, st.longitude)
             sb.append(',')
@@ -557,6 +590,10 @@ object GeoJsonSerializer {
             sb.append("}}")
         }
         sb.append("]}")
-        return sb.toString()
+        return if (written > 0) {
+            sb.toString() to rendered
+        } else {
+            EMPTY_FEATURE_COLLECTION_JSON to emptyList()
+        }
     }
 }

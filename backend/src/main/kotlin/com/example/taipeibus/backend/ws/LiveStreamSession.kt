@@ -6,34 +6,52 @@ import com.example.taipeibus.proto.v1.BusRecord
 import com.example.taipeibus.proto.v1.EstimateRecord
 import com.example.taipeibus.proto.v1.LiveDelta
 import com.example.taipeibus.proto.v1.LiveSnapshot
+import com.example.taipeibus.proto.v1.RouteActiveCount
 import com.example.taipeibus.proto.v1.ServerMessage
 import com.example.taipeibus.proto.v1.SubscribeFilter
+import com.example.taipeibus.proto.v1.YouBikeAvailabilityRecord
 import com.example.taipeibus.proto.v1.YouBikeRecord
 
 /**
  * Per-client WebSocket state and diff engine.
- * Tracks exactly which Bus, YouBike, and ETA records are currently on the client,
- * emitting a full [LiveSnapshot] on initial subscribe and minimal [LiveDelta] frames thereafter.
+ * Tracks exactly which Bus, YouBike, ETA, and citywide RouteActiveCount records are currently
+ * on the client, emitting a full [LiveSnapshot] on initial subscribe and immediate minimal
+ * [LiveDelta] frames whenever upstream data or the client's viewport/watched sets change.
+ *
+ * Supports:
+ * - `slim_youbike`: emits compact [YouBikeAvailabilityRecord] frames when the client has cached
+ *   the static YouBike catalog locally.
+ * - `retain_viewport_cache`: omits viewport-exit removals so the client can retain recently-seen
+ *   items across fast pans, while still emitting removals when items truly go offline/deleted.
  */
 class LiveStreamSession {
 
     private var currentFilter: SubscribeFilter? = null
     private var hasSentSnapshot: Boolean = false
     private var lastSentRevision: Long = 0L
+    private var lastSlimYouBike: Boolean = false
 
     private val sentBuses = HashMap<String, BusRecord>(256)
     private val sentYouBike = HashMap<String, YouBikeRecord>(256)
+    private val sentYouBikeAvailability = HashMap<String, YouBikeAvailabilityRecord>(256)
     private val sentEstimates = HashMap<Int, EstimateRecord>(64)
+    private val sentRouteCounts = HashMap<Int, RouteActiveCount>(512)
 
     fun currentFilter(): SubscribeFilter? = currentFilter
 
     fun updateFilter(filter: SubscribeFilter) {
         currentFilter = filter
+        if (filter.slim_youbike != lastSlimYouBike) {
+            sentYouBike.clear()
+            sentYouBikeAvailability.clear()
+            lastSlimYouBike = filter.slim_youbike
+        }
     }
 
     /**
      * Computes the next [ServerMessage] for [snapshot] given the current [SubscribeFilter].
-     * Returns `null` when nothing in the client's viewport or watched sets changed.
+     * Emits immediately upon any change in the client's viewport or watched sets, and returns
+     * `null` when nothing relevant changed.
      */
     fun computeNextMessage(
         snapshot: LiveStateSnapshot,
@@ -41,19 +59,41 @@ class LiveStreamSession {
     ): ServerMessage? {
         val filter = currentFilter ?: return null
 
-        val desiredBuses = selectDesiredBuses(snapshot, filter)
-        val desiredYouBike = selectDesiredYouBike(snapshot, filter)
-        val desiredEstimates = selectDesiredEstimates(snapshot, filter)
-
         if (!hasSentSnapshot || forceSnapshot) {
+            val desiredBuses = selectDesiredBuses(snapshot, filter)
+            val desiredYouBike = selectDesiredYouBike(snapshot, filter)
+            val desiredEstimates = selectDesiredEstimates(snapshot, filter)
+
             hasSentSnapshot = true
             lastSentRevision = snapshot.revision
+            lastSlimYouBike = filter.slim_youbike
+
             sentBuses.clear()
             sentBuses.putAll(desiredBuses)
             sentYouBike.clear()
-            sentYouBike.putAll(desiredYouBike)
+            sentYouBikeAvailability.clear()
+            val fullYbList: List<YouBikeRecord>
+            val slimYbList: List<YouBikeAvailabilityRecord>
+            if (filter.slim_youbike) {
+                fullYbList = emptyList()
+                val slim = ArrayList<YouBikeAvailabilityRecord>(desiredYouBike.size)
+                for ((no, rec) in desiredYouBike) {
+                    val avail = rec.toAvailabilityRecord()
+                    sentYouBikeAvailability[no] = avail
+                    slim.add(avail)
+                }
+                slimYbList = slim
+            } else {
+                sentYouBike.putAll(desiredYouBike)
+                fullYbList = desiredYouBike.values.toList()
+                slimYbList = emptyList()
+            }
+
             sentEstimates.clear()
             sentEstimates.putAll(desiredEstimates)
+
+            sentRouteCounts.clear()
+            sentRouteCounts.putAll(snapshot.routeActiveCounts)
 
             return ServerMessage(
                 snapshot = LiveSnapshot(
@@ -62,14 +102,22 @@ class LiveStreamSession {
                     bus_update_time = snapshot.busUpdateTime,
                     total_active_buses = snapshot.buses.size,
                     buses = desiredBuses.values.toList(),
-                    youbike_stations = desiredYouBike.values.toList(),
+                    youbike_stations = fullYbList,
                     estimates = desiredEstimates.values.toList(),
+                    route_active_counts = snapshot.routeActiveCounts.values.toList(),
+                    youbike_availability = slimYbList,
                 ),
             )
         }
 
+        val retainCache = filter.retain_viewport_cache
+
+        // --- Buses & RouteActiveCounts ---
         val busUpserts = ArrayList<BusRecord>()
         val busRemovals = ArrayList<String>()
+        val routeCountDeltas = ArrayList<RouteActiveCount>()
+
+        val desiredBuses = selectDesiredBuses(snapshot, filter)
         for ((id, rec) in desiredBuses) {
             val prev = sentBuses[id]
             if (prev == null || prev != rec) {
@@ -80,7 +128,11 @@ class LiveStreamSession {
         while (busIter.hasNext()) {
             val id = busIter.next()
             if (!desiredBuses.containsKey(id)) {
-                busRemovals.add(id)
+                // Always stop tracking exited buses so panning back sends fresh state;
+                // when retain_viewport_cache is true, only emit removal if bus truly went offline.
+                if (!retainCache || !snapshot.buses.containsKey(id)) {
+                    busRemovals.add(id)
+                }
                 busIter.remove()
             }
         }
@@ -88,28 +140,83 @@ class LiveStreamSession {
             sentBuses[rec.bus_id] = rec
         }
 
-        val ybUpserts = ArrayList<YouBikeRecord>()
-        val ybRemovals = ArrayList<String>()
-        for ((id, rec) in desiredYouBike) {
-            val prev = sentYouBike[id]
-            if (prev == null || prev != rec) {
-                ybUpserts.add(rec)
+        // Diff citywide route active counts
+        for ((routeId, count) in snapshot.routeActiveCounts) {
+            if (sentRouteCounts[routeId] != count) {
+                routeCountDeltas.add(count)
+                sentRouteCounts[routeId] = count
             }
         }
-        val ybIter = sentYouBike.keys.iterator()
-        while (ybIter.hasNext()) {
-            val id = ybIter.next()
-            if (!desiredYouBike.containsKey(id)) {
-                ybRemovals.add(id)
-                ybIter.remove()
+        val rcIter = sentRouteCounts.keys.iterator()
+        while (rcIter.hasNext()) {
+            val routeId = rcIter.next()
+            if (!snapshot.routeActiveCounts.containsKey(routeId)) {
+                routeCountDeltas.add(
+                    RouteActiveCount(
+                        main_route_id = routeId,
+                        go_count = 0,
+                        back_count = 0,
+                        other_count = 0,
+                    ),
+                )
+                rcIter.remove()
             }
-        }
-        for (rec in ybUpserts) {
-            sentYouBike[rec.station_no] = rec
         }
 
+        // --- YouBike (Full or Slim Availability) ---
+        val ybUpserts = ArrayList<YouBikeRecord>()
+        val ybAvailUpserts = ArrayList<YouBikeAvailabilityRecord>()
+        val ybRemovals = ArrayList<String>()
+
+        val desiredYouBike = selectDesiredYouBike(snapshot, filter)
+        if (filter.slim_youbike) {
+            for ((id, rec) in desiredYouBike) {
+                val avail = rec.toAvailabilityRecord()
+                val prev = sentYouBikeAvailability[id]
+                if (prev == null || prev != avail) {
+                    ybAvailUpserts.add(avail)
+                }
+            }
+            val availIter = sentYouBikeAvailability.keys.iterator()
+            while (availIter.hasNext()) {
+                val id = availIter.next()
+                if (!desiredYouBike.containsKey(id)) {
+                    if (!retainCache || !snapshot.youBikeStations.containsKey(id)) {
+                        ybRemovals.add(id)
+                    }
+                    availIter.remove()
+                }
+            }
+            for (rec in ybAvailUpserts) {
+                sentYouBikeAvailability[rec.station_no] = rec
+            }
+        } else {
+            for ((id, rec) in desiredYouBike) {
+                val prev = sentYouBike[id]
+                if (prev == null || prev != rec) {
+                    ybUpserts.add(rec)
+                }
+            }
+            val ybIter = sentYouBike.keys.iterator()
+            while (ybIter.hasNext()) {
+                val id = ybIter.next()
+                if (!desiredYouBike.containsKey(id)) {
+                    if (!retainCache || !snapshot.youBikeStations.containsKey(id)) {
+                        ybRemovals.add(id)
+                    }
+                    ybIter.remove()
+                }
+            }
+            for (rec in ybUpserts) {
+                sentYouBike[rec.station_no] = rec
+            }
+        }
+
+        // --- Stop ETAs ---
         val estUpserts = ArrayList<EstimateRecord>()
         val estRemovals = ArrayList<Int>()
+
+        val desiredEstimates = selectDesiredEstimates(snapshot, filter)
         for ((stopId, rec) in desiredEstimates) {
             val prev = sentEstimates[stopId]
             if (prev == null || prev != rec) {
@@ -128,10 +235,11 @@ class LiveStreamSession {
             sentEstimates[rec.stop_id] = rec
         }
 
-        if (busUpserts.isEmpty() && busRemovals.isEmpty() &&
-            ybUpserts.isEmpty() && ybRemovals.isEmpty() &&
-            estUpserts.isEmpty() && estRemovals.isEmpty()
-        ) {
+        val hasBusDelta = busUpserts.isNotEmpty() || busRemovals.isNotEmpty() || routeCountDeltas.isNotEmpty()
+        val hasYbDelta = ybUpserts.isNotEmpty() || ybAvailUpserts.isNotEmpty() || ybRemovals.isNotEmpty()
+        val hasEtaDelta = estUpserts.isNotEmpty() || estRemovals.isNotEmpty()
+
+        if (!hasBusDelta && !hasYbDelta && !hasEtaDelta) {
             lastSentRevision = snapshot.revision
             return null
         }
@@ -152,7 +260,22 @@ class LiveStreamSession {
                 youbike_removals = ybRemovals,
                 estimate_upserts = estUpserts,
                 estimate_removals = estRemovals,
+                route_active_counts = routeCountDeltas,
+                youbike_availability_upserts = ybAvailUpserts,
             ),
+        )
+    }
+
+    private fun YouBikeRecord.toAvailabilityRecord(): YouBikeAvailabilityRecord {
+        return YouBikeAvailabilityRecord(
+            station_no = station_no,
+            status = status,
+            available_bikes = available_bikes,
+            ordinary_bikes = ordinary_bikes,
+            electric_bikes = electric_bikes,
+            empty_spaces = empty_spaces,
+            forbidden_spaces = forbidden_spaces,
+            updated_at = updated_at,
         )
     }
 
@@ -257,12 +380,12 @@ class LiveStreamSession {
     }
 
     companion object {
-        const val MIN_ALL_BUSES_ZOOM = 12.0f
+        const val MIN_ALL_BUSES_ZOOM = 10.5f
         const val MIN_YOUBIKE_ZOOM = 12.5f
-        // ~0.65 deg lat (~72 km), ~0.85 deg lon (~85 km) covers metro Taipei when zoomed >= 12
-        const val MAX_BUS_LAT_SPAN_E6 = 650_000
-        const val MAX_BUS_LON_SPAN_E6 = 850_000
-        const val MAX_YOUBIKE_LAT_SPAN_E6 = 450_000
-        const val MAX_YOUBIKE_LON_SPAN_E6 = 600_000
+        // ~0.95 deg lat (~105 km), ~1.20 deg lon (~120 km) accommodates 3x prefetch bbox at zoom >= 10.5
+        const val MAX_BUS_LAT_SPAN_E6 = 950_000
+        const val MAX_BUS_LON_SPAN_E6 = 1_200_000
+        const val MAX_YOUBIKE_LAT_SPAN_E6 = 650_000
+        const val MAX_YOUBIKE_LON_SPAN_E6 = 850_000
     }
 }
