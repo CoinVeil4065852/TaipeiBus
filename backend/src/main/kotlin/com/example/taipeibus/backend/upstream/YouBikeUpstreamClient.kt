@@ -21,7 +21,7 @@ class YouBikeUpstreamClient(
     override suspend fun fetchStations(): Map<String, YouBikeRecord> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "Mozilla/5.0 TaipeiBusBackend/1.0")
+            .header("User-Agent", "TaipeiBusBackend/1.0 (+https://github.com/CoinVeil4065852/TaipeiBus)")
             .cacheControl(CacheControl.FORCE_NETWORK)
             .build()
 

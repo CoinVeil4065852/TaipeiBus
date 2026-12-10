@@ -93,6 +93,7 @@ object MapControllerHelper {
         val options = MapLibreMapOptions.createFromAttributes(context)
             .compassEnabled(false)
             .logoEnabled(false)
+            // Replaced by custom Material 3 MapAttributionBadge & AttributionAndLicensesDialog in BusMapScreen
             .attributionEnabled(false)
             .rotateGesturesEnabled(true)
             .tiltGesturesEnabled(true)

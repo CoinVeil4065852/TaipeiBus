@@ -208,7 +208,7 @@ class BusUpstreamClient(
     private fun <T> streamGzJson(fileName: String, parser: (JsonReader) -> T): T {
         val req = Request.Builder()
             .url("$baseUrl/$fileName")
-            .header("User-Agent", "TaipeiBusBackend/1.0")
+            .header("User-Agent", "TaipeiBusBackend/1.0 (+https://github.com/CoinVeil4065852/TaipeiBus)")
             .cacheControl(CacheControl.FORCE_NETWORK)
             .build()
 

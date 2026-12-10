@@ -34,7 +34,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.taipeibus.BuildConfig
 import com.example.taipeibus.R
 import com.example.taipeibus.data.AppSettings
 import com.example.taipeibus.data.ThemeMode
@@ -89,6 +93,7 @@ fun SettingsScreen(
     val dateFormatter = remember {
         SimpleDateFormat("yyyy/MM/dd HH:mm:ss", Locale.TAIWAN)
     }
+    var showAttributionDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -711,7 +716,49 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            // About, Data Sources & Open-Source Licenses Card
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_about_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.settings_about_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(
+                            R.string.settings_about_version_format,
+                            BuildConfig.VERSION_NAME,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(onClick = { showAttributionDialog = true }) {
+                        Text(stringResource(R.string.settings_about_open_attributions))
+                    }
+                }
+            }
         }
+    }
+
+    if (showAttributionDialog) {
+        AttributionAndLicensesDialog(
+            onDismiss = { showAttributionDialog = false },
+        )
     }
 }
 

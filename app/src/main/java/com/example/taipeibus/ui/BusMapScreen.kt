@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
@@ -488,6 +489,8 @@ fun BusMapScreen(
     }
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    var showAttributionDialog by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
         AndroidView(
@@ -738,6 +741,15 @@ fun BusMapScreen(
             MapLoadingOverlayCard(modifier = Modifier.align(Alignment.Center))
         }
 
+        if (uiState.selection == MapSelectionState.None) {
+            MapAttributionBadge(
+                onClick = { showAttributionDialog = true },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 10.dp, bottom = navBarBottom + 8.dp),
+            )
+        }
+
         // Unified Bottom Drawer driven by MapSelectionState
         AnimatedContent(
             targetState = uiState.selection,
@@ -928,6 +940,12 @@ fun BusMapScreen(
                 onCancelTileUpdate = viewModel::cancelManualTileUpdate,
                 onRestoreBundledTiles = viewModel::restoreBundledTiles,
                 onNavigateBack = viewModel::closeSettings,
+            )
+        }
+
+        if (showAttributionDialog) {
+            AttributionAndLicensesDialog(
+                onDismiss = { showAttributionDialog = false },
             )
         }
     }

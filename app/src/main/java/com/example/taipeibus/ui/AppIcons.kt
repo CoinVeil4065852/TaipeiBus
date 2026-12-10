@@ -9,6 +9,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
+/**
+ * UI vector icons adapted from Google Material Icons / Material Symbols.
+ * Licensed under the Apache License, Version 2.0 (https://fonts.google.com/icons).
+ */
 object AppIcons {
 
     val MyLocation: ImageVector by lazy {

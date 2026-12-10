@@ -300,7 +300,7 @@ object OfflineTileHelper {
         val tileJsonReq = Request.Builder()
             .url("https://tiles.openfreemap.org/planet")
             .cacheControl(CacheControl.FORCE_NETWORK)
-            .header("User-Agent", "Mozilla/5.0 TaipeiBusAndroid/1.0")
+            .header("User-Agent", "TaipeiBusAndroid/1.0 (+https://github.com/CoinVeil4065852/TaipeiBus)")
             .build()
 
         val tileJsonStr = httpClient.newCall(tileJsonReq).execute().use { resp ->
@@ -466,7 +466,7 @@ object OfflineTileHelper {
                 val req = Request.Builder()
                     .url(url)
                     .cacheControl(TILE_BULK_CACHE_CONTROL)
-                    .header("User-Agent", "Mozilla/5.0 TaipeiBusAndroid/1.0")
+                    .header("User-Agent", "TaipeiBusAndroid/1.0 (+https://github.com/CoinVeil4065852/TaipeiBus)")
                     .header("Accept-Encoding", "gzip")
                     .build()
 

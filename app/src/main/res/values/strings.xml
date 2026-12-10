@@ -206,4 +206,28 @@
     <string name="tiles_update_cancelled">已取消手動更新地圖圖磚。</string>
     <string name="tiles_update_failed">更新失敗：%1$s</string>
     <string name="tiles_restored_bundled">已還原為應用程式內建離線地圖圖磚。</string>
+
+    <!-- Map Attribution, Data Sources & Open-Source Licenses -->
+    <string name="map_attribution_badge">© OpenStreetMap · OpenFreeMap · ⓘ</string>
+    <string name="settings_about_title">關於、資料來源與授權條款</string>
+    <string name="settings_about_subtitle">本應用程式為獨立開源專案（Apache 2.0），非官方應用程式，與臺北市政府、臺北捷運公司及微笑單車公司無涉。</string>
+    <string name="settings_about_version_format">版本：%1$s</string>
+    <string name="settings_about_open_attributions">檢視地圖版權、資料來源與開源授權</string>
+    <string name="attribution_dialog_title">資料來源、版權與開源授權</string>
+    <string name="attribution_version_format">TaipeiBus v%1$s</string>
+    <string name="attribution_disclaimer_body">免責聲明：本應用程式為獨立開放原始碼專案，與臺北市政府、新北市政府、臺北大眾捷運股份有限公司及微笑單車股份有限公司無任何隸屬或合作關係。即時交通資訊依現況提供，僅供參考。</string>
+    <string name="attribution_section_map_data">地圖與地理資料</string>
+    <string name="attribution_osm_desc">© OpenStreetMap contributors。底圖向量圖磚與大台北捷運路網／站體／出口幾何資料衍生自 OpenStreetMap，依 ODbL 1.0 條款授權。</string>
+    <string name="attribution_openfreemap_desc">3D 向量圖磚與地圖字型（Noto Sans，SIL OFL 1.1）透過 OpenFreeMap 與 OpenMapTiles 架構提供。</string>
+    <string name="attribution_style_desc">地圖樣式與圖示衍生自 OSM Liberty（BSD-3-Clause / CC-BY 4.0）與 Maki Icons（CC0 1.0）。</string>
+    <string name="attribution_section_transit_data">即時交通資料與商標聲明</string>
+    <string name="attribution_taipei_bus_title">臺北市即時公車動態（臺北市政府交通局）</string>
+    <string name="attribution_taipei_bus_desc">公車路線、站牌、即時車輛位置與預估到站時間資料來源為臺北市政府交通局（臺北市政府資料大平臺），依「政府資料開放授權條款－第 1 版」授權使用。</string>
+    <string name="attribution_youbike_title">雙北 YouBike 2.0 / 2.0E 站點資訊</string>
+    <string name="attribution_youbike_desc">顯示臺北市與新北市公共自行車站點可借車輛與空位參考資訊。「YouBike」為微笑單車股份有限公司之註冊商標。</string>
+    <string name="attribution_metro_title">大台北捷運系統（臺北捷運／新北捷運／桃園機場捷運）</string>
+    <string name="attribution_metro_desc">各路線名稱、編號與代表色僅作交通識別參考，相關名稱與標誌權屬各捷運營運機構所有。</string>
+    <string name="attribution_section_oss">開放原始碼軟體授權</string>
+    <string name="attribution_app_license_desc">Copyright © 2026 TaipeiBus Contributors。原始碼依 Apache License 2.0 授權釋出。</string>
+    <string name="attribution_dialog_close">關閉</string>
 </resources>

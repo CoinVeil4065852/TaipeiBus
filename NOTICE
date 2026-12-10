@@ -1,0 +1,45 @@
+TaipeiBus
+Copyright 2026 TaipeiBus Contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+Third-party software, bundled map assets, and transit data remain subject to
+their respective licenses as detailed below and in THIRD_PARTY_LICENSES.md.
+
+DATA & MAP ATTRIBUTIONS
+-----------------------
+
+1. OpenStreetMap
+   Bundled vector tiles (app/src/main/assets/taipei.mbtiles) and Taipei Metro
+   overlay geometry (app/src/main/assets/taipei_metro.json) contain geographic
+   data derived from OpenStreetMap.
+   Copyright: (c) OpenStreetMap contributors
+   License: Open Database License (ODbL) 1.0
+   https://www.openstreetmap.org/copyright
+
+2. OpenFreeMap & OpenMapTiles
+   Base vector tiles and map font glyphs (Noto Sans) are sourced from
+   OpenFreeMap using the OpenMapTiles vector tile schema.
+   - OpenFreeMap: https://openfreemap.org/
+   - OpenMapTiles: (c) OpenMapTiles (https://openmaptiles.org/)
+
+3. OSM Liberty & Maki Icons
+   Map stylesheet (app/src/main/assets/taipei_3d_style.json) and icon sprites
+   (app/src/main/assets/sprites/liberty.*) are derived from OSM Liberty
+   (BSD-3-Clause / CC-BY 4.0) and Maki icons by Mapbox (CC0 1.0).
+
+4. Taipei City Open Data
+   Real-time bus routes, stops, vehicle positions, and estimated arrival times
+   are provided by the Department of Transportation, Taipei City Government
+   under the Taiwan Open Government Data License, version 1.0.
+   https://data.gov.tw/license
+
+5. Non-Affiliation & Trademarks
+   TaipeiBus is an independent open-source project and is not affiliated with,
+   endorsed by, or officially connected to Taipei City Government, New Taipei
+   City Government, Taipei Rapid Transit Corporation, or YouBike Co., Ltd.
+   All transit trademarks belong to their respective owners and are used
+   solely for descriptive identification.
+
+6. Google Material Icons
+   UI vector icons in app/src/main/java/com/example/taipeibus/ui/AppIcons.kt
+   are adapted from Google Material Icons under the Apache License 2.0.
