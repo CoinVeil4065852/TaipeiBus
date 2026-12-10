@@ -1,0 +1,218 @@
+name: Build and Release APK
+
+on:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build & Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Compute release version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_version="$(sed -nE 's/^[[:space:]]*val[[:space:]]+baseVersionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p; T; q' app/build.gradle.kts)"
+          if [ -z "$base_version" ]; then
+            base_version="1.0"
+          fi
+          build_number="${GITHUB_RUN_NUMBER}"
+          version_code="${build_number}"
+          version_name="${base_version}.${build_number}"
+          tag="v${version_name}"
+          short_sha="${GITHUB_SHA:0:7}"
+          apk_name="TaipeiBus-${tag}.apk"
+
+          {
+            echo "base_version=${base_version}"
+            echo "build_number=${build_number}"
+            echo "version_code=${version_code}"
+            echo "version_name=${version_name}"
+            echo "tag=${tag}"
+            echo "short_sha=${short_sha}"
+            echo "apk_name=${apk_name}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Prepared release metadata: tag=${tag}, versionName=${version_name}, versionCode=${version_code}, commit=${short_sha}"
+
+      - name: Prepare release signing keystore
+        id: signing
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=()
+          present=0
+
+          for var in RELEASE_KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            if [ -n "${!var:-}" ]; then
+              present=$((present + 1))
+            else
+              missing+=("$var")
+            fi
+          done
+
+          if [ "$present" -eq 4 ]; then
+            keystore_path="${RUNNER_TEMP}/release-keystore.jks"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore_path"
+            if [ ! -s "$keystore_path" ]; then
+              echo "::error::Decoded RELEASE_KEYSTORE_BASE64 produced an empty keystore file."
+              exit 1
+            fi
+            chmod 600 "$keystore_path"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "store_file=${keystore_path}" >> "$GITHUB_OUTPUT"
+            echo "Release keystore decoded successfully; APK will be signed with the custom release keystore."
+          elif [ "$present" -eq 0 ]; then
+            echo "::warning::Release signing secrets are not configured. Falling back to ephemeral CI debug signing. Configure RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, and RELEASE_KEY_PASSWORD in repository secrets for persistent release signing."
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "store_file=" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Partial release signing configuration detected. Missing repository secrets: ${missing[*]}"
+            exit 1
+          fi
+
+      - name: Run unit tests
+        shell: bash
+        run: ./gradlew :app:testDebugUnitTest
+
+      - name: Build release APK
+        shell: bash
+        env:
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          RELEASE_STORE_FILE: ${{ steps.signing.outputs.store_file }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          ./gradlew :app:assembleRelease \
+            -PappVersionCode="${APP_VERSION_CODE}" \
+            -PappVersionName="${APP_VERSION_NAME}"
+
+      - name: Clean up decoded keystore
+        if: always()
+        shell: bash
+        env:
+          KEYSTORE_PATH: ${{ steps.signing.outputs.store_file }}
+        run: |
+          if [ -n "${KEYSTORE_PATH:-}" ] && [ -f "$KEYSTORE_PATH" ]; then
+            rm -f "$KEYSTORE_PATH"
+          fi
+
+      - name: Verify and stage APK asset
+        id: apk
+        shell: bash
+        env:
+          APK_NAME: ${{ steps.version.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          apk_src="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$apk_src" ]; then
+            apk_src="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | head -n 1 || true)"
+          fi
+          if [ -z "$apk_src" ] || [ ! -f "$apk_src" ]; then
+            echo "::error::Release APK not found under app/build/outputs/apk/release/"
+            ls -la app/build/outputs/apk/release/ 2>/dev/null || true
+            exit 1
+          fi
+
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          apksigner_bin=""
+          if [ -n "$sdk_root" ] && [ -d "${sdk_root}/build-tools" ]; then
+            apksigner_bin="$(find "${sdk_root}/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -n "$apksigner_bin" ]; then
+            "$apksigner_bin" verify --print-certs "$apk_src"
+          else
+            echo "::warning::apksigner not found under Android SDK build-tools; skipping signature verification."
+          fi
+
+          apk_dest="${RUNNER_TEMP}/${APK_NAME}"
+          cp "$apk_src" "$apk_dest"
+          sha256="$(sha256sum "$apk_dest" | awk '{print $1}')"
+          size_human="$(du -h "$apk_dest" | awk '{print $1}')"
+
+          {
+            echo "path=${apk_dest}"
+            echo "sha256=${sha256}"
+            echo "size=${size_human}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          APK_PATH: ${{ steps.apk.outputs.path }}
+          APK_NAME: ${{ steps.version.outputs.apk_name }}
+          APK_SHA256: ${{ steps.apk.outputs.sha256 }}
+          APK_SIZE: ${{ steps.apk.outputs.size }}
+        run: |
+          set -euo pipefail
+
+          if [ "$SIGNING_MODE" = "release" ]; then
+            signing_label="Release keystore"
+            signing_notice=""
+          else
+            signing_label="Debug keystore (ephemeral CI fallback)"
+            signing_notice=$'\n> [!WARNING]\n> This APK was signed with an ephemeral CI debug keystore because release signing secrets are not configured yet. Installing a newer CI build over this one may require uninstalling first until `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD` are set in repository secrets.\n'
+          fi
+
+          release_notes=$(cat <<EOF
+          ## Build Info
+          - **Version:** \`${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`)
+          - **Commit:** \`${GITHUB_SHA}\`
+          - **Signing:** ${signing_label}
+          - **APK:** \`${APK_NAME}\` (${APK_SIZE})
+          - **SHA-256:** \`${APK_SHA256}\`
+          ${signing_notice}
+          EOF
+          )
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$APK_PATH" --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "TaipeiBus ${RELEASE_TAG}" \
+              --notes "$release_notes"
+          else
+            gh release create "$RELEASE_TAG" "$APK_PATH" \
+              --target "$GITHUB_SHA" \
+              --title "TaipeiBus ${RELEASE_TAG}" \
+              --notes "$release_notes" \
+              --generate-notes
+          fi
