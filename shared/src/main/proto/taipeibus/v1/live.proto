@@ -1,0 +1,117 @@
+syntax = "proto3";
+
+package taipeibus.v1;
+
+option java_package = "com.example.taipeibus.proto.v1";
+option java_multiple_files = true;
+
+message BBox {
+  sint32 min_lat_e6 = 1;
+  sint32 min_lon_e6 = 2;
+  sint32 max_lat_e6 = 3;
+  sint32 max_lon_e6 = 4;
+}
+
+message SubscribeFilter {
+  BBox bbox = 1;
+  float zoom_level = 2;
+  repeated int32 pinned_route_ids = 3;
+  repeated string pinned_bus_ids = 4;
+  repeated int32 watch_stop_ids = 5;
+  bool enable_buses = 6;
+  bool enable_youbike = 7;
+  int64 last_revision = 8;
+  // When true, stream all buses inside bbox (subject to zoom_level threshold).
+  // When false, stream only pinned_route_ids and pinned_bus_ids.
+  bool include_all_buses = 9;
+  // Optional preferred route ID for disambiguating ETA stop queries.
+  int32 watch_eta_route_id = 10;
+}
+
+message ClientMessage {
+  oneof payload {
+    SubscribeFilter subscribe = 1;
+    bool force_refresh = 2;
+  }
+}
+
+message BusRecord {
+  string bus_id = 1;
+  int32 main_route_id = 2;
+  int32 path_attribute_id = 3;
+  // Populated only when main_route_id cannot be resolved from StaticBundle.
+  string route_name_fallback = 4;
+  uint32 go_back = 5;
+  sint32 lat_e6 = 6;
+  sint32 lon_e6 = 7;
+  uint32 speed = 8;
+  // Azimuth in tenths of a degree (0..3600).
+  uint32 azimuth_x10 = 9;
+  uint32 car_type = 10;
+  uint32 duty_status = 11;
+  uint32 bus_status = 12;
+  int64 data_time_epoch_ms = 13;
+}
+
+message YouBikeRecord {
+  string station_no = 1;
+  // 0 = "00" (Taipei), 5 = "05" (New Taipei).
+  uint32 area_code_num = 2;
+  string name_tw = 3;
+  string district_tw = 4;
+  string address_tw = 5;
+  uint32 status = 6;
+  uint32 total_spaces = 7;
+  uint32 available_bikes = 8;
+  uint32 ordinary_bikes = 9;
+  uint32 electric_bikes = 10;
+  uint32 empty_spaces = 11;
+  uint32 forbidden_spaces = 12;
+  sint32 lat_e6 = 13;
+  sint32 lon_e6 = 14;
+  string updated_at = 15;
+}
+
+message EstimateRecord {
+  int32 stop_id = 1;
+  int32 route_id = 2;
+  // Negative values carry Taipei Bus status codes (-1 not departed, -2 no stop, -3 last bus passed, -4 no service).
+  sint32 estimate_seconds = 3;
+  uint32 go_back = 4;
+}
+
+message LiveSnapshot {
+  int64 revision = 1;
+  int64 server_time_ms = 2;
+  string bus_update_time = 3;
+  uint32 total_active_buses = 4;
+  repeated BusRecord buses = 5;
+  repeated YouBikeRecord youbike_stations = 6;
+  repeated EstimateRecord estimates = 7;
+}
+
+message LiveDelta {
+  int64 base_revision = 1;
+  int64 revision = 2;
+  int64 server_time_ms = 3;
+  string bus_update_time = 4;
+  uint32 total_active_buses = 5;
+  repeated BusRecord bus_upserts = 6;
+  repeated string bus_removals = 7;
+  repeated YouBikeRecord youbike_upserts = 8;
+  repeated string youbike_removals = 9;
+  repeated EstimateRecord estimate_upserts = 10;
+  repeated int32 estimate_removals = 11;
+}
+
+message ServerMessage {
+  oneof payload {
+    LiveSnapshot snapshot = 1;
+    LiveDelta delta = 2;
+  }
+}
+
+message BusSearchResponse {
+  int64 server_time_ms = 1;
+  repeated BusRecord buses = 2;
+}

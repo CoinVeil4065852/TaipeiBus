@@ -1,0 +1,364 @@
+package com.example.taipeibus.backend.state
+
+import com.example.taipeibus.backend.upstream.BusUpstreamSource
+import com.example.taipeibus.backend.upstream.YouBikeUpstreamSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+data class PollerConfig(
+    val busPollIntervalMs: Long = 6_000L,
+    val etaPollIntervalMs: Long = 12_000L,
+    val youBikePollIntervalMs: Long = 30_000L,
+    val idleGraceMs: Long = 60_000L,
+)
+
+data class PollerHealthStats(
+    val activeSubscribers: Int,
+    val etaWatchers: Int,
+    val youBikeWatchers: Int,
+    val isBusPolling: Boolean,
+    val isEtaPolling: Boolean,
+    val isYouBikePolling: Boolean,
+    val revision: Long,
+    val liveBusCount: Int,
+    val youBikeCount: Int,
+    val lastBusPollMs: Long,
+    val lastEtaPollMs: Long,
+    val lastYouBikePollMs: Long,
+    val staticGeneratedAtMs: Long,
+)
+
+class DemandDrivenPoller(
+    private val scope: CoroutineScope,
+    private val busUpstream: BusUpstreamSource,
+    private val youBikeUpstream: YouBikeUpstreamSource,
+    private val staticStore: StaticDataStore,
+    private val liveStore: LiveStateStore,
+    private val config: PollerConfig = PollerConfig(),
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val logger = LoggerFactory.getLogger(DemandDrivenPoller::class.java)
+
+    private val activeSessions = AtomicInteger(0)
+    private val etaWatchers = AtomicInteger(0)
+    private val youBikeWatchers = AtomicInteger(0)
+    private val lastActivityEpochMs = AtomicLong(0L)
+    private val lastEtaActivityEpochMs = AtomicLong(0L)
+    private val lastYouBikeActivityEpochMs = AtomicLong(0L)
+
+    private val loopMutex = Mutex()
+    private var busLoopJob: Job? = null
+    private var etaLoopJob: Job? = null
+    private var youBikeLoopJob: Job? = null
+
+    private val busFlightMutex = Mutex()
+    private var inFlightBusFetch: Deferred<Unit>? = null
+
+    private val etaFlightMutex = Mutex()
+    private var inFlightEtaFetch: Deferred<Unit>? = null
+
+    private val youBikeFlightMutex = Mutex()
+    private var inFlightYouBikeFetch: Deferred<Unit>? = null
+
+    inner class SessionLease {
+        private val closed = AtomicBoolean(false)
+        private val watchingEta = AtomicBoolean(false)
+        private val watchingYouBike = AtomicBoolean(false)
+
+        fun updateInterest(needsEta: Boolean, needsYouBike: Boolean) {
+            if (closed.get()) return
+            touchActivity()
+            if (watchingEta.compareAndSet(!needsEta, needsEta)) {
+                if (needsEta) {
+                    etaWatchers.incrementAndGet()
+                    lastEtaActivityEpochMs.set(clock())
+                    scope.launch { ensureEtaLoopStarted() }
+                } else {
+                    etaWatchers.decrementAndGet()
+                    lastEtaActivityEpochMs.set(clock())
+                }
+            } else if (needsEta) {
+                lastEtaActivityEpochMs.set(clock())
+            }
+
+            if (watchingYouBike.compareAndSet(!needsYouBike, needsYouBike)) {
+                if (needsYouBike) {
+                    youBikeWatchers.incrementAndGet()
+                    lastYouBikeActivityEpochMs.set(clock())
+                    scope.launch { ensureYouBikeLoopStarted() }
+                } else {
+                    youBikeWatchers.decrementAndGet()
+                    lastYouBikeActivityEpochMs.set(clock())
+                }
+            } else if (needsYouBike) {
+                lastYouBikeActivityEpochMs.set(clock())
+            }
+        }
+
+        fun close() {
+            if (!closed.compareAndSet(false, true)) return
+            val now = clock()
+            lastActivityEpochMs.set(now)
+            if (watchingEta.getAndSet(false)) {
+                etaWatchers.decrementAndGet()
+                lastEtaActivityEpochMs.set(now)
+            }
+            if (watchingYouBike.getAndSet(false)) {
+                youBikeWatchers.decrementAndGet()
+                lastYouBikeActivityEpochMs.set(now)
+            }
+            val remaining = activeSessions.decrementAndGet()
+            logger.info("Subscriber disconnected (active={})", remaining)
+        }
+    }
+
+    fun acquireSession(): SessionLease {
+        val count = activeSessions.incrementAndGet()
+        lastActivityEpochMs.set(clock())
+        logger.info("Subscriber connected (active={})", count)
+        scope.launch { ensureBusLoopStarted() }
+        return SessionLease()
+    }
+
+    fun touchActivity() {
+        lastActivityEpochMs.set(clock())
+    }
+
+    /**
+     * Triggers a single-flight bus poll if data is missing or older than [maxAgeMs].
+     */
+    suspend fun ensureBusesFresh(maxAgeMs: Long = config.busPollIntervalMs) {
+        touchActivity()
+        ensureBusLoopStarted()
+        val snap = liveStore.current
+        if (snap.lastBusPollMs > 0L && (clock() - snap.lastBusPollMs) < maxAgeMs) {
+            return
+        }
+        runSingleFlightBusFetch()
+    }
+
+    suspend fun ensureEtasFresh(maxAgeMs: Long = config.etaPollIntervalMs) {
+        lastEtaActivityEpochMs.set(clock())
+        val snap = liveStore.current
+        if (snap.lastEtaPollMs > 0L && (clock() - snap.lastEtaPollMs) < maxAgeMs) {
+            return
+        }
+        runSingleFlightEtaFetch()
+    }
+
+    suspend fun ensureYouBikeFresh(maxAgeMs: Long = config.youBikePollIntervalMs) {
+        lastYouBikeActivityEpochMs.set(clock())
+        val snap = liveStore.current
+        if (snap.lastYouBikePollMs > 0L && (clock() - snap.lastYouBikePollMs) < maxAgeMs) {
+            return
+        }
+        runSingleFlightYouBikeFetch()
+    }
+
+    suspend fun forceRefreshAll(includeEta: Boolean, includeYouBike: Boolean) {
+        touchActivity()
+        runSingleFlightBusFetch()
+        if (includeEta) runSingleFlightEtaFetch()
+        if (includeYouBike) runSingleFlightYouBikeFetch()
+    }
+
+    fun healthStats(): PollerHealthStats {
+        val snap = liveStore.current
+        return PollerHealthStats(
+            activeSubscribers = activeSessions.get(),
+            etaWatchers = etaWatchers.get(),
+            youBikeWatchers = youBikeWatchers.get(),
+            isBusPolling = busLoopJob?.isActive == true,
+            isEtaPolling = etaLoopJob?.isActive == true,
+            isYouBikePolling = youBikeLoopJob?.isActive == true,
+            revision = snap.revision,
+            liveBusCount = snap.buses.size,
+            youBikeCount = snap.youBikeStations.size,
+            lastBusPollMs = snap.lastBusPollMs,
+            lastEtaPollMs = snap.lastEtaPollMs,
+            lastYouBikePollMs = snap.lastYouBikePollMs,
+            staticGeneratedAtMs = staticStore.lastGeneratedAtMs(),
+        )
+    }
+
+    private suspend fun ensureBusLoopStarted() {
+        loopMutex.withLock {
+            if (busLoopJob?.isActive == true) return
+            logger.info("Starting on-demand bus poller (interval={}ms, idleGrace={}ms)", config.busPollIntervalMs, config.idleGraceMs)
+            busLoopJob = scope.launch {
+                try {
+                    while (isActive && isBusDemandActive()) {
+                        val now = clock()
+                        val elapsed = now - liveStore.current.lastBusPollMs
+                        if (liveStore.current.lastBusPollMs == 0L || elapsed >= config.busPollIntervalMs) {
+                            runSingleFlightBusFetch()
+                        }
+                        delay(config.busPollIntervalMs.coerceAtLeast(100L))
+                    }
+                } finally {
+                    logger.info("Bus poller stopped (idle)")
+                }
+            }
+        }
+    }
+
+    private suspend fun ensureEtaLoopStarted() {
+        loopMutex.withLock {
+            if (etaLoopJob?.isActive == true) return
+            logger.info("Starting on-demand ETA poller (interval={}ms)", config.etaPollIntervalMs)
+            etaLoopJob = scope.launch {
+                try {
+                    while (isActive && isEtaDemandActive()) {
+                        val now = clock()
+                        val elapsed = now - liveStore.current.lastEtaPollMs
+                        if (liveStore.current.lastEtaPollMs == 0L || elapsed >= config.etaPollIntervalMs) {
+                            runSingleFlightEtaFetch()
+                        }
+                        delay(config.etaPollIntervalMs.coerceAtLeast(100L))
+                    }
+                } finally {
+                    logger.info("ETA poller stopped (idle)")
+                }
+            }
+        }
+    }
+
+    private suspend fun ensureYouBikeLoopStarted() {
+        loopMutex.withLock {
+            if (youBikeLoopJob?.isActive == true) return
+            logger.info("Starting on-demand YouBike poller (interval={}ms)", config.youBikePollIntervalMs)
+            youBikeLoopJob = scope.launch {
+                try {
+                    while (isActive && isYouBikeDemandActive()) {
+                        val now = clock()
+                        val elapsed = now - liveStore.current.lastYouBikePollMs
+                        if (liveStore.current.lastYouBikePollMs == 0L || elapsed >= config.youBikePollIntervalMs) {
+                            runSingleFlightYouBikeFetch()
+                        }
+                        delay(config.youBikePollIntervalMs.coerceAtLeast(100L))
+                    }
+                } finally {
+                    logger.info("YouBike poller stopped (idle)")
+                }
+            }
+        }
+    }
+
+    private fun isBusDemandActive(): Boolean {
+        return activeSessions.get() > 0 || (clock() - lastActivityEpochMs.get()) < config.idleGraceMs
+    }
+
+    private fun isEtaDemandActive(): Boolean {
+        return etaWatchers.get() > 0 || (clock() - lastEtaActivityEpochMs.get()) < config.idleGraceMs
+    }
+
+    private fun isYouBikeDemandActive(): Boolean {
+        return youBikeWatchers.get() > 0 || (clock() - lastYouBikeActivityEpochMs.get()) < config.idleGraceMs
+    }
+
+    private suspend fun runSingleFlightBusFetch() {
+        val deferred = busFlightMutex.withLock {
+            val existing = inFlightBusFetch
+            if (existing != null && existing.isActive) {
+                existing
+            } else {
+                scope.async<Unit> {
+                    try {
+                        val catalog = staticStore.getRouteCatalog()
+                        val batch = busUpstream.fetchLiveBuses(catalog)
+                        liveStore.updateBuses(batch.updateTime, batch.buses)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        logger.warn("Upstream GetBusData poll failed: {}", e.message)
+                    }
+                    Unit
+                }.also { created ->
+                    inFlightBusFetch = created
+                    created.invokeOnCompletion {
+                        scope.launch {
+                            busFlightMutex.withLock {
+                                if (inFlightBusFetch === created) inFlightBusFetch = null
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        deferred.await()
+    }
+
+    private suspend fun runSingleFlightEtaFetch() {
+        val deferred = etaFlightMutex.withLock {
+            val existing = inFlightEtaFetch
+            if (existing != null && existing.isActive) {
+                existing
+            } else {
+                scope.async<Unit> {
+                    try {
+                        val estimates = busUpstream.fetchEstimates()
+                        liveStore.updateEstimates(estimates)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        logger.warn("Upstream GetEstimateTime poll failed: {}", e.message)
+                    }
+                    Unit
+                }.also { created ->
+                    inFlightEtaFetch = created
+                    created.invokeOnCompletion {
+                        scope.launch {
+                            etaFlightMutex.withLock {
+                                if (inFlightEtaFetch === created) inFlightEtaFetch = null
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        deferred.await()
+    }
+
+    private suspend fun runSingleFlightYouBikeFetch() {
+        val deferred = youBikeFlightMutex.withLock {
+            val existing = inFlightYouBikeFetch
+            if (existing != null && existing.isActive) {
+                existing
+            } else {
+                scope.async<Unit> {
+                    try {
+                        val stations = youBikeUpstream.fetchStations()
+                        liveStore.updateYouBike(stations)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        logger.warn("Upstream YouBike poll failed: {}", e.message)
+                    }
+                    Unit
+                }.also { created ->
+                    inFlightYouBikeFetch = created
+                    created.invokeOnCompletion {
+                        scope.launch {
+                            youBikeFlightMutex.withLock {
+                                if (inFlightYouBikeFetch === created) inFlightYouBikeFetch = null
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        deferred.await()
+    }
+}

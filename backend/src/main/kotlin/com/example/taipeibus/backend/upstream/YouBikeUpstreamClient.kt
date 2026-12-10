@@ -1,69 +1,65 @@
-package com.example.taipeibus.data
+package com.example.taipeibus.backend.upstream
 
-import android.content.Context
-import com.example.taipeibus.data.util.nextDoubleSafe
-import com.example.taipeibus.data.util.nextIntSafe
-import com.example.taipeibus.data.util.nextStringSafe
+import com.example.taipeibus.proto.v1.YouBikeRecord
+import com.example.taipeibus.shared.CoordPacker
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.InputStreamReader
 import java.io.StringReader
 import java.nio.charset.StandardCharsets
 
-class YouBikeRepository(context: Context? = null) {
+class YouBikeUpstreamClient(
+    private val httpClient: OkHttpClient,
+    private val url: String = DEFAULT_YOUBIKE_URL,
+) : YouBikeUpstreamSource {
 
-    private val client: OkHttpClient = NetworkClient.getClient(context)
-
-    /**
-     * Fetches real-time YouBike 2.0 / 2.0E station availability from official endpoint,
-     * keeping strictly Taipei City (`area_code == "00"`) and New Taipei City (`area_code == "05"`).
-     */
-    suspend fun fetchTaipeiAndNewTaipeiStations(): List<YouBikeStation> = withContext(Dispatchers.IO) {
+    override suspend fun fetchStations(): Map<String, YouBikeRecord> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
-            .url(YOUBIKE_YB2_URL)
-            .header("User-Agent", "Mozilla/5.0 TaipeiBusAndroid/1.0")
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 TaipeiBusBackend/1.0")
+            .cacheControl(CacheControl.FORCE_NETWORK)
             .build()
 
-        client.newCall(request).execute().use { response ->
+        httpClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IllegalStateException("YouBike API HTTP ${response.code}")
+                throw IllegalStateException("YouBike upstream HTTP ${response.code}")
             }
-            val body = response.body
-            JsonReader(InputStreamReader(body.byteStream(), StandardCharsets.UTF_8)).use { reader ->
+            JsonReader(InputStreamReader(response.body.byteStream(), StandardCharsets.UTF_8)).use { reader ->
                 parseStationsFromReader(reader)
             }
         }
     }
 
     companion object {
-        const val YOUBIKE_YB2_URL = "https://apis.youbike.com.tw/json/station-yb2.json"
+        const val DEFAULT_YOUBIKE_URL = "https://apis.youbike.com.tw/json/station-yb2.json"
+        private const val AREA_TAIPEI = "00"
+        private const val AREA_NEW_TAIPEI = "05"
 
-        fun parseStationsFromJsonString(json: String): List<YouBikeStation> {
+        fun parseStationsFromJsonString(json: String): Map<String, YouBikeRecord> {
             return JsonReader(StringReader(json)).use { parseStationsFromReader(it) }
         }
 
-        fun parseStationsFromReader(reader: JsonReader): List<YouBikeStation> {
-            val stations = ArrayList<YouBikeStation>(3600)
+        fun parseStationsFromReader(reader: JsonReader): Map<String, YouBikeRecord> {
+            val stations = LinkedHashMap<String, YouBikeRecord>(3600)
             if (reader.peek() != JsonToken.BEGIN_ARRAY) {
                 reader.skipValue()
-                return emptyList()
+                return emptyMap()
             }
             reader.beginArray()
             while (reader.hasNext()) {
-                val station = readSingleStation(reader)
-                if (station != null) {
-                    stations.add(station)
-                }
+                val st = readSingleStation(reader) ?: continue
+                stations[st.station_no] = st
             }
             reader.endArray()
             return stations
         }
 
-        private fun readSingleStation(reader: JsonReader): YouBikeStation? {
+        private fun readSingleStation(reader: JsonReader): YouBikeRecord? {
             if (reader.peek() != JsonToken.BEGIN_OBJECT) {
                 reader.skipValue()
                 return null
@@ -96,16 +92,14 @@ class YouBikeRepository(context: Context? = null) {
                 when (key) {
                     "area_code" -> {
                         areaCode = reader.nextStringSafe()
-                        if (!YouBikeStation.isTaipeiOrNewTaipei(areaCode)) {
+                        if (areaCode != AREA_TAIPEI && areaCode != AREA_NEW_TAIPEI) {
                             rejectedByArea = true
                         }
                     }
-
                     "station_no" -> stationNo = reader.nextStringSafe()
                     "name_tw" -> nameTw = reader.nextStringSafe()
                         .removePrefix("YouBike2.0_")
                         .trim()
-
                     "district_tw" -> districtTw = reader.nextStringSafe()
                     "address_tw" -> addressTw = reader.nextStringSafe()
                     "status" -> status = reader.nextIntSafe(0)
@@ -126,7 +120,6 @@ class YouBikeRepository(context: Context? = null) {
                             reader.skipValue()
                         }
                     }
-
                     "empty_spaces" -> emptySpaces = reader.nextIntSafe(0)
                     "forbidden_spaces" -> forbiddenSpaces = reader.nextIntSafe(0)
                     "lat" -> lat = reader.nextDoubleSafe()
@@ -137,7 +130,7 @@ class YouBikeRepository(context: Context? = null) {
             }
             reader.endObject()
 
-            if (rejectedByArea || !YouBikeStation.isTaipeiOrNewTaipei(areaCode)) return null
+            if (rejectedByArea || (areaCode != AREA_TAIPEI && areaCode != AREA_NEW_TAIPEI)) return null
             if (stationNo.isBlank() || lat.isNaN() || lng.isNaN()) return null
             if (lat !in 24.5..25.5 || lng !in 121.0..122.2) return null
 
@@ -149,22 +142,22 @@ class YouBikeRepository(context: Context? = null) {
             val resolvedElectric = eybElectric.coerceAtLeast(0)
             val resolvedTotalAvailable = availableSpaces.coerceAtLeast(resolvedOrdinary + resolvedElectric)
 
-            return YouBikeStation(
-                stationNo = stationNo,
-                areaCode = areaCode,
-                nameTw = nameTw.ifBlank { stationNo },
-                districtTw = districtTw,
-                addressTw = addressTw,
-                status = status,
-                totalSpaces = parkingSpaces.coerceAtLeast(0),
-                availableBikes = resolvedTotalAvailable,
-                ordinaryBikes = resolvedOrdinary,
-                electricBikes = resolvedElectric,
-                emptySpaces = emptySpaces.coerceAtLeast(0),
-                forbiddenSpaces = forbiddenSpaces.coerceAtLeast(0),
-                latitude = lat,
-                longitude = lng,
-                updatedAt = updatedAt,
+            return YouBikeRecord(
+                station_no = stationNo,
+                area_code_num = if (areaCode == AREA_NEW_TAIPEI) 5 else 0,
+                name_tw = nameTw.ifBlank { stationNo },
+                district_tw = districtTw,
+                address_tw = addressTw,
+                status = status.coerceAtLeast(0),
+                total_spaces = parkingSpaces.coerceAtLeast(0),
+                available_bikes = resolvedTotalAvailable,
+                ordinary_bikes = resolvedOrdinary,
+                electric_bikes = resolvedElectric,
+                empty_spaces = emptySpaces.coerceAtLeast(0),
+                forbidden_spaces = forbiddenSpaces.coerceAtLeast(0),
+                lat_e6 = CoordPacker.toE6(lat),
+                lon_e6 = CoordPacker.toE6(lng),
+                updated_at = updatedAt,
             )
         }
     }

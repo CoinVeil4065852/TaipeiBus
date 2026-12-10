@@ -4,6 +4,14 @@ on:
   push:
     branches:
       - master
+    paths:
+      - 'app/**'
+      - 'shared/**'
+      - 'gradle/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - '.github/workflows/release-apk.yml'
+  workflow_dispatch:
 
 permissions:
   contents: write

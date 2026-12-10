@@ -3,7 +3,6 @@ package com.example.taipeibus.data
 import androidx.annotation.StringRes
 import com.example.taipeibus.R
 import com.example.taipeibus.data.util.TaipeiTimeParser
-import com.example.taipeibus.data.util.WktParser
 import com.example.taipeibus.domain.BusSearchEngine
 import org.maplibre.geojson.Point
 
@@ -114,16 +113,12 @@ fun StopEtaInfo?.etaSortRankSeconds(): Int {
     }
 }
 
-data class BusShapeRecord(
+data class DecodedRouteShape(
     val routeId: Int,
     val subRouteId: Int,
     val goBack: Int,
-    val wkt: String,
-) {
-    val lines: List<List<Point>> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        WktParser.parseWktLines(wkt)
-    }
-}
+    val lines: List<List<Point>>,
+)
 
 data class SelectedBusRouteOverlay(
     val bus: BusInfo,

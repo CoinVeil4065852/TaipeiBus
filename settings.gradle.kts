@@ -23,5 +23,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "TaipeiBus"
-include(":app")
+include(":app", ":shared", ":backend")
  

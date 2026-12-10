@@ -1,0 +1,114 @@
+package com.example.taipeibus.backend.routes
+
+import com.example.taipeibus.backend.state.CachedBinaryPayload
+import com.example.taipeibus.backend.state.DemandDrivenPoller
+import com.example.taipeibus.backend.state.LiveStateStore
+import com.example.taipeibus.backend.state.StaticDataStore
+import com.example.taipeibus.proto.v1.BusSearchResponse
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
+
+private val PROTOBUF_CONTENT_TYPE = ContentType("application", "x-protobuf")
+
+fun Route.staticRoutes(
+    staticStore: StaticDataStore,
+    liveStore: LiveStateStore,
+    poller: DemandDrivenPoller,
+    apiKey: String? = null,
+) {
+    get("/v1/static/bundle") {
+        if (!checkApiKey(call, apiKey)) return@get
+        val payload = staticStore.getStaticBundle()
+        respondWithEtag(call, payload, cacheControl = "public, max-age=3600")
+    }
+
+    get("/v1/routes/{id}/shape") {
+        if (!checkApiKey(call, apiKey)) return@get
+        val routeId = call.parameters["id"]?.toIntOrNull()
+        if (routeId == null || routeId <= 0) {
+            call.respond(HttpStatusCode.BadRequest, "Invalid route id")
+            return@get
+        }
+        val payload = staticStore.getRouteShape(routeId)
+        if (payload == null) {
+            call.respond(HttpStatusCode.NotFound, "Route shape not found")
+            return@get
+        }
+        respondWithEtag(call, payload, cacheControl = "public, max-age=3600")
+    }
+
+    get("/v1/routes/shapes") {
+        if (!checkApiKey(call, apiKey)) return@get
+        val idsParam = call.request.queryParameters["ids"].orEmpty()
+        val ids = idsParam.split(',')
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it > 0 }
+            .distinct()
+            .take(100)
+        if (ids.isEmpty()) {
+            call.respond(HttpStatusCode.BadRequest, "Missing or invalid ids query parameter")
+            return@get
+        }
+        val payload = staticStore.getBatchRouteShapes(ids)
+        respondWithEtag(call, payload, cacheControl = "public, max-age=3600")
+    }
+
+    get("/v1/search/buses") {
+        if (!checkApiKey(call, apiKey)) return@get
+        val query = call.request.queryParameters["q"].orEmpty().trim()
+        val limit = (call.request.queryParameters["limit"]?.toIntOrNull() ?: 60).coerceIn(1, 100)
+        if (query.isEmpty()) {
+            val emptyBytes = BusSearchResponse.ADAPTER.encode(
+                BusSearchResponse(server_time_ms = System.currentTimeMillis()),
+            )
+            call.respondBytes(emptyBytes, contentType = PROTOBUF_CONTENT_TYPE)
+            return@get
+        }
+
+        poller.ensureBusesFresh()
+        val matches = liveStore.searchBusesByPlate(query, limit)
+        val resp = BusSearchResponse(
+            server_time_ms = liveStore.current.serverTimeMs,
+            buses = matches,
+        )
+        call.respondBytes(
+            bytes = BusSearchResponse.ADAPTER.encode(resp),
+            contentType = PROTOBUF_CONTENT_TYPE,
+        )
+    }
+}
+
+private suspend fun checkApiKey(call: ApplicationCall, expectedApiKey: String?): Boolean {
+    if (expectedApiKey.isNullOrBlank()) return true
+    val provided = call.request.headers["X-Api-Key"] ?: call.request.queryParameters["apiKey"]
+    if (provided != expectedApiKey) {
+        call.respond(HttpStatusCode.Unauthorized, "Unauthorized")
+        return false
+    }
+    return true
+}
+
+private suspend fun respondWithEtag(
+    call: ApplicationCall,
+    payload: CachedBinaryPayload,
+    cacheControl: String,
+) {
+    call.response.header(HttpHeaders.ETag, payload.etag)
+    call.response.header(HttpHeaders.CacheControl, cacheControl)
+    val ifNoneMatch = call.request.headers[HttpHeaders.IfNoneMatch]?.trim()
+    if (ifNoneMatch != null && (ifNoneMatch == payload.etag || ifNoneMatch == "W/${payload.etag}")) {
+        call.respond(HttpStatusCode.NotModified)
+        return
+    }
+    call.respondBytes(
+        bytes = payload.bytes,
+        contentType = PROTOBUF_CONTENT_TYPE,
+    )
+}

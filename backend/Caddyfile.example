@@ -1,0 +1,10 @@
+# Automatic HTTPS + WebSocket reverse proxy for TaipeiBus backend.
+# Install at /etc/caddy/Caddyfile on the Oracle Cloud ARM VM.
+
+taipeibus.duckdns.org {
+    encode zstd gzip
+
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+    }
+}

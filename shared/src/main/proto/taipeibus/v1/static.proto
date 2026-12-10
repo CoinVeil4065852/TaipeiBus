@@ -1,0 +1,84 @@
+syntax = "proto3";
+
+package taipeibus.v1;
+
+option java_package = "com.example.taipeibus.proto.v1";
+option java_multiple_files = true;
+
+message RouteMetaRecord {
+  int32 id = 1;
+  int32 path_attribute_id = 2;
+  string name_zh = 3;
+  string name_en = 4;
+  string path_attribute_name = 5;
+  string departure_zh = 6;
+  string destination_zh = 7;
+  string provider_name = 8;
+}
+
+message PathAttributeAlias {
+  int32 path_attribute_id = 1;
+  int32 main_route_id = 2;
+}
+
+message CompactStopRecord {
+  int32 stop_id = 1;
+  uint32 seq_no = 2;
+  // 0 = go, 1 = back, 2 = other.
+  uint32 go_back = 3;
+  uint32 name_zh_idx = 4;
+  uint32 name_en_idx = 5;
+  uint32 address_idx = 6;
+  sint32 lat_e6 = 7;
+  sint32 lon_e6 = 8;
+}
+
+message RouteStopsRecord {
+  int32 route_id = 1;
+  repeated CompactStopRecord stops = 2;
+}
+
+message StopCatalogRecord {
+  uint32 name_zh_idx = 1;
+  uint32 name_en_idx = 2;
+  uint32 address_idx = 3;
+  int32 representative_stop_id = 4;
+  sint32 lat_e6 = 5;
+  sint32 lon_e6 = 6;
+  uint32 route_count = 7;
+  repeated string sample_route_names = 8;
+}
+
+message StaticBundle {
+  int64 generated_at_ms = 1;
+  repeated RouteMetaRecord routes = 2;
+  repeated PathAttributeAlias path_aliases = 3;
+  // Shared string pools to avoid repeating stop names/addresses across overlapping routes.
+  repeated string stop_names_zh = 4;
+  repeated string stop_names_en = 5;
+  repeated string addresses = 6;
+  repeated RouteStopsRecord route_stops = 7;
+  repeated StopCatalogRecord stop_catalog = 8;
+}
+
+message EncodedPolyline {
+  // First element is absolute coord_e6; each subsequent element is delta from previous.
+  repeated sint32 delta_lat_e6 = 1;
+  repeated sint32 delta_lon_e6 = 2;
+}
+
+message SubRouteShape {
+  int32 sub_route_id = 1;
+  // 0 = go, 1 = back, 2 = both, -1 = unspecified.
+  sint32 go_back = 2;
+  repeated EncodedPolyline polylines = 3;
+}
+
+message RouteShapeResponse {
+  int32 route_id = 1;
+  repeated SubRouteShape shapes = 2;
+}
+
+message BatchRouteShapesResponse {
+  repeated RouteShapeResponse routes = 1;
+}

@@ -12,6 +12,13 @@ val keystoreProps = Properties().apply {
     }
 }
 
+val localPropsFile = rootProject.file("local.properties")
+val localProps = Properties().apply {
+    if (localPropsFile.isFile) {
+        localPropsFile.inputStream().use { load(it) }
+    }
+}
+
 fun resolveSigningValue(propKey: String, envKey: String): String? {
     return keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
         ?: providers.environmentVariable(envKey).orNull?.takeIf { it.isNotBlank() }
@@ -25,6 +32,18 @@ val resolvedVersionName = providers.gradleProperty("appVersionName").orNull?.tak
     ?: providers.environmentVariable("APP_VERSION_NAME").orNull?.takeIf { it.isNotBlank() }
     ?: baseVersionName
 
+val resolvedBackendBaseUrl = (
+    localProps.getProperty("backendBaseUrl")?.takeIf { it.isNotBlank() }
+        ?: providers.gradleProperty("backendBaseUrl").orNull?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable("BACKEND_BASE_URL").orNull?.takeIf { it.isNotBlank() }
+        ?: "https://taipeibus.duckdns.org"
+    ).trimEnd('/')
+
+val resolvedBackendApiKey = localProps.getProperty("backendApiKey")?.takeIf { it.isNotBlank() }
+    ?: providers.gradleProperty("backendApiKey").orNull?.takeIf { it.isNotBlank() }
+    ?: providers.environmentVariable("BACKEND_API_KEY").orNull?.takeIf { it.isNotBlank() }
+    ?: ""
+
 android {
     namespace = "com.example.taipeibus"
     compileSdk {
@@ -37,6 +56,9 @@ android {
         targetSdk = 37
         versionCode = resolvedVersionCode
         versionName = resolvedVersionName
+
+        buildConfigField("String", "BACKEND_BASE_URL", "\"$resolvedBackendBaseUrl\"")
+        buildConfigField("String", "BACKEND_API_KEY", "\"$resolvedBackendApiKey\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -83,6 +105,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     androidResources {
         noCompress += listOf("mbtiles", "pmtiles")
@@ -90,6 +113,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":shared"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

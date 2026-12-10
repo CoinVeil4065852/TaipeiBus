@@ -1,0 +1,105 @@
+package com.example.taipeibus.backend.routes
+
+import com.example.taipeibus.backend.state.DemandDrivenPoller
+import com.example.taipeibus.backend.state.LiveStateStore
+import com.example.taipeibus.backend.ws.LiveStreamSession
+import com.example.taipeibus.proto.v1.ClientMessage
+import com.example.taipeibus.proto.v1.ServerMessage
+import io.ktor.server.routing.Route
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import io.ktor.websocket.readBytes
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.slf4j.LoggerFactory
+
+private val wsLogger = LoggerFactory.getLogger("LiveWsRoute")
+
+fun Route.liveWsRoute(
+    poller: DemandDrivenPoller,
+    liveStore: LiveStateStore,
+    apiKey: String? = null,
+) {
+    webSocket("/v1/live") {
+        if (!apiKey.isNullOrBlank()) {
+            val provided = call.request.headers["X-Api-Key"] ?: call.request.queryParameters["apiKey"]
+            if (provided != apiKey) {
+                close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Unauthorized"))
+                return@webSocket
+            }
+        }
+
+        val lease = poller.acquireSession()
+        val session = LiveStreamSession()
+        val sessionMutex = Mutex()
+
+        val pushJob = launch {
+            liveStore.snapshotFlow.collect { snapshot ->
+                val message = sessionMutex.withLock {
+                    session.computeNextMessage(snapshot)
+                }
+                if (message != null) {
+                    send(Frame.Binary(fin = true, data = ServerMessage.ADAPTER.encode(message)))
+                }
+            }
+        }
+
+        try {
+            for (frame in incoming) {
+                if (frame !is Frame.Binary) continue
+                val clientMsg = try {
+                    ClientMessage.ADAPTER.decode(frame.readBytes())
+                } catch (e: Exception) {
+                    wsLogger.debug("Ignored malformed ClientMessage frame: {}", e.message)
+                    continue
+                }
+
+                val subscribe = clientMsg.subscribe
+                if (subscribe != null) {
+                    val needsEta = subscribe.watch_stop_ids.isNotEmpty()
+                    val needsYouBike = subscribe.enable_youbike
+                    lease.updateInterest(needsEta = needsEta, needsYouBike = needsYouBike)
+
+                    // Ensure we have initial upstream data before sending the very first snapshot
+                    val shouldWakeBuses = subscribe.enable_buses ||
+                        subscribe.pinned_route_ids.isNotEmpty() ||
+                        subscribe.pinned_bus_ids.isNotEmpty()
+                    if (shouldWakeBuses && liveStore.current.lastBusPollMs == 0L) {
+                        poller.ensureBusesFresh()
+                    }
+                    if (needsEta && liveStore.current.lastEtaPollMs == 0L) {
+                        launch { poller.ensureEtasFresh() }
+                    }
+                    if (needsYouBike && liveStore.current.lastYouBikePollMs == 0L) {
+                        launch { poller.ensureYouBikeFresh() }
+                    }
+
+                    val immediateMsg = sessionMutex.withLock {
+                        session.updateFilter(subscribe)
+                        session.computeNextMessage(liveStore.current)
+                    }
+                    if (immediateMsg != null) {
+                        send(Frame.Binary(fin = true, data = ServerMessage.ADAPTER.encode(immediateMsg)))
+                    }
+                } else if (clientMsg.force_refresh == true) {
+                    val filter = sessionMutex.withLock { session.currentFilter() }
+                    poller.forceRefreshAll(
+                        includeEta = filter?.watch_stop_ids?.isNotEmpty() == true,
+                        includeYouBike = filter?.enable_youbike == true,
+                    )
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            wsLogger.debug("WebSocket session ended with error: {}", e.message)
+        } finally {
+            pushJob.cancel()
+            lease.close()
+        }
+    }
+}

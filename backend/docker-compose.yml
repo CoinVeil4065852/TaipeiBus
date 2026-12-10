@@ -1,0 +1,28 @@
+services:
+  taipeibus-backend:
+    image: ghcr.io/coinveil4065852/taipeibus-backend:latest
+    container_name: taipeibus-backend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    mem_limit: 512m
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      PORT: "8080"
+      HOST: "0.0.0.0"
+      BUS_POLL_MS: "6000"
+      ETA_POLL_MS: "12000"
+      YOUBIKE_POLL_MS: "30000"
+      IDLE_GRACE_MS: "60000"
+      STATIC_TTL_MS: "43200000"
+      RATE_LIMIT_PER_MIN: "240"
+      # Optional shared API key (must match BACKEND_API_KEY in Android app if set)
+      # API_KEY: ""
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

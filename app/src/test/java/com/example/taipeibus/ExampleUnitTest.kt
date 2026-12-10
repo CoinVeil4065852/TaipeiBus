@@ -5,34 +5,37 @@ import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.BusStop
 import com.example.taipeibus.data.BusStopSearchResult
 import com.example.taipeibus.data.EtaStatusCategory
+import com.example.taipeibus.data.LiveStreamAccumulator
 import com.example.taipeibus.data.PassingStopCandidate
+import com.example.taipeibus.data.ProtoMappers
 import com.example.taipeibus.data.SearchFilterTab
 import com.example.taipeibus.data.SelectedStopGroupOverlay
 import com.example.taipeibus.data.StopEtaInfo
 import com.example.taipeibus.data.StopLocationCluster
 import com.example.taipeibus.data.StopRouteEntry
 import com.example.taipeibus.data.TaggedRoutePolyline
+import com.example.taipeibus.data.ViewportFilterHelper
 import com.example.taipeibus.data.YouBikeColorTier
-import com.example.taipeibus.data.YouBikeRepository
 import com.example.taipeibus.data.etaSortRankSeconds
 import com.example.taipeibus.data.util.TaipeiTimeParser
-import com.example.taipeibus.data.util.WktParser
-import com.example.taipeibus.data.util.nextDoubleSafe
-import com.example.taipeibus.data.util.nextFloatSafe
-import com.example.taipeibus.data.util.nextIntSafe
-import com.example.taipeibus.data.util.nextStringSafe
 import com.example.taipeibus.domain.BusSearchEngine
 import com.example.taipeibus.map.CameraViewport
 import com.example.taipeibus.map.GeoJsonSerializer
 import com.example.taipeibus.map.GeoMathUtils
 import com.example.taipeibus.map.RenderedBusPose
+import com.example.taipeibus.proto.v1.BusRecord
+import com.example.taipeibus.proto.v1.EstimateRecord
+import com.example.taipeibus.proto.v1.LiveDelta
+import com.example.taipeibus.proto.v1.LiveSnapshot
+import com.example.taipeibus.proto.v1.ServerMessage
+import com.example.taipeibus.proto.v1.YouBikeRecord
+import com.example.taipeibus.shared.CoordPacker
 import com.example.taipeibus.ui.BusMapUiState
 import com.example.taipeibus.ui.MapSelectionState
 import com.example.taipeibus.ui.util.cityNameTw
 import com.example.taipeibus.ui.util.displayText
 import com.example.taipeibus.ui.util.formatLocationTimeDiff
 import com.example.taipeibus.ui.util.shortMapLabel
-import com.google.gson.stream.JsonReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -41,30 +44,150 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
-import java.io.StringReader
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 
 class ExampleUnitTest {
     @Test
-    fun parseWktLines_parsesLineStringAndMultiLineString() {
-        val single = WktParser.parseWktLines(
-            "LINESTRING (121.5175 25.0462, 121.5645 25.0339, 121.5700 25.0400)",
+    fun liveStreamAccumulator_appliesProtobufSnapshotAndDeltasAccurately() {
+        val route307 = BusRouteMeta(
+            id = 101,
+            pathAttributeId = 1010,
+            nameZh = "307",
+            nameEn = "307",
+            pathAttributeName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
         )
-        assertEquals(1, single.size)
-        assertEquals(3, single[0].size)
-        assertEquals(121.5175, single[0][0].longitude(), 1e-6)
-        assertEquals(25.0462, single[0][0].latitude(), 1e-6)
+        val routesById = mapOf(101 to route307)
+        val routesByPath = mapOf(1010 to route307)
+        val accumulator = LiveStreamAccumulator()
 
-        val multi = WktParser.parseWktLines(
-            "MULTILINESTRING ((121.50 25.04, 121.52 25.05), (121.53 25.06, 121.55 25.07))",
+        val initialProto = ServerMessage(
+            snapshot = LiveSnapshot(
+                revision = 10L,
+                server_time_ms = 1_760_000_000_000L,
+                bus_update_time = "2026-11-02 21:27:06",
+                total_active_buses = 1200,
+                buses = listOf(
+                    BusRecord(
+                        bus_id = "EAA-105",
+                        main_route_id = 101,
+                        path_attribute_id = 1010,
+                        go_back = 0,
+                        lat_e6 = CoordPacker.toE6(25.0462),
+                        lon_e6 = CoordPacker.toE6(121.5175),
+                        speed = 25,
+                        azimuth_x10 = 905,
+                        car_type = 1,
+                        duty_status = 1,
+                        bus_status = 0,
+                        data_time_epoch_ms = 1_760_000_000_000L,
+                    ),
+                    BusRecord(
+                        bus_id = "KKA-202",
+                        main_route_id = 101,
+                        path_attribute_id = 1010,
+                        go_back = 1,
+                        lat_e6 = CoordPacker.toE6(25.0500),
+                        lon_e6 = CoordPacker.toE6(121.5200),
+                        speed = 18,
+                        azimuth_x10 = 2700,
+                    ),
+                ),
+                youbike_stations = listOf(
+                    YouBikeRecord(
+                        station_no = "500101001",
+                        area_code_num = 0,
+                        name_tw = "捷運科技大樓站",
+                        district_tw = "大安區",
+                        address_tw = "復興南路二段",
+                        status = 1,
+                        total_spaces = 28,
+                        available_bikes = 23,
+                        ordinary_bikes = 21,
+                        electric_bikes = 2,
+                        empty_spaces = 4,
+                        lat_e6 = CoordPacker.toE6(25.02605),
+                        lon_e6 = CoordPacker.toE6(121.5436),
+                        updated_at = "2026-11-02 21:49:32",
+                    ),
+                ),
+                estimates = listOf(
+                    EstimateRecord(stop_id = 5001, route_id = 101, estimate_seconds = 120, go_back = 0),
+                ),
+            ),
         )
-        assertEquals(2, multi.size)
-        assertEquals(2, multi[0].size)
-        assertEquals(2, multi[1].size)
-        assertEquals(121.55, multi[1][1].longitude(), 1e-6)
-        assertEquals(25.07, multi[1][1].latitude(), 1e-6)
+        // Round-trip through Wire binary encoding
+        val decodedSnapshot = ServerMessage.ADAPTER.decode(ServerMessage.ADAPTER.encode(initialProto))
+        val state1 = accumulator.apply(decodedSnapshot, routesById, routesByPath)!!
+        assertEquals(2, state1.buses.size)
+        assertEquals("307", state1.busesById["EAA-105"]!!.routeName)
+        assertEquals("板橋前站", state1.busesById["EAA-105"]!!.destinationZh)
+        assertEquals(90.5f, state1.busesById["EAA-105"]!!.azimuth, 1e-2f)
+        assertEquals(1, state1.youBikeStations.size)
+        assertEquals(120, state1.estimatesByStopId[5001]!!.estimateSeconds)
+
+        // Apply delta: move EAA-105, remove KKA-202, update ETA
+        val deltaProto = ServerMessage(
+            delta = LiveDelta(
+                base_revision = 10L,
+                revision = 11L,
+                server_time_ms = 1_760_000_006_000L,
+                bus_update_time = "2026-11-02 21:27:12",
+                total_active_buses = 1199,
+                bus_upserts = listOf(
+                    BusRecord(
+                        bus_id = "EAA-105",
+                        main_route_id = 101,
+                        path_attribute_id = 1010,
+                        go_back = 0,
+                        lat_e6 = CoordPacker.toE6(25.0470),
+                        lon_e6 = CoordPacker.toE6(121.5190),
+                        speed = 30,
+                        azimuth_x10 = 920,
+                    ),
+                ),
+                bus_removals = listOf("KKA-202"),
+                estimate_upserts = listOf(
+                    EstimateRecord(stop_id = 5001, route_id = 101, estimate_seconds = 60, go_back = 0),
+                ),
+            ),
+        )
+        val decodedDelta = ServerMessage.ADAPTER.decode(ServerMessage.ADAPTER.encode(deltaProto))
+        val state2 = accumulator.apply(decodedDelta, routesById, routesByPath)!!
+        assertTrue(state2.busesChanged)
+        assertFalse(state2.youBikeChanged)
+        assertTrue(state2.estimatesChanged)
+        assertEquals(1, state2.buses.size)
+        assertNull(state2.busesById["KKA-202"])
+        assertEquals(25.0470, state2.busesById["EAA-105"]!!.latitude, 1e-6)
+        assertEquals(60, state2.estimatesByStopId[5001]!!.estimateSeconds)
+    }
+
+    @Test
+    fun viewportFilterHelper_pads1_5xAndTriggersUpdateOnlyWhenMovingOutside() {
+        val initial = CameraViewport(
+            minLat = 25.02,
+            maxLat = 25.06,
+            minLon = 121.50,
+            maxLon = 121.54,
+            zoom = 14.0,
+        )
+        val padded = ViewportFilterHelper.computePaddedBBox(initial)
+        assertEquals(CoordPacker.toE6(25.01), padded.min_lat_e6)
+        assertEquals(CoordPacker.toE6(25.07), padded.max_lat_e6)
+
+        val smallPan = initial.copy(minLat = 25.025, maxLat = 25.065)
+        assertFalse(ViewportFilterHelper.needsFilterUpdateForViewport(smallPan, padded, 14.0))
+
+        val bigPan = initial.copy(minLat = 25.04, maxLat = 25.08)
+        assertTrue(ViewportFilterHelper.needsFilterUpdateForViewport(bigPan, padded, 14.0))
+
+        val crossedZoom = initial.copy(zoom = 11.5)
+        assertTrue(ViewportFilterHelper.needsFilterUpdateForViewport(crossedZoom, padded, 14.0))
     }
 
     @Test
@@ -271,64 +394,26 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun youBikeParser_filtersStrictlyTaipeiAndNewTaipeiAndResolvesCompactSpriteIds() {
-        val sampleJson = """
-            [
-              {
-                "area_code": "00",
-                "status": 1,
-                "station_no": "500101001",
-                "name_tw": "捷運科技大樓站",
-                "district_tw": "大安區",
-                "address_tw": "復興南路二段235號前",
-                "parking_spaces": 28,
-                "available_spaces": 23,
-                "available_spaces_detail": {"yb1": 0, "yb2": 21, "eyb": 2},
-                "empty_spaces": 4,
-                "forbidden_spaces": 1,
-                "lat": "25.02605",
-                "lng": "121.5436",
-                "updated_at": "2026-11-02 21:49:32"
-              },
-              {
-                "area_code": "01",
-                "status": 1,
-                "station_no": "500601001",
-                "name_tw": "綠川東中山路口",
-                "district_tw": "中區",
-                "address_tw": "臺中市中區",
-                "parking_spaces": 16,
-                "available_spaces": 6,
-                "available_spaces_detail": {"yb1": 0, "yb2": 6, "eyb": 0},
-                "empty_spaces": 10,
-                "forbidden_spaces": 0,
-                "lat": "24.13785",
-                "lng": "120.68337",
-                "updated_at": "2026-11-02 21:49:32"
-              },
-              {
-                "area_code": "05",
-                "status": 1,
-                "station_no": "500201005",
-                "name_tw": "板橋火車站",
-                "district_tw": "板橋區",
-                "address_tw": "站前路",
-                "parking_spaces": 30,
-                "available_spaces": 3,
-                "available_spaces_detail": {"yb1": 0, "yb2": 0, "eyb": 3},
-                "empty_spaces": 27,
-                "forbidden_spaces": 0,
-                "lat": "25.0145",
-                "lng": "121.4637",
-                "updated_at": "2026-11-02 21:49:34"
-              }
-            ]
-        """.trimIndent()
-
-        val parsed = YouBikeRepository.parseStationsFromJsonString(sampleJson)
-        assertEquals(2, parsed.size)
-
-        val taipeiStation = parsed[0]
+    fun youBikeProtoMapper_resolvesCityAndCompactSpriteIds() {
+        val taipeiStation = ProtoMappers.toYouBikeStation(
+            YouBikeRecord(
+                station_no = "500101001",
+                area_code_num = 0,
+                name_tw = "捷運科技大樓站",
+                district_tw = "大安區",
+                address_tw = "復興南路二段235號前",
+                status = 1,
+                total_spaces = 28,
+                available_bikes = 23,
+                ordinary_bikes = 21,
+                electric_bikes = 2,
+                empty_spaces = 4,
+                forbidden_spaces = 1,
+                lat_e6 = CoordPacker.toE6(25.02605),
+                lon_e6 = CoordPacker.toE6(121.5436),
+                updated_at = "2026-11-02 21:49:32",
+            ),
+        )
         assertEquals("臺北市", taipeiStation.cityNameTw(null))
         assertEquals(21, taipeiStation.ordinaryBikes)
         assertEquals(2, taipeiStation.electricBikes)
@@ -337,7 +422,25 @@ class ExampleUnitTest {
         assertEquals("yb_l_0_21_4_2_0", taipeiStation.markerImageId(selected = false, isDarkTheme = false))
         assertEquals("yb_d_0_21_4_2_1", taipeiStation.markerImageId(selected = true, isDarkTheme = true))
 
-        val newTaipeiStation = parsed[1]
+        val newTaipeiStation = ProtoMappers.toYouBikeStation(
+            YouBikeRecord(
+                station_no = "500201005",
+                area_code_num = 5,
+                name_tw = "板橋火車站",
+                district_tw = "板橋區",
+                address_tw = "站前路",
+                status = 1,
+                total_spaces = 30,
+                available_bikes = 3,
+                ordinary_bikes = 0,
+                electric_bikes = 3,
+                empty_spaces = 27,
+                forbidden_spaces = 0,
+                lat_e6 = CoordPacker.toE6(25.0145),
+                lon_e6 = CoordPacker.toE6(121.4637),
+                updated_at = "2026-11-02 21:49:34",
+            ),
+        )
         assertEquals("新北市", newTaipeiStation.cityNameTw(null))
         assertEquals(0, newTaipeiStation.ordinaryBikes)
         assertEquals(3, newTaipeiStation.electricBikes)
@@ -638,59 +741,6 @@ class ExampleUnitTest {
         assertFalse(stopFeature.hasProperty("stopName"))
         assertFalse(stopFeature.hasProperty("seqNo"))
         assertFalse(stopFeature.hasProperty("etaText"))
-    }
-
-    @Test
-    fun jsonReaderSafeExtensions_consumeDecimalIntStringsAndMalformedTokensWithoutSticking() {
-        val raw = """
-            {
-              "Id": "10852.0",
-              "routeId": 307.0,
-              "seqNo": "",
-              "badInt": "N/A",
-              "lat": "25.04625",
-              "lon": null,
-              "azimuth": "182.5",
-              "nameZh": "臺北車站"
-            }
-        """.trimIndent()
-
-        JsonReader(StringReader(raw)).use { reader ->
-            reader.isLenient = true
-            reader.beginObject()
-            var id = 0
-            var routeId = 0
-            var seqNo = -99
-            var badInt = -99
-            var lat = Double.NaN
-            var lon = 121.0
-            var azimuth = 0f
-            var nameZh = ""
-
-            while (reader.hasNext()) {
-                when (reader.nextName()) {
-                    "Id" -> id = reader.nextIntSafe()
-                    "routeId" -> routeId = reader.nextIntSafe()
-                    "seqNo" -> seqNo = reader.nextIntSafe(defaultValue = 0)
-                    "badInt" -> badInt = reader.nextIntSafe(defaultValue = -1)
-                    "lat" -> lat = reader.nextDoubleSafe()
-                    "lon" -> lon = reader.nextDoubleSafe()
-                    "azimuth" -> azimuth = reader.nextFloatSafe()
-                    "nameZh" -> nameZh = reader.nextStringSafe()
-                    else -> reader.skipValue()
-                }
-            }
-            reader.endObject()
-
-            assertEquals(10852, id)
-            assertEquals(307, routeId)
-            assertEquals(0, seqNo)
-            assertEquals(-1, badInt)
-            assertEquals(25.04625, lat, 1e-6)
-            assertTrue(lon.isNaN())
-            assertEquals(182.5f, azimuth, 1e-3f)
-            assertEquals("臺北車站", nameZh)
-        }
     }
 
     @Test
