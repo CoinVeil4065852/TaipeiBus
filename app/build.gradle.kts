@@ -14,8 +14,16 @@ val keystoreProps = Properties().apply {
 
 fun resolveSigningValue(propKey: String, envKey: String): String? {
     return keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
-        ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable(envKey).orNull?.takeIf { it.isNotBlank() }
 }
+
+val baseVersionName = "1.0"
+val resolvedVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull()
+    ?: providers.environmentVariable("APP_VERSION_CODE").orNull?.toIntOrNull()
+    ?: 1
+val resolvedVersionName = providers.gradleProperty("appVersionName").orNull?.takeIf { it.isNotBlank() }
+    ?: providers.environmentVariable("APP_VERSION_NAME").orNull?.takeIf { it.isNotBlank() }
+    ?: baseVersionName
 
 android {
     namespace = "com.example.taipeibus"
@@ -27,8 +35,8 @@ android {
         applicationId = "com.example.taipeibus"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

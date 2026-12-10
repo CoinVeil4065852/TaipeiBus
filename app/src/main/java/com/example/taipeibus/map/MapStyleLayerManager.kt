@@ -161,19 +161,21 @@ object MapStyleLayerManager {
             } else {
                 arrayOf("subway", "light_rail")
             }
-            poiTransit.filter = Expression.all(
-                Expression.match(
-                    Expression.get("class"),
-                    Expression.literal(arrayOf("airport", "railway", "rail")),
-                    Expression.literal(true),
-                    Expression.literal(false),
-                ),
-                Expression.not(
+            poiTransit.setFilter(
+                Expression.all(
                     Expression.match(
-                        Expression.get("subclass"),
-                        Expression.literal(excludedSubclasses),
+                        Expression.get("class"),
+                        Expression.literal(arrayOf("airport", "railway", "rail")),
                         Expression.literal(true),
                         Expression.literal(false),
+                    ),
+                    Expression.not(
+                        Expression.match(
+                            Expression.get("subclass"),
+                            Expression.literal(excludedSubclasses),
+                            Expression.literal(true),
+                            Expression.literal(false),
+                        ),
                     ),
                 ),
             )
@@ -1055,9 +1057,11 @@ object MapStyleLayerManager {
                     PropertyFactory.lineOpacity(0.58f),
                 )
             indoorWalkways.sourceLayer = "transportation"
-            indoorWalkways.filter = Expression.eq(
-                Expression.get("indoor"),
-                Expression.literal(1),
+            indoorWalkways.setFilter(
+                Expression.eq(
+                    Expression.get("indoor"),
+                    Expression.literal(1),
+                ),
             )
             indoorWalkways.minZoom = 15.2f
             style.addLayer(indoorWalkways)
