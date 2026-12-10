@@ -284,7 +284,6 @@ class DemandDrivenPoller(
                     } catch (e: Exception) {
                         logger.warn("Upstream GetBusData poll failed: {}", e.message)
                     }
-                    Unit
                 }.also { created ->
                     inFlightBusFetch = created
                     created.invokeOnCompletion {
@@ -315,7 +314,6 @@ class DemandDrivenPoller(
                     } catch (e: Exception) {
                         logger.warn("Upstream GetEstimateTime poll failed: {}", e.message)
                     }
-                    Unit
                 }.also { created ->
                     inFlightEtaFetch = created
                     created.invokeOnCompletion {
@@ -346,7 +344,6 @@ class DemandDrivenPoller(
                     } catch (e: Exception) {
                         logger.warn("Upstream YouBike poll failed: {}", e.message)
                     }
-                    Unit
                 }.also { created ->
                     inFlightYouBikeFetch = created
                     created.invokeOnCompletion {

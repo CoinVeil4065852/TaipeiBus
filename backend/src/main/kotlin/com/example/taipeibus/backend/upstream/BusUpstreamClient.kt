@@ -5,6 +5,7 @@ import com.example.taipeibus.proto.v1.EstimateRecord
 import com.example.taipeibus.proto.v1.RouteMetaRecord
 import com.example.taipeibus.shared.CoordPacker
 import com.example.taipeibus.shared.TaipeiTimeUtils
+import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.Dispatchers
@@ -239,7 +240,7 @@ class BusUpstreamClient(
             charReader.reset()
         }
         return JsonReader(charReader).apply {
-            isLenient = true
+            strictness = Strictness.LENIENT
         }
     }
 

@@ -593,13 +593,15 @@ class BackendTest {
                 )
             )
 
-            // Wait for delta containing the moved bus (may get YouBike/ETA delta first)
-            for (i in 0 until 5) {
-                val frame = incoming.receive() as Frame.Binary
-                val msg = ServerMessage.ADAPTER.decode(frame.readBytes())
-                if (msg.delta != null && msg.delta!!.bus_upserts.any { it.bus_id == "EAA-105" }) {
-                    receivedDelta.complete(msg)
-                    break
+            // Wait for delta containing the moved bus (ETA/YouBike deltas may arrive first)
+            kotlinx.coroutines.withTimeout(5_000L) {
+                while (true) {
+                    val frame = incoming.receive() as Frame.Binary
+                    val msg = ServerMessage.ADAPTER.decode(frame.readBytes())
+                    if (msg.delta != null && msg.delta!!.bus_upserts.any { it.bus_id == "EAA-105" }) {
+                        receivedDelta.complete(msg)
+                        break
+                    }
                 }
             }
         }

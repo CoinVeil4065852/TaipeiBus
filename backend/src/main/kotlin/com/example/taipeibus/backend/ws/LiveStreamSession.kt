@@ -188,7 +188,7 @@ class LiveStreamSession {
                 (pinnedRoutes.isNotEmpty() &&
                     (pinnedRoutes.contains(bus.main_route_id) || pinnedRoutes.contains(bus.path_attribute_id)))
 
-            if (isPinned || (includeViewportBuses && bbox != null && containsPoint(bbox, bus.lat_e6, bus.lon_e6))) {
+            if (isPinned || (includeViewportBuses && containsPoint(bbox, bus.lat_e6, bus.lon_e6))) {
                 out[busId] = bus
             }
         }

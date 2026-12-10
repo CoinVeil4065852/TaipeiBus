@@ -39,11 +39,11 @@ fun Route.liveWsRoute(
 
         val pushJob = launch {
             liveStore.snapshotFlow.collect { snapshot ->
-                val message = sessionMutex.withLock {
-                    session.computeNextMessage(snapshot)
-                }
-                if (message != null) {
-                    send(Frame.Binary(fin = true, data = ServerMessage.ADAPTER.encode(message)))
+                sessionMutex.withLock {
+                    val message = session.computeNextMessage(snapshot)
+                    if (message != null) {
+                        send(Frame.Binary(fin = true, data = ServerMessage.ADAPTER.encode(message)))
+                    }
                 }
             }
         }
@@ -64,26 +64,29 @@ fun Route.liveWsRoute(
                     val needsYouBike = subscribe.enable_youbike
                     lease.updateInterest(needsEta = needsEta, needsYouBike = needsYouBike)
 
-                    // Ensure we have initial upstream data before sending the very first snapshot
+                    // Ensure we have initial bus data before sending the very first snapshot
                     val shouldWakeBuses = subscribe.enable_buses ||
                         subscribe.pinned_route_ids.isNotEmpty() ||
                         subscribe.pinned_bus_ids.isNotEmpty()
                     if (shouldWakeBuses && liveStore.current.lastBusPollMs == 0L) {
                         poller.ensureBusesFresh()
                     }
+
+                    // Update filter and enqueue initial snapshot/delta atomically under sessionMutex
+                    // so pushJob cannot overtake and emit a delta before the initial snapshot.
+                    sessionMutex.withLock {
+                        session.updateFilter(subscribe)
+                        val immediateMsg = session.computeNextMessage(liveStore.current)
+                        if (immediateMsg != null) {
+                            send(Frame.Binary(fin = true, data = ServerMessage.ADAPTER.encode(immediateMsg)))
+                        }
+                    }
+
                     if (needsEta && liveStore.current.lastEtaPollMs == 0L) {
                         launch { poller.ensureEtasFresh() }
                     }
                     if (needsYouBike && liveStore.current.lastYouBikePollMs == 0L) {
                         launch { poller.ensureYouBikeFresh() }
-                    }
-
-                    val immediateMsg = sessionMutex.withLock {
-                        session.updateFilter(subscribe)
-                        session.computeNextMessage(liveStore.current)
-                    }
-                    if (immediateMsg != null) {
-                        send(Frame.Binary(fin = true, data = ServerMessage.ADAPTER.encode(immediateMsg)))
                     }
                 } else if (clientMsg.force_refresh == true) {
                     val filter = sessionMutex.withLock { session.currentFilter() }
