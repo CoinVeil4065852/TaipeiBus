@@ -69,6 +69,9 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
             optimization {
                 enable = true
             }
