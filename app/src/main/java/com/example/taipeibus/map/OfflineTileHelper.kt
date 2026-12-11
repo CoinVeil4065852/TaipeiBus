@@ -18,8 +18,13 @@ import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPOutputStream
@@ -39,6 +44,8 @@ object OfflineTileHelper {
 
     private const val ASSET_MBTILES = "taipei.mbtiles"
     private const val ASSET_STYLE_JSON = "taipei_3d_style.json"
+    private const val DARK_STYLE_CACHE_FILE_NAME = "dark_style_template_v1.bin"
+    private const val DARK_STYLE_CACHE_MAGIC = 0x444B5354594C5631L // "DKSTYLV1"
     private const val BUNDLED_LOCAL_MBTILES_NAME = "taipei_osm_3d_v1.mbtiles"
     private const val CUSTOM_PREFIX = "taipei_osm_3d_updated_"
 
@@ -89,19 +96,14 @@ object OfflineTileHelper {
         }
 
         val isCustom = activeMbtilesFile == customFile
-        val lightTemplate = cachedLightStyleTemplate ?: synchronized(this@OfflineTileHelper) {
-            cachedLightStyleTemplate ?: context.assets.open(ASSET_STYLE_JSON).bufferedReader().use {
-                it.readText()
-            }.also { cachedLightStyleTemplate = it }
-        }
         val activeTemplate = if (isDarkTheme) {
             cachedDarkStyleTemplate ?: synchronized(this@OfflineTileHelper) {
-                cachedDarkStyleTemplate ?: applyDarkThemeToStyleJson(lightTemplate).also {
+                cachedDarkStyleTemplate ?: loadOrBuildDarkStyleTemplate(context).also {
                     cachedDarkStyleTemplate = it
                 }
             }
         } else {
-            lightTemplate
+            loadLightStyleTemplate(context)
         }
         val resolvedStyle = activeTemplate.replace("__MBTILES_PATH__", activeMbtilesFile.absolutePath)
         val status = TileBundleStatus(
@@ -110,6 +112,63 @@ object OfflineTileHelper {
             lastUpdatedMillis = if (isCustom) settings.lastTileUpdateEpochMillis else 0L,
         )
         resolvedStyle to status
+    }
+
+    private fun loadLightStyleTemplate(context: Context): String {
+        return cachedLightStyleTemplate ?: synchronized(this) {
+            cachedLightStyleTemplate ?: context.assets.open(ASSET_STYLE_JSON).bufferedReader().use {
+                it.readText()
+            }.also { cachedLightStyleTemplate = it }
+        }
+    }
+
+    private fun loadOrBuildDarkStyleTemplate(context: Context): String {
+        val apkFile = runCatching { File(context.packageCodePath) }.getOrNull()
+        val apkLastModified = apkFile?.lastModified() ?: 0L
+        val apkLength = apkFile?.length() ?: 0L
+        val cacheFile = File(context.cacheDir, DARK_STYLE_CACHE_FILE_NAME)
+
+        if (apkLength > 0L && cacheFile.exists() && cacheFile.length() > 28L) {
+            val cached = runCatching {
+                DataInputStream(BufferedInputStream(cacheFile.inputStream(), 16 * 1024)).use { dis ->
+                    if (dis.readLong() != DARK_STYLE_CACHE_MAGIC) return@use null
+                    if (dis.readLong() != apkLastModified) return@use null
+                    if (dis.readLong() != apkLength) return@use null
+                    val byteLen = dis.readInt()
+                    if (byteLen <= 0 || byteLen > 4 * 1024 * 1024) return@use null
+                    val bytes = ByteArray(byteLen)
+                    dis.readFully(bytes)
+                    String(bytes, StandardCharsets.UTF_8)
+                }
+            }.getOrNull()
+            if (cached != null) return cached
+        }
+
+        val lightTemplate = loadLightStyleTemplate(context)
+        val builtDark = applyDarkThemeToStyleJson(lightTemplate)
+
+        if (apkLength > 0L) {
+            runCatching {
+                val tmpFile = File(context.cacheDir, "$DARK_STYLE_CACHE_FILE_NAME.tmp")
+                val bytes = builtDark.toByteArray(StandardCharsets.UTF_8)
+                DataOutputStream(BufferedOutputStream(tmpFile.outputStream(), 16 * 1024)).use { dos ->
+                    dos.writeLong(DARK_STYLE_CACHE_MAGIC)
+                    dos.writeLong(apkLastModified)
+                    dos.writeLong(apkLength)
+                    dos.writeInt(bytes.size)
+                    dos.write(bytes)
+                    dos.flush()
+                }
+                if (cacheFile.exists()) {
+                    cacheFile.delete()
+                }
+                if (!tmpFile.renameTo(cacheFile)) {
+                    tmpFile.copyTo(cacheFile, overwrite = true)
+                    tmpFile.delete()
+                }
+            }
+        }
+        return builtDark
     }
 
     /**

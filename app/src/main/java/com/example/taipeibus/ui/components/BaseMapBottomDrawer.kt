@@ -1,13 +1,12 @@
 package com.example.taipeibus.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -24,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -32,6 +30,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,11 +41,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -83,7 +88,7 @@ fun BaseMapBottomDrawer(
     onPullUpToExpand: (() -> Unit)? = null,
     trailingActions: @Composable RowScope.() -> Unit = {},
     elevation: Dp = 14.dp,
-    expandableSection: (@Composable ColumnScope.(sectionHeight: Dp, currentDetent: MapBottomDrawerDetent) -> Unit)? = null,
+    expandableSection: (@Composable ColumnScope.(sectionModifier: Modifier, currentDetent: MapBottomDrawerDetent) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -133,7 +138,7 @@ fun BaseMapBottomDrawer(
         }
     }
 
-    val animatedSectionHeightPx by animateFloatAsState(
+    val animatedSectionHeightState = animateFloatAsState(
         targetValue = if (isDragging) dragSectionHeightPx else detentToHeightPx(currentDetent),
         animationSpec = if (isDragging) {
             tween(durationMillis = 0)
@@ -147,28 +152,58 @@ fun BaseMapBottomDrawer(
     )
 
     // Downward-only translation offset (in pixels, >= 0f) for pull-down-to-dismiss.
-    val dragOffsetY = remember { Animatable(0f) }
+    // Updated synchronously during pointer movement to avoid per-event coroutine allocations.
+    var dragOffsetYPx by remember { mutableFloatStateOf(0f) }
+    val settleOffsetJobHolder = remember { arrayOfNulls<Job>(1) }
     var upwardPullAccumulatorPx by remember { mutableFloatStateOf(0f) }
 
     val dismissThresholdPx = with(density) { 72.dp.toPx() }
     val pullUpTriggerPx = with(density) { 44.dp.toPx() }
     val flingVelocityThreshold = with(density) { 380.dp.toPx() }
+    val oneDpPx = with(density) { 1.dp.toPx() }
+
+    fun cancelSettleOffsetAnimation() {
+        val active = settleOffsetJobHolder[0]
+        if (active != null) {
+            active.cancel()
+            settleOffsetJobHolder[0] = null
+        }
+    }
+
+    fun startSettleOffsetToZero(initialOffset: Float) {
+        cancelSettleOffsetAnimation()
+        settleOffsetJobHolder[0] = scope.launch {
+            animate(
+                initialValue = initialOffset,
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium,
+                ),
+            ) { value, _ ->
+                dragOffsetYPx = value
+            }
+        }
+    }
 
     fun applyDragDelta(deltaY: Float) {
         if (deltaY == 0f) return
-        isDragging = true
+        cancelSettleOffsetAnimation()
+        if (!isDragging) {
+            isDragging = true
+        }
 
         if (expandable) {
-            val currentOffset = dragOffsetY.value
+            val currentOffset = dragOffsetYPx
 
             // If currently pulled down below COLLAPSED into the dismiss translation region
             if (currentOffset > 0f) {
                 val nextOffset = currentOffset + deltaY
                 if (nextOffset >= 0f) {
-                    scope.launch { dragOffsetY.snapTo(nextOffset) }
+                    dragOffsetYPx = nextOffset
                 } else {
                     val leftoverUpPx = -nextOffset
-                    scope.launch { dragOffsetY.snapTo(0f) }
+                    dragOffsetYPx = 0f
                     dragSectionHeightPx = leftoverUpPx.coerceIn(collapsedHeightPx, expandedHeightPx)
                 }
                 return
@@ -179,12 +214,12 @@ fun BaseMapBottomDrawer(
             if (unclampedHeight < collapsedHeightPx) {
                 dragSectionHeightPx = collapsedHeightPx
                 val leftoverDownPx = collapsedHeightPx - unclampedHeight
-                scope.launch { dragOffsetY.snapTo(leftoverDownPx.coerceAtLeast(0f)) }
+                dragOffsetYPx = leftoverDownPx.coerceAtLeast(0f)
             } else {
                 dragSectionHeightPx = unclampedHeight.coerceIn(collapsedHeightPx, expandedHeightPx)
             }
         } else {
-            val currentOffset = dragOffsetY.value
+            val currentOffset = dragOffsetYPx
             if (deltaY < 0f && currentOffset <= 0f) {
                 upwardPullAccumulatorPx = (upwardPullAccumulatorPx - deltaY)
                     .coerceAtMost(pullUpTriggerPx * 2f)
@@ -196,12 +231,11 @@ fun BaseMapBottomDrawer(
                         return
                     } else {
                         upwardPullAccumulatorPx = 0f
-                        scope.launch { dragOffsetY.snapTo(-remainingUp) }
+                        dragOffsetYPx = -remainingUp
                         return
                     }
                 }
-                val nextOffset = (currentOffset + deltaY).coerceAtLeast(0f)
-                scope.launch { dragOffsetY.snapTo(nextOffset) }
+                dragOffsetYPx = (currentOffset + deltaY).coerceAtLeast(0f)
             }
         }
     }
@@ -211,79 +245,66 @@ fun BaseMapBottomDrawer(
         val accumulatedUpPx = upwardPullAccumulatorPx
         upwardPullAccumulatorPx = 0f
 
-        scope.launch {
-            if (expandable) {
-                val offsetNow = dragOffsetY.value
-                val dismissByOffset = offsetNow > dismissThresholdPx
-                val dismissByFling =
-                    (offsetNow > 8f || (currentDetent == MapBottomDrawerDetent.COLLAPSED && dragSectionHeightPx <= 12f)) &&
-                            velocityY > flingVelocityThreshold * 1.15f
+        if (expandable) {
+            val offsetNow = dragOffsetYPx
+            val dismissByOffset = offsetNow > dismissThresholdPx
+            val dismissByFling =
+                (offsetNow > 8f || (currentDetent == MapBottomDrawerDetent.COLLAPSED && dragSectionHeightPx <= 12f)) &&
+                    velocityY > flingVelocityThreshold * 1.15f
 
-                if (dismissByOffset || dismissByFling) {
-                    currentOnDismiss()
-                    return@launch
-                }
+            if (dismissByOffset || dismissByFling) {
+                cancelSettleOffsetAnimation()
+                currentOnDismiss()
+                return
+            }
 
-                if (offsetNow > 0f) {
-                    launch {
-                        dragOffsetY.animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMedium,
-                            ),
-                        )
+            if (offsetNow > 0f) {
+                startSettleOffsetToZero(offsetNow)
+            }
+
+            val detents = MapBottomDrawerDetent.entries
+            val currentIndex = detents.indexOf(currentDetent).coerceAtLeast(0)
+            val targetDetent = when {
+                velocityY < -flingVelocityThreshold -> {
+                    if (velocityY < -flingVelocityThreshold * 2.4f) {
+                        MapBottomDrawerDetent.EXPANDED
+                    } else {
+                        detents[(currentIndex + 1).coerceAtMost(detents.lastIndex)]
                     }
                 }
 
-                val detents = MapBottomDrawerDetent.entries
-                val currentIndex = detents.indexOf(currentDetent).coerceAtLeast(0)
-                val targetDetent = when {
-                    velocityY < -flingVelocityThreshold -> {
-                        if (velocityY < -flingVelocityThreshold * 2.4f) {
-                            MapBottomDrawerDetent.EXPANDED
-                        } else {
-                            detents[(currentIndex + 1).coerceAtMost(detents.lastIndex)]
-                        }
-                    }
-
-                    velocityY > flingVelocityThreshold -> {
-                        detents[(currentIndex - 1).coerceAtLeast(0)]
-                    }
-
-                    else -> {
-                        detents.minByOrNull { abs(detentToHeightPx(it) - dragSectionHeightPx) }
-                            ?: MapBottomDrawerDetent.FOUR_STOPS
-                    }
-                }
-                currentDetent = targetDetent
-                dragSectionHeightPx = detentToHeightPx(targetDetent)
-            } else {
-                val offsetNow = dragOffsetY.value
-                val expandAction = currentOnPullUpToExpand
-                val triggerExpand = expandAction != null &&
-                        offsetNow <= 0f &&
-                        (accumulatedUpPx >= pullUpTriggerPx || velocityY < -flingVelocityThreshold)
-
-                if (triggerExpand) {
-                    expandAction.invoke()
-                    return@launch
+                velocityY > flingVelocityThreshold -> {
+                    detents[(currentIndex - 1).coerceAtLeast(0)]
                 }
 
-                val dismissByOffset = offsetNow > dismissThresholdPx
-                val dismissByFling = velocityY > flingVelocityThreshold
-
-                if (dismissByOffset || dismissByFling) {
-                    currentOnDismiss()
-                } else if (offsetNow > 0f) {
-                    dragOffsetY.animateTo(
-                        targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMedium,
-                        ),
-                    )
+                else -> {
+                    detents.minByOrNull { abs(detentToHeightPx(it) - dragSectionHeightPx) }
+                        ?: MapBottomDrawerDetent.FOUR_STOPS
                 }
+            }
+            currentDetent = targetDetent
+            dragSectionHeightPx = detentToHeightPx(targetDetent)
+        } else {
+            val offsetNow = dragOffsetYPx
+            val expandAction = currentOnPullUpToExpand
+            val triggerExpand = expandAction != null &&
+                offsetNow <= 0f &&
+                (accumulatedUpPx >= pullUpTriggerPx || velocityY < -flingVelocityThreshold)
+
+            if (triggerExpand) {
+                cancelSettleOffsetAnimation()
+                expandAction.invoke()
+                return
+            }
+
+            val dismissByOffset = offsetNow > dismissThresholdPx
+            val dismissByFling = velocityY > flingVelocityThreshold
+
+            if (dismissByOffset || dismissByFling) {
+                cancelSettleOffsetAnimation()
+                currentOnDismiss()
+            } else if (offsetNow > 0f) {
+                startSettleOffsetToZero(offsetNow)
             }
         }
     }
@@ -292,12 +313,13 @@ fun BaseMapBottomDrawer(
         applyDragDelta(deltaY)
     }
 
-    val handleWidth by animateDpAsState(
+    // Defer handleWidth & handleColor reads to Layout / Draw phases to prevent per-frame recomposition.
+    val handleWidthState = animateDpAsState(
         targetValue = if (isDragging) 48.dp else 36.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "handleWidth",
     )
-    val handleColor by animateColorAsState(
+    val handleColorState = animateColorAsState(
         targetValue = if (isDragging) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
         } else {
@@ -306,7 +328,31 @@ fun BaseMapBottomDrawer(
         label = "handleColor",
     )
 
-    val sectionHeightDp = with(density) { animatedSectionHeightPx.coerceAtLeast(0f).toDp() }
+    // Only invalidate Composition on crossing the 1.dp visibility boundary;
+    // intermediate height changes during 120Hz drag/spring execute purely in Layout phase.
+    val isSectionVisible by remember(animatedSectionHeightState, oneDpPx) {
+        derivedStateOf { animatedSectionHeightState.value > oneDpPx }
+    }
+    val sectionHeightModifier = remember(animatedSectionHeightState) {
+        Modifier
+            .fillMaxWidth()
+            .layout { measurable, constraints ->
+                val targetHeightPx = animatedSectionHeightState.value
+                    .coerceAtLeast(0f)
+                    .roundToInt()
+                    .coerceIn(constraints.minHeight, constraints.maxHeight)
+                val placeable = measurable.measure(
+                    constraints.copy(
+                        minHeight = targetHeightPx,
+                        maxHeight = targetHeightPx,
+                    ),
+                )
+                layout(placeable.width, targetHeightPx) {
+                    placeable.placeRelative(0, 0)
+                }
+            }
+            .clipToBounds()
+    }
 
     Card(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -317,7 +363,7 @@ fun BaseMapBottomDrawer(
         elevation = CardDefaults.cardElevation(defaultElevation = elevation),
         modifier = modifier
             .fillMaxWidth()
-            .offset { IntOffset(x = 0, y = dragOffsetY.value.coerceAtLeast(0f).roundToInt()) },
+            .offset { IntOffset(x = 0, y = dragOffsetYPx.coerceAtLeast(0f).roundToInt()) },
     ) {
         Column(
             modifier = Modifier
@@ -358,11 +404,23 @@ fun BaseMapBottomDrawer(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = handleWidth, height = 4.5.dp)
-                            .background(
-                                color = handleColor,
-                                shape = RoundedCornerShape(2.5.dp),
-                            ),
+                            .layout { measurable, constraints ->
+                                val w = handleWidthState.value.roundToPx()
+                                    .coerceIn(constraints.minWidth, constraints.maxWidth)
+                                val h = 4.5.dp.roundToPx()
+                                    .coerceIn(constraints.minHeight, constraints.maxHeight)
+                                val placeable = measurable.measure(Constraints.fixed(w, h))
+                                layout(w, h) {
+                                    placeable.placeRelative(0, 0)
+                                }
+                            }
+                            .drawBehind {
+                                val r = 2.5.dp.toPx()
+                                drawRoundRect(
+                                    color = handleColorState.value,
+                                    cornerRadius = CornerRadius(r, r),
+                                )
+                            },
                     )
                 }
 
@@ -394,8 +452,8 @@ fun BaseMapBottomDrawer(
 
             content()
 
-            if (expandable && expandableSection != null) {
-                expandableSection(sectionHeightDp, currentDetent)
+            if (expandable && expandableSection != null && isSectionVisible) {
+                expandableSection(sectionHeightModifier, currentDetent)
             }
         }
     }

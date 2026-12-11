@@ -16,11 +16,36 @@ data class BusRouteMeta(
     val destinationZh: String,
     val providerName: String,
 ) {
-    val normalizedNameZh: String = BusSearchEngine.normalizeRouteQuery(nameZh)
-    val normalizedNameEn: String = BusSearchEngine.normalizeRouteQuery(nameEn)
-    val normalizedSubName: String = BusSearchEngine.normalizeRouteQuery(pathAttributeName)
-    val normalizedEndpoints: String =
-        BusSearchEngine.normalizeRouteQuery("$departureZh$destinationZh$providerName")
+    val keyString: String = id.toString()
+
+    @Transient
+    private var _normalizedNameZh: String? = null
+    val normalizedNameZh: String
+        get() = _normalizedNameZh ?: BusSearchEngine.normalizeRouteQuery(nameZh).also {
+            _normalizedNameZh = it
+        }
+
+    @Transient
+    private var _normalizedNameEn: String? = null
+    val normalizedNameEn: String
+        get() = _normalizedNameEn ?: BusSearchEngine.normalizeRouteQuery(nameEn).also {
+            _normalizedNameEn = it
+        }
+
+    @Transient
+    private var _normalizedSubName: String? = null
+    val normalizedSubName: String
+        get() = _normalizedSubName ?: BusSearchEngine.normalizeRouteQuery(pathAttributeName).also {
+            _normalizedSubName = it
+        }
+
+    @Transient
+    private var _normalizedEndpoints: String? = null
+    val normalizedEndpoints: String
+        get() = _normalizedEndpoints
+            ?: BusSearchEngine.normalizeRouteQuery("$departureZh$destinationZh$providerName").also {
+                _normalizedEndpoints = it
+            }
 }
 
 data class BusInfo(
@@ -142,13 +167,29 @@ data class StopRouteEntry(
     val passingStopNames: Set<String> = emptySet(),
     val subsequentStopOffsets: Map<String, Int> = emptyMap(),
 ) {
+    @Transient
+    private var _normalizedPassingPairs: List<Pair<String, String>>? = null
+    private val normalizedPassingPairs: List<Pair<String, String>>
+        get() = _normalizedPassingPairs ?: passingStopNames.map { stopName ->
+            stopName to BusSearchEngine.normalizeRouteQuery(stopName)
+        }.also { _normalizedPassingPairs = it }
+
+    @Transient
+    private var _normalizedSubsequentTriples: List<Triple<String, String, Int>>? = null
+    private val normalizedSubsequentTriples: List<Triple<String, String, Int>>
+        get() = _normalizedSubsequentTriples ?: subsequentStopOffsets.entries.map { (stopName, offset) ->
+            Triple(stopName, BusSearchEngine.normalizeRouteQuery(stopName), offset)
+        }.also { _normalizedSubsequentTriples = it }
+
     fun matchesPassingStopFilter(filterQuery: String): Boolean {
         val norm = BusSearchEngine.normalizeRouteQuery(filterQuery)
         if (norm.isEmpty()) return true
         if (passingStopNames.contains(filterQuery)) return true
-        return passingStopNames.any { stopName ->
-            BusSearchEngine.normalizeRouteQuery(stopName).contains(norm)
+        val pairs = normalizedPassingPairs
+        for (i in pairs.indices) {
+            if (pairs[i].second.contains(norm)) return true
         }
+        return false
     }
 
     fun resolveMatchedPassingStop(filterQuery: String): Pair<String, Int?>? {
@@ -160,14 +201,18 @@ data class StopRouteEntry(
         if (passingStopNames.contains(filterQuery)) {
             return filterQuery to null
         }
-        for ((stopName, offset) in subsequentStopOffsets) {
-            if (BusSearchEngine.normalizeRouteQuery(stopName).contains(norm)) {
-                return stopName to offset
+        val triples = normalizedSubsequentTriples
+        for (i in triples.indices) {
+            val t = triples[i]
+            if (t.second.contains(norm)) {
+                return t.first to t.third
             }
         }
-        for (stopName in passingStopNames) {
-            if (BusSearchEngine.normalizeRouteQuery(stopName).contains(norm)) {
-                return stopName to null
+        val pairs = normalizedPassingPairs
+        for (i in pairs.indices) {
+            val p = pairs[i]
+            if (p.second.contains(norm)) {
+                return p.first to null
             }
         }
         return null
@@ -347,9 +392,26 @@ data class BusStopSearchResult(
     val routeCount: Int,
     val sampleRouteNames: List<String> = emptyList(),
 ) {
-    val normalizedNameZh: String = BusSearchEngine.normalizeRouteQuery(stopNameZh)
-    val normalizedNameEn: String = BusSearchEngine.normalizeRouteQuery(stopNameEn)
-    val normalizedAddress: String = BusSearchEngine.normalizeRouteQuery(address)
+    @Transient
+    private var _normalizedNameZh: String? = null
+    val normalizedNameZh: String
+        get() = _normalizedNameZh ?: BusSearchEngine.normalizeRouteQuery(stopNameZh).also {
+            _normalizedNameZh = it
+        }
+
+    @Transient
+    private var _normalizedNameEn: String? = null
+    val normalizedNameEn: String
+        get() = _normalizedNameEn ?: BusSearchEngine.normalizeRouteQuery(stopNameEn).also {
+            _normalizedNameEn = it
+        }
+
+    @Transient
+    private var _normalizedAddress: String? = null
+    val normalizedAddress: String
+        get() = _normalizedAddress ?: BusSearchEngine.normalizeRouteQuery(address).also {
+            _normalizedAddress = it
+        }
 }
 
 data class BusSearchResults(

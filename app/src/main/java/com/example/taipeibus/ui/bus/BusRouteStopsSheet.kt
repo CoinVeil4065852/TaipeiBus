@@ -33,12 +33,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -270,23 +272,18 @@ fun BusLineDrawer(
                 )
             }
         },
-        expandableSection = { sectionHeight, _ ->
-            if (sectionHeight > 1.dp) {
-                ExpandableRouteStopsListSection(
-                    stops = routeSelection.stops,
-                    stopEtas = stopEtas,
-                    selectedStopId = selectedStopId,
-                    isRouteLoading = isRouteLoading,
-                    stopsListState = stopsListState,
-                    onSelectStop = onSelectStop,
-                    onViewedStopChanged = onViewedStopChanged,
-                    initialScrollStopId = routeSelection.initialScrollStopId,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(sectionHeight)
-                        .clipToBounds(),
-                )
-            }
+        expandableSection = { sectionModifier, _ ->
+            ExpandableRouteStopsListSection(
+                stops = routeSelection.stops,
+                stopEtas = stopEtas,
+                selectedStopId = selectedStopId,
+                isRouteLoading = isRouteLoading,
+                stopsListState = stopsListState,
+                onSelectStop = onSelectStop,
+                onViewedStopChanged = onViewedStopChanged,
+                initialScrollStopId = routeSelection.initialScrollStopId,
+                modifier = sectionModifier,
+            )
         },
     ) {
         // Direction Tabs remain visible in all 3 states (COLLAPSED, FOUR_STOPS, EXPANDED)
@@ -436,6 +433,7 @@ fun ExpandableRouteStopsListSection(
     initialScrollStopId: Int? = null,
     modifier: Modifier = Modifier,
 ) {
+    val currentOnViewedStopChanged by rememberUpdatedState(onViewedStopChanged)
     LaunchedEffect(stops, selectedStopId, initialScrollStopId, stopsListState) {
         snapshotFlow {
             resolveCurrentViewedStop(
@@ -444,9 +442,11 @@ fun ExpandableRouteStopsListSection(
                 initialScrollStopId = initialScrollStopId,
                 listState = stopsListState,
             )
-        }.collect { stop ->
-            onViewedStopChanged(stop)
         }
+            .distinctUntilChanged { a, b -> a?.id == b?.id && a?.seqNo == b?.seqNo }
+            .collect { stop ->
+                currentOnViewedStopChanged(stop)
+            }
     }
 
     Column(modifier = modifier) {
@@ -508,7 +508,9 @@ fun ExpandableRouteStopsListSection(
             ) {
                 itemsIndexed(
                     items = stops,
-                    key = { _, stop -> "${stop.id}_${stop.seqNo}" },
+                    key = { _, stop ->
+                        (stop.id.toLong() shl 32) or (stop.seqNo.toLong() and 0xFFFFFFFFL)
+                    },
                     contentType = { _, _ -> "vertical_route_stop" },
                 ) { index, stop ->
                     StopVerticalTimelineItem(

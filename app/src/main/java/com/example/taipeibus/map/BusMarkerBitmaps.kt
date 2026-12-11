@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.LruCache
+import com.example.taipeibus.data.YouBikeColorTier
 import com.example.taipeibus.data.YouBikeStation
 import kotlin.math.roundToInt
 
@@ -654,57 +655,66 @@ object BusMarkerBitmaps {
     }
 
     /**
-     * Builds or retrieves any YouBike station marker bitmaps not yet registered in [registeredIds]
-     * so they can be batch-registered via `style.addImages(...)`.
-     * Safe to run on `Dispatchers.Default`.
+     * Generates or retrieves all 50 static YouBike badge template bitmaps for [isDarkTheme]
+     * (unselected + selected across all reachable `(colorTier, spaceRingTier, electricPillTier)`
+     * combinations) so they can be registered ONCE during `setupTransitSourcesAndLayers`.
+     * Dynamic bike/space/electric counts are rendered via MapLibre native SDF symbol text layers,
+     * eliminating runtime `style.addImages(...)` GPU sprite-atlas re-packs during zoom & pan.
      */
-    fun collectMissingYouBikeBitmaps(
+    fun createAllYouBikeTemplateBitmaps(
         context: Context,
-        stations: List<YouBikeStation>,
-        selectedStationNo: String?,
         isDarkTheme: Boolean,
-        registeredIds: MutableSet<String>,
     ): HashMap<String, Bitmap> {
         val metrics = context.resources.displayMetrics
         val density = metrics.density
         val densityDpi = metrics.densityDpi
-        val missing = HashMap<String, Bitmap>()
+        val result = HashMap<String, Bitmap>(64)
 
-        for (i in stations.indices) {
-            val st = stations[i]
-            val isSel = st.stationNo == selectedStationNo
-            val imageId = st.markerImageId(selected = isSel, isDarkTheme = isDarkTheme)
-            val isNewId = synchronized(registeredIds) { registeredIds.add(imageId) }
-            if (isNewId) {
-                val cacheKey = "${densityDpi}_$imageId"
-                val bmp = getOrCreateBitmap(cacheKey) {
-                    renderCompactYouBikeIcon(
-                        density = density,
-                        densityDpi = densityDpi,
-                        station = st,
+        for ((colorTier, spaceRingTier) in YouBikeStation.VALID_TEMPLATE_TIER_PAIRS) {
+            val maxElcTier = if (spaceRingTier == 0) 0 else 2
+            for (elcPillTier in 0..maxElcTier) {
+                for (selected in booleanArrayOf(false, true)) {
+                    val imageId = YouBikeStation.formatTemplateImageId(
                         isDarkTheme = isDarkTheme,
-                        selected = isSel,
+                        colorTierIndex = colorTier.tierIndex,
+                        spaceRingTierIndex = spaceRingTier,
+                        electricPillTierIndex = elcPillTier,
+                        selected = selected,
                     )
+                    val cacheKey = "${densityDpi}_$imageId"
+                    val bmp = getOrCreateBitmap(cacheKey) {
+                        renderYouBikeTemplateIcon(
+                            density = density,
+                            densityDpi = densityDpi,
+                            colorTier = colorTier,
+                            spaceRingTierIndex = spaceRingTier,
+                            electricPillTierIndex = elcPillTier,
+                            isDarkTheme = isDarkTheme,
+                            selected = selected,
+                        )
+                    }
+                    result[imageId] = bmp
                 }
-                missing[imageId] = bmp
             }
         }
-        return missing
+        return result
     }
 
     /**
-     * Compact, text-free YouBike station icon (34dp x 38dp):
-     * 1. Main circle (center ~(14.6dp, 22.6dp), radius 9.6dp): colored according to ordinary bikes
-     *    and available spaces (`station.colorTier`), showing the ordinary bike count as a bold number.
-     * 2. Smaller circle on the bottom-right edge of the main circle (center ~(24.4dp, 29.6dp),
-     *    radius 6.0dp): shows the available return spaces count.
-     * 3. Electric bikes indicator above the main circle (center y ~6.8dp): shows a lightning bolt
-     *    symbol + electric bike count pill above the main circle.
+     * Compact YouBike station badge template (34dp x 38dp, center at (17dp, 19dp)):
+     * 1. Main circle (center (14.6dp, 22.6dp), radius 9.6dp / 10.6dp): colored according to [colorTier].
+     * 2. Smaller bottom-right circle (center (24.4dp, 29.6dp), radius 6.0dp / 6.6dp): ring colored
+     *    by [spaceRingTierIndex].
+     * 3. Top electric bikes pill (center (15.6dp, 6.8dp)): lightning bolt + narrow/wide rounded pill
+     *    styled by [electricPillTierIndex].
+     * All 3 dynamic counts (`ord`, `spc`, `elc`) are overlaid by MapLibre SDF SymbolLayers.
      */
-    private fun renderCompactYouBikeIcon(
+    private fun renderYouBikeTemplateIcon(
         density: Float,
         densityDpi: Int,
-        station: YouBikeStation,
+        colorTier: YouBikeColorTier,
+        spaceRingTierIndex: Int,
+        electricPillTierIndex: Int,
         isDarkTheme: Boolean,
         selected: Boolean,
     ): Bitmap {
@@ -715,12 +725,8 @@ object BusMarkerBitmaps {
         }
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.DEFAULT_BOLD
-            textAlign = Paint.Align.CENTER
-        }
 
-        val tierColor = station.colorTier.badgeArgb
+        val tierColor = colorTier.badgeArgb
         val mainCx = 14.6f * density
         val mainCy = 22.6f * density
         val mainR = if (selected) 10.6f * density else 9.6f * density
@@ -759,13 +765,6 @@ object BusMarkerBitmaps {
         paint.color = tierColor
         canvas.drawCircle(mainCx, mainCy, mainR, paint)
 
-        // Ordinary bike count inside the main circle (no text words, numbers only)
-        val ordText = if (!station.isActive) "-" else station.ordinaryBikes.coerceIn(0, 99).toString()
-        textPaint.color = Color.WHITE
-        textPaint.textSize = (if (ordText.length >= 2) 9.8f else 10.8f) * density
-        val ordBaseline = mainCy - (textPaint.descent() + textPaint.ascent()) * 0.5f
-        canvas.drawText(ordText, mainCx, ordBaseline, textPaint)
-
         // 4. Smaller circle at the bottom-right edge of the main circle for available spaces
         paint.color = Color.argb(if (isDarkTheme) 120 else 70, 0, 0, 0)
         canvas.drawCircle(edgeCx, edgeCy + 0.8f * density, edgeR + 0.5f * density, paint)
@@ -775,10 +774,10 @@ object BusMarkerBitmaps {
         } else {
             Color.rgb(250, 252, 255)
         }
-        val spaceRingColor = when {
-            !station.isActive -> Color.rgb(120, 144, 156)
-            station.emptySpaces <= 0 -> if (isDarkTheme) Color.rgb(159, 168, 218) else Color.rgb(57, 73, 171)
-            station.emptySpaces <= 3 -> if (isDarkTheme) Color.rgb(77, 208, 225) else Color.rgb(0, 131, 143)
+        val spaceRingColor = when (spaceRingTierIndex) {
+            0 -> Color.rgb(120, 144, 156)
+            1 -> if (isDarkTheme) Color.rgb(159, 168, 218) else Color.rgb(57, 73, 171)
+            2 -> if (isDarkTheme) Color.rgb(77, 208, 225) else Color.rgb(0, 131, 143)
             else -> if (isDarkTheme) Color.rgb(144, 202, 249) else Color.rgb(30, 104, 184)
         }
 
@@ -788,21 +787,14 @@ object BusMarkerBitmaps {
         paint.color = spaceFillColor
         canvas.drawCircle(edgeCx, edgeCy, edgeR, paint)
 
-        val spcText = if (!station.isActive) "-" else station.emptySpaces.coerceIn(0, 99).toString()
-        textPaint.color = if (isDarkTheme) Color.rgb(237, 242, 248) else Color.rgb(21, 28, 36)
-        textPaint.textSize = (if (spcText.length >= 2) 7.2f else 8.0f) * density
-        val spcBaseline = edgeCy - (textPaint.descent() + textPaint.ascent()) * 0.5f
-        canvas.drawText(spcText, edgeCx, spcBaseline, textPaint)
-
-        // 5. Electric bikes count above the main circle with a lightning bolt symbol
-        val elcCount = if (station.isActive) station.electricBikes.coerceIn(0, 99) else 0
-        val elcText = elcCount.toString()
-        val hasElectric = elcCount > 0
+        // 5. Electric bikes pill above the main circle with a lightning bolt symbol
+        val hasElectric = electricPillTierIndex > 0
+        val elcTwoDigits = electricPillTierIndex >= 2
 
         val pillCy = 6.8f * density
         val pillCx = mainCx + 1.0f * density
         val pillHalfH = 4.6f * density
-        val pillHalfW = (if (elcText.length >= 2) 10.6f else 8.8f) * density
+        val pillHalfW = (if (elcTwoDigits) 10.6f else 8.8f) * density
         val pillRect = RectF(
             pillCx - pillHalfW,
             pillCy - pillHalfH,
@@ -850,17 +842,6 @@ object BusMarkerBitmaps {
             if (isDarkTheme) Color.rgb(128, 142, 158) else Color.rgb(135, 149, 165)
         }
         canvas.drawPath(boltPath, paint)
-
-        // Electric bike count on the right side of the lightning bolt
-        textPaint.color = if (hasElectric) {
-            if (isDarkTheme) Color.rgb(255, 213, 79) else Color.rgb(216, 67, 21)
-        } else {
-            if (isDarkTheme) Color.rgb(160, 174, 190) else Color.rgb(110, 124, 140)
-        }
-        textPaint.textSize = 7.4f * density
-        val numCenterX = (boltCx + 2.4f * density + pillRect.right - 1.6f * density) * 0.5f
-        val elcBaseline = pillCy - (textPaint.descent() + textPaint.ascent()) * 0.5f
-        canvas.drawText(elcText, numCenterX, elcBaseline, textPaint)
 
         return bitmap
     }

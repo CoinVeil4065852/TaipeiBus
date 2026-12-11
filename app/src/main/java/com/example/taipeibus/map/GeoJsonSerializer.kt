@@ -43,6 +43,10 @@ object GeoJsonSerializer {
     // Feature properties for YouBike Stations
     const val PROP_YB_NO = "stationNo"
     const val PROP_YB_ICON = "ybIcon"
+    const val PROP_YB_ORD = "ybOrd"
+    const val PROP_YB_SPC = "ybSpc"
+    const val PROP_YB_ELC = "ybElc"
+    const val PROP_YB_HAS_ELC = "ybHasElc"
     const val PROP_YB_SELECTED = "ybSelected"
 
     /**
@@ -564,7 +568,7 @@ object GeoJsonSerializer {
         }
 
         val rendered = ArrayList<YouBikeStation>(minOf(stations.size, 256))
-        val sb = StringBuilder(minOf(stations.size, 256) * 145 + 64)
+        val sb = StringBuilder(minOf(stations.size, 256) * 200 + 64)
         sb.append("""{"type":"FeatureCollection","features":[""")
         var written = 0
         for (i in stations.indices) {
@@ -575,6 +579,7 @@ object GeoJsonSerializer {
                 continue
             }
             rendered.add(st)
+            val elcCount = if (st.isActive) st.electricBikes.coerceIn(0, 99) else 0
             if (written > 0) sb.append(',')
             written++
             sb.append("""{"type":"Feature","geometry":{"type":"Point","coordinates":[""")
@@ -584,8 +589,16 @@ object GeoJsonSerializer {
             sb.append("""]},"properties":{"stationNo":"""")
             appendJsonEscaped(sb, st.stationNo)
             sb.append("""","ybIcon":"""")
-            appendJsonEscaped(sb, st.markerImageId(selected = isSel, isDarkTheme = isDarkTheme))
-            sb.append("""","ybSelected":""")
+            appendJsonEscaped(sb, st.templateImageId(selected = isSel, isDarkTheme = isDarkTheme))
+            sb.append("""","ybOrd":"""")
+            if (st.isActive) sb.append(st.ordinaryBikes.coerceIn(0, 99)) else sb.append('-')
+            sb.append("""","ybSpc":"""")
+            if (st.isActive) sb.append(st.emptySpaces.coerceIn(0, 99)) else sb.append('-')
+            sb.append("""","ybElc":"""")
+            sb.append(elcCount)
+            sb.append("""","ybHasElc":""")
+            sb.append(if (elcCount > 0) 1 else 0)
+            sb.append(""","ybSelected":""")
             sb.append(if (isSel) 1 else 0)
             sb.append("}}")
         }

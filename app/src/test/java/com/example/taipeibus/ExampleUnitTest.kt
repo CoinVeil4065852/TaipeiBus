@@ -21,6 +21,7 @@ import com.example.taipeibus.data.YouBikeStation
 import com.example.taipeibus.data.etaSortRankSeconds
 import com.example.taipeibus.data.util.TaipeiTimeParser
 import com.example.taipeibus.domain.BusSearchEngine
+import com.example.taipeibus.map.BusPoseInterpolator
 import com.example.taipeibus.map.CameraViewport
 import com.example.taipeibus.map.GeoJsonSerializer
 import com.example.taipeibus.map.GeoMathUtils
@@ -1178,5 +1179,538 @@ class ExampleUnitTest {
         assertEquals(mapOf(("101" to "0") to 1), uiState.activeStopBusCountsByLineDirection)
         assertEquals(1, uiState.totalServingActiveBusCount)
         assertEquals(mapOf("101" to "307"), uiState.pinnedLineNames)
+    }
+
+    @Test
+    fun liveStreamAccumulator_reusesUnchangedCollectionSnapshotsByReference() {
+        val route307 = BusRouteMeta(
+            id = 101,
+            pathAttributeId = 1010,
+            nameZh = "307",
+            nameEn = "307",
+            pathAttributeName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
+        )
+        val routesById = mapOf(101 to route307)
+        val routesByPath = mapOf(1010 to route307)
+        val accumulator = LiveStreamAccumulator()
+
+        val snapMsg = ServerMessage(
+            snapshot = LiveSnapshot(
+                revision = 1L,
+                buses = listOf(
+                    BusRecord(
+                        bus_id = "EAA-105",
+                        main_route_id = 101,
+                        path_attribute_id = 1010,
+                        go_back = 0,
+                        lat_e6 = CoordPacker.toE6(25.0462),
+                        lon_e6 = CoordPacker.toE6(121.5175),
+                    ),
+                ),
+                youbike_stations = listOf(
+                    YouBikeRecord(
+                        station_no = "500101001",
+                        area_code_num = 0,
+                        name_tw = "捷運科技大樓站",
+                        status = 1,
+                        total_spaces = 28,
+                        available_bikes = 15,
+                        ordinary_bikes = 12,
+                        electric_bikes = 3,
+                        empty_spaces = 13,
+                        lat_e6 = CoordPacker.toE6(25.02605),
+                        lon_e6 = CoordPacker.toE6(121.5436),
+                    ),
+                ),
+                estimates = listOf(
+                    EstimateRecord(stop_id = 5001, route_id = 101, estimate_seconds = 120, go_back = 0),
+                ),
+                route_active_counts = listOf(
+                    RouteActiveCount(main_route_id = 101, go_count = 10, back_count = 8),
+                ),
+            ),
+        )
+        val s1 = accumulator.apply(ServerMessage.ADAPTER.decode(ServerMessage.ADAPTER.encodeByteString(snapMsg)), routesById, routesByPath)!!
+
+        // Delta with only ETA update: buses, youBike, and routeActiveCounts must keep identical references
+        val etaOnlyDelta = ServerMessage(
+            delta = LiveDelta(
+                base_revision = 1L,
+                revision = 2L,
+                estimate_upserts = listOf(
+                    EstimateRecord(stop_id = 5001, route_id = 101, estimate_seconds = 90, go_back = 0),
+                ),
+            ),
+        )
+        val s2 = accumulator.apply(ServerMessage.ADAPTER.decode(ServerMessage.ADAPTER.encodeByteString(etaOnlyDelta)), routesById, routesByPath)!!
+        assertTrue(s1.buses === s2.buses)
+        assertTrue(s1.busesById === s2.busesById)
+        assertTrue(s1.youBikeStations === s2.youBikeStations)
+        assertTrue(s1.youBikeByNo === s2.youBikeByNo)
+        assertTrue(s1.routeActiveCounts === s2.routeActiveCounts)
+        assertFalse(s1.estimatesByStopId === s2.estimatesByStopId)
+        assertEquals(90, s2.estimatesByStopId[5001]!!.estimateSeconds)
+    }
+
+    @Test
+    fun metroRepository_appendFixed5MatchesLocaleUsFormatAndRoundTripsDiskBundle() {
+        val samples = doubleArrayOf(
+            121.517532,
+            25.046256,
+            121.000004,
+            25.00009,
+            121.999996,
+            0.0,
+            -0.00042,
+            -121.517532,
+        )
+        for (v in samples) {
+            val sb = StringBuilder()
+            com.example.taipeibus.data.MetroRepository.appendFixed5(sb, v)
+            assertEquals(String.format(Locale.US, "%.5f", v), sb.toString())
+        }
+
+        val largeGeoJson = buildString {
+            append("""{"type":"FeatureCollection","features":[""")
+            repeat(800) { idx ->
+                if (idx > 0) append(',')
+                append("""{"type":"Feature","properties":{"i":$idx,"n":"臺北車站"}}""")
+            }
+            append("]}")
+        }
+        val original = com.example.taipeibus.data.MetroGeoJsonBundle(
+            linesGeoJson = largeGeoJson,
+            structuresGeoJson = """{"type":"FeatureCollection","features":[]}""",
+            stationsGeoJson = """{"type":"FeatureCollection","features":[{"id":1}]}""",
+            exitsGeoJson = """{"type":"FeatureCollection","features":[{"b":"M1"}]}""",
+            exitBadges = linkedSetOf("1", "M1", "4A", "出"),
+        )
+        val bos = java.io.ByteArrayOutputStream()
+        com.example.taipeibus.data.MetroRepository.serializeBundle(
+            output = bos,
+            bundle = original,
+            apkLastModified = 1700000000123L,
+            apkLength = 54321987L,
+        )
+        val bytes = bos.toByteArray()
+
+        val restored = com.example.taipeibus.data.MetroRepository.deserializeBundle(
+            input = java.io.ByteArrayInputStream(bytes),
+            expectedApkLastModified = 1700000000123L,
+            expectedApkLength = 54321987L,
+        )
+        assertEquals(original, restored)
+
+        // Mismatched APK fingerprint must invalidate cache cleanly
+        val invalidated = com.example.taipeibus.data.MetroRepository.deserializeBundle(
+            input = java.io.ByteArrayInputStream(bytes),
+            expectedApkLastModified = 1700000000999L,
+            expectedApkLength = 54321987L,
+        )
+        assertNull(invalidated)
+    }
+
+    @Test
+    fun busSearchEngine_fastPathPresortedStopsAndPinnedInactiveRoutesPreserveParity() {
+        val routes = listOf(
+            BusRouteMeta(101, 1010, "307", "307", "307", "撫遠街", "板橋前站", "臺北客運"),
+            BusRouteMeta(202, 2020, "紅30", "R30", "紅30", "故宮", "捷運劍潭站", "中興巴士"),
+            BusRouteMeta(303, 3030, "市民小巴9", "M9", "市民小巴9", "大佳河濱公園", "捷運忠孝新生站", "東南客運"),
+        )
+        val presortedStops = listOf(
+            BusStopSearchResult("臺北車站(忠孝)", "Taipei Main Sta.", 1, 25.0462, 121.5175, "忠孝西路", 28),
+            BusStopSearchResult("捷運公館站", "MRT Gongguan", 2, 25.0148, 121.5342, "羅斯福路", 18),
+            BusStopSearchResult("西門市場", "Ximen Market", 3, 25.0421, 121.5078, "中華路", 15),
+        )
+        val blankRes = BusSearchEngine.search(
+            query = "",
+            tab = SearchFilterTab.ALL,
+            liveBuses = emptyList(),
+            allRoutes = routes,
+            allStops = presortedStops,
+            pinnedBusIds = emptySet(),
+            pinnedLineKeys = setOf("303"),
+            routeActiveCounts = mapOf(101 to RouteActiveCountInfo(101, goCount = 5, backCount = 4)),
+        )
+        // Pinned inactive route 303 ranks ahead of unpinned active route 101; inactive unpinned 202 is excluded
+        assertEquals(listOf("市民小巴9", "307"), blankRes.lines.map { it.routeName })
+        assertEquals(listOf("臺北車站(忠孝)", "捷運公館站", "西門市場"), blankRes.stops.map { it.stopNameZh })
+    }
+
+    @Test
+    fun liveStreamAccumulatorAndPersistBuffer_trackAndCoalesceDirtyKeysAccurately() {
+        val route307 = BusRouteMeta(101, 1010, "307", "307", "307", "撫遠街", "板橋前站", "臺北客運")
+        val routesById = mapOf(101 to route307)
+        val routesByPath = mapOf(1010 to route307)
+        val accumulator = LiveStreamAccumulator()
+        val buffer = com.example.taipeibus.data.PendingLivePersistBuffer()
+
+        val t0 = 1_000_000L
+        val cachedStation = YouBikeStation(
+            stationNo = "500101001",
+            areaCode = YouBikeStation.AREA_CODE_TAIPEI,
+            nameTw = "捷運科技大樓站",
+            districtTw = "大安區",
+            addressTw = "復興南路二段",
+            status = 1,
+            totalSpaces = 28,
+            availableBikes = 10,
+            ordinaryBikes = 8,
+            electricBikes = 2,
+            emptySpaces = 18,
+            forbiddenSpaces = 0,
+            latitude = 25.02605,
+            longitude = 121.5436,
+            updatedAt = "2026-11-02 21:00:00",
+        )
+        val cachedStation2 = cachedStation.copy(stationNo = "500101002", availableBikes = 5, ordinaryBikes = 5, electricBikes = 0, emptySpaces = 23)
+        val cachedBus = BusInfo(
+            busId = "STALE-1",
+            routeId = "101",
+            mainRouteId = 101,
+            pathAttributeId = 1010,
+            routeName = "307",
+            subRouteName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
+            goBack = "0",
+            longitude = 121.52,
+            latitude = 25.04,
+            speed = 20,
+            azimuth = 90f,
+            carType = "1",
+            dutyStatus = "1",
+            busStatus = "0",
+            dataTime = "2026-11-02 21:00:00",
+        )
+
+        accumulator.hydrateFromCache(
+            buses = listOf(cachedBus),
+            youBikeStations = listOf(cachedStation, cachedStation2),
+            routeActiveCounts = mapOf(101 to RouteActiveCountInfo(101, goCount = 10, backCount = 8)),
+            busUpdateTime = "2026-11-02 21:00:00",
+            totalActiveBuses = 1000,
+            nowMs = t0,
+        )
+
+        // Idempotent catalog merge must report youBikeChanged = false
+        val idempotentMerge = accumulator.mergeYouBikeCatalog(listOf(cachedStation, cachedStation2))
+        assertFalse(idempotentMerge.youBikeChanged)
+
+        // Delta 1: upsert BUS-A, unchanged availability for 500101001, changed availability for 500101002, route count update
+        val d1 = accumulator.apply(
+            message = ServerMessage(
+                delta = LiveDelta(
+                    base_revision = 0L,
+                    revision = 1L,
+                    bus_upserts = listOf(
+                        BusRecord(bus_id = "BUS-A", main_route_id = 101, path_attribute_id = 1010, lat_e6 = CoordPacker.toE6(25.04), lon_e6 = CoordPacker.toE6(121.52)),
+                    ),
+                    youbike_availability_upserts = listOf(
+                        // Identical to cachedStation -> must NOT be marked dirty
+                        YouBikeAvailabilityRecord(
+                            station_no = "500101001",
+                            status = 1,
+                            available_bikes = 10,
+                            ordinary_bikes = 8,
+                            electric_bikes = 2,
+                            empty_spaces = 18,
+                            forbidden_spaces = 0,
+                            updated_at = "2026-11-02 21:00:00",
+                        ),
+                        // Changed -> MUST be marked availability-dirty
+                        YouBikeAvailabilityRecord(
+                            station_no = "500101002",
+                            status = 1,
+                            available_bikes = 6,
+                            ordinary_bikes = 6,
+                            electric_bikes = 0,
+                            empty_spaces = 22,
+                            forbidden_spaces = 0,
+                            updated_at = "2026-11-02 21:01:00",
+                        ),
+                    ),
+                    route_active_counts = listOf(
+                        RouteActiveCount(main_route_id = 101, go_count = 11, back_count = 8),
+                    ),
+                ),
+            ),
+            routesById = routesById,
+            routesByPathAttr = routesByPath,
+            retainCache = true,
+            nowMs = t0 + 10_000L,
+        )!!
+        assertEquals(setOf("BUS-A"), d1.dirtyDelta.busUpsertIds)
+        assertEquals(emptySet<String>(), d1.dirtyDelta.busRemovedIds)
+        assertEquals(setOf("500101002"), d1.dirtyDelta.youBikeAvailabilityUpsertNos)
+        assertEquals(emptySet<String>(), d1.dirtyDelta.youBikeFullUpsertNos)
+        assertEquals(setOf(101), d1.dirtyDelta.routeCountUpsertIds)
+        buffer.record(d1.dirtyDelta)
+
+        // Delta 2 (>180s later): remove BUS-A, upsert BUS-B (also prunes STALE-1), remove route 101 count
+        val d2 = accumulator.apply(
+            message = ServerMessage(
+                delta = LiveDelta(
+                    base_revision = 1L,
+                    revision = 2L,
+                    bus_upserts = listOf(
+                        BusRecord(bus_id = "BUS-B", main_route_id = 101, path_attribute_id = 1010, lat_e6 = CoordPacker.toE6(25.05), lon_e6 = CoordPacker.toE6(121.53)),
+                    ),
+                    bus_removals = listOf("BUS-A"),
+                    route_active_counts = listOf(
+                        RouteActiveCount(main_route_id = 101, go_count = 0, back_count = 0, other_count = 0),
+                    ),
+                ),
+            ),
+            routesById = routesById,
+            routesByPathAttr = routesByPath,
+            retainCache = true,
+            nowMs = t0 + LiveStreamAccumulator.STALE_BUS_TTL_MS + 5_000L,
+        )!!
+        assertEquals(setOf("BUS-B"), d2.dirtyDelta.busUpsertIds)
+        assertEquals(setOf("BUS-A", "STALE-1"), d2.dirtyDelta.busRemovedIds)
+        assertEquals(setOf(101), d2.dirtyDelta.routeCountRemovedIds)
+        buffer.record(d2.dirtyDelta)
+
+        // Coalesced drain: BUS-A was upserted in d1 then removed in d2 -> only in busRemovedIds
+        assertTrue(buffer.hasPendingChanges())
+        val drained = buffer.drain()
+        assertFalse(buffer.hasPendingChanges())
+        assertFalse(drained.fullBusReplace)
+        assertEquals(setOf("BUS-B"), drained.busUpsertIds)
+        assertEquals(setOf("BUS-A", "STALE-1"), drained.busRemovedIds)
+        assertEquals(setOf("500101002"), drained.youBikeAvailabilityUpsertNos)
+        assertEquals(emptySet<Int>(), drained.routeCountUpsertIds)
+        assertEquals(setOf(101), drained.routeCountRemovedIds)
+    }
+
+    @Test
+    fun cameraViewport_spatialCoverageIgnoresZoomInShrinkWhileFullCoveragePrunes() {
+        val wideBuilt = CameraViewport(
+            minLat = 25.00,
+            maxLat = 25.10,
+            minLon = 121.48,
+            maxLon = 121.58,
+            zoom = 13.8,
+        )
+        // Zoomed way in (>7x area reduction) strictly inside wideBuilt
+        val zoomedIn = CameraViewport(
+            minLat = 25.04,
+            maxLat = 25.06,
+            minLon = 121.52,
+            maxLon = 121.54,
+            zoom = 16.0,
+        )
+        assertTrue(zoomedIn.isSpatiallyCoveredBy(wideBuilt))
+        assertFalse(zoomedIn.isCoveredBy(wideBuilt))
+        assertTrue(zoomedIn.isYouBikeSpatiallyCoveredBy(wideBuilt))
+        assertFalse(zoomedIn.isYouBikeCoveredBy(wideBuilt))
+
+        // Panning past overscan safety margin still triggers spatial rebuild
+        val pannedFar = wideBuilt.copy(minLat = 25.12, maxLat = 25.22)
+        assertFalse(pannedFar.isSpatiallyCoveredBy(wideBuilt))
+        assertFalse(pannedFar.isYouBikeSpatiallyCoveredBy(wideBuilt))
+
+        // Zoom-in shrink deferred during active gesture in ViewportFilterHelper
+        val padded = ViewportFilterHelper.computePaddedBBox(wideBuilt)
+        assertFalse(
+            ViewportFilterHelper.needsFilterUpdateForViewport(
+                viewport = zoomedIn,
+                lastSentPaddedBBox = padded,
+                lastSentZoom = 13.5,
+                deferShrinkUpdates = true,
+            ),
+        )
+        assertTrue(
+            ViewportFilterHelper.needsFilterUpdateForViewport(
+                viewport = zoomedIn,
+                lastSentPaddedBBox = padded,
+                lastSentZoom = 13.5,
+                deferShrinkUpdates = false,
+            ),
+        )
+    }
+
+    @Test
+    fun busPoseInterpolator_skipsMultiFrameAnimationWhileCameraGestureIsActive() {
+        var rebuildCount = 0
+        var deferredCount = 0
+        val interpolator = BusPoseInterpolator(
+            scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
+            onRebuildRequested = { rebuildCount++ },
+        )
+        val viewport = CameraViewport(
+            minLat = 25.02,
+            maxLat = 25.08,
+            minLon = 121.49,
+            maxLon = 121.55,
+            zoom = 15.0,
+        )
+        val busT0 = BusInfo(
+            busId = "EAA-901",
+            routeId = "101",
+            mainRouteId = 101,
+            pathAttributeId = 1010,
+            routeName = "307",
+            subRouteName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
+            goBack = "0",
+            latitude = 25.0460,
+            longitude = 121.5170,
+            speed = 20,
+            azimuth = 90f,
+            carType = "1",
+            dutyStatus = "1",
+            busStatus = "0",
+            dataTime = "2026-11-02 21:00:00",
+        )
+        // Initial snapshot hydrates tracks and triggers 1 rebuild
+        interpolator.animateBusPosesToNewSnapshot(
+            newBuses = listOf(busT0),
+            selectedBusId = null,
+            followingBusIdProvider = { null },
+            pinnedBusIds = emptySet(),
+            activeLineKey = null,
+            isBusEnabledProvider = { true },
+            isAppInForegroundProvider = { true },
+            cameraViewportProvider = { viewport },
+            isCameraMovingProvider = { false },
+        )
+        assertEquals(1, rebuildCount)
+
+        // Second snapshot arrives while camera gesture is active: snaps targets in memory,
+        // does not launch 30fps loop, and notifies onDeferredDuringCameraMove instead of rebuild
+        val busT1 = busT0.copy(latitude = 25.0475, longitude = 121.5190)
+        interpolator.animateBusPosesToNewSnapshot(
+            newBuses = listOf(busT1),
+            selectedBusId = null,
+            followingBusIdProvider = { null },
+            pinnedBusIds = emptySet(),
+            activeLineKey = null,
+            isBusEnabledProvider = { true },
+            isAppInForegroundProvider = { true },
+            cameraViewportProvider = { viewport },
+            isCameraMovingProvider = { true },
+            onDeferredDuringCameraMove = { deferredCount++ },
+        )
+        assertEquals(1, rebuildCount)
+        assertEquals(1, deferredCount)
+        assertFalse(interpolator.isBusAnimatingFlow.value)
+        val track = interpolator.poseTracks["EAA-901"]!!
+        assertEquals(25.0475, track.currentLat, 1e-6)
+        assertEquals(121.5190, track.currentLon, 1e-6)
+    }
+
+    @Test
+    fun youBikeStaticTemplates_exhaustivelyCoverAllStatesAndSerializeSdfCounts() {
+        val validIdsLight = buildSet {
+            for ((tier, ring) in YouBikeStation.VALID_TEMPLATE_TIER_PAIRS) {
+                val maxElc = if (ring == 0) 0 else 2
+                for (elc in 0..maxElc) {
+                    for (sel in booleanArrayOf(false, true)) {
+                        add(
+                            YouBikeStation.formatTemplateImageId(
+                                isDarkTheme = false,
+                                colorTierIndex = tier.tierIndex,
+                                spaceRingTierIndex = ring,
+                                electricPillTierIndex = elc,
+                                selected = sel,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        assertEquals(50, validIdsLight.size)
+
+        val statuses = intArrayOf(0, 1, 2)
+        val counts = intArrayOf(-1, 0, 1, 3, 4, 9, 10, 99, 120)
+        for (status in statuses) {
+            for (ord in counts) {
+                for (spc in counts) {
+                    for (elc in counts) {
+                        val st = YouBikeStation(
+                            stationNo = "500100001",
+                            areaCode = YouBikeStation.AREA_CODE_TAIPEI,
+                            nameTw = "測試站",
+                            districtTw = "大安區",
+                            addressTw = "測試路",
+                            status = status,
+                            totalSpaces = 40,
+                            availableBikes = (ord + elc).coerceAtLeast(0),
+                            ordinaryBikes = ord,
+                            electricBikes = elc,
+                            emptySpaces = spc,
+                            forbiddenSpaces = 0,
+                            latitude = 25.04,
+                            longitude = 121.52,
+                            updatedAt = "2026-11-02 21:00:00",
+                        )
+                        assertTrue(
+                            "Missing unselected template for status=$status ord=$ord spc=$spc elc=$elc",
+                            validIdsLight.contains(st.templateImageId(selected = false, isDarkTheme = false)),
+                        )
+                        assertTrue(
+                            "Missing selected template for status=$status ord=$ord spc=$spc elc=$elc",
+                            validIdsLight.contains(st.templateImageId(selected = true, isDarkTheme = false)),
+                        )
+                    }
+                }
+            }
+        }
+
+        val activeStation = YouBikeStation(
+            stationNo = "500101001",
+            areaCode = YouBikeStation.AREA_CODE_TAIPEI,
+            nameTw = "捷運科技大樓站",
+            districtTw = "大安區",
+            addressTw = "復興南路二段",
+            status = 1,
+            totalSpaces = 30,
+            availableBikes = 17,
+            ordinaryBikes = 5,
+            electricBikes = 12,
+            emptySpaces = 2,
+            forbiddenSpaces = 0,
+            latitude = 25.026,
+            longitude = 121.543,
+            updatedAt = "2026-11-02 21:00:00",
+        )
+        val inactiveStation = activeStation.copy(stationNo = "500101002", status = 2)
+        val (json, _) = GeoJsonSerializer.buildYouBikeGeoJsonForViewport(
+            stations = listOf(activeStation, inactiveStation),
+            selectedStationNo = "500101001",
+            isDarkTheme = true,
+            viewport = null,
+        )
+        val features = FeatureCollection.fromJson(json).features()!!
+        assertEquals(2, features.size)
+        val fActive = features[0]
+        assertEquals(
+            activeStation.templateImageId(selected = true, isDarkTheme = true),
+            fActive.getStringProperty(GeoJsonSerializer.PROP_YB_ICON),
+        )
+        assertEquals("5", fActive.getStringProperty(GeoJsonSerializer.PROP_YB_ORD))
+        assertEquals("2", fActive.getStringProperty(GeoJsonSerializer.PROP_YB_SPC))
+        assertEquals("12", fActive.getStringProperty(GeoJsonSerializer.PROP_YB_ELC))
+        assertEquals(1, fActive.getNumberProperty(GeoJsonSerializer.PROP_YB_HAS_ELC).toInt())
+        assertEquals(1, fActive.getNumberProperty(GeoJsonSerializer.PROP_YB_SELECTED).toInt())
+
+        val fInactive = features[1]
+        assertEquals(
+            inactiveStation.templateImageId(selected = false, isDarkTheme = true),
+            fInactive.getStringProperty(GeoJsonSerializer.PROP_YB_ICON),
+        )
+        assertEquals("-", fInactive.getStringProperty(GeoJsonSerializer.PROP_YB_ORD))
+        assertEquals("-", fInactive.getStringProperty(GeoJsonSerializer.PROP_YB_SPC))
+        assertEquals("0", fInactive.getStringProperty(GeoJsonSerializer.PROP_YB_ELC))
+        assertEquals(0, fInactive.getNumberProperty(GeoJsonSerializer.PROP_YB_HAS_ELC).toInt())
+        assertEquals(0, fInactive.getNumberProperty(GeoJsonSerializer.PROP_YB_SELECTED).toInt())
     }
 }

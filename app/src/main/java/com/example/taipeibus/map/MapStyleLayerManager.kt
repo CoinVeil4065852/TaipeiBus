@@ -45,9 +45,15 @@ object MapStyleLayerManager {
     const val LAYER_OTHER_BUSES_ICON = "taipei-other-buses-icon-layer"
     const val LAYER_OTHER_BUSES_LABEL = "taipei-other-buses-label-layer"
 
-    // YouBike layers (visible when zoomed in >= 13.8, overlap allowed)
+    // YouBike layers (visible when zoomed in >= 13.8, overlap allowed).
+    // Badge backgrounds use 50 pre-registered static template sprites; dynamic counts render
+    // via native MapLibre SDF symbol text layers so panning/zooming never calls style.addImages().
     const val LAYER_YOUBIKE_STATIONS = "taipei-youbike-stations-layer"
+    const val LAYER_YOUBIKE_SPC_TEXT = "taipei-youbike-spc-text-layer"
+    const val LAYER_YOUBIKE_ELC_TEXT = "taipei-youbike-elc-text-layer"
     const val LAYER_YOUBIKE_SELECTED = "taipei-youbike-selected-layer"
+    const val LAYER_YOUBIKE_SELECTED_SPC_TEXT = "taipei-youbike-selected-spc-text-layer"
+    const val LAYER_YOUBIKE_SELECTED_ELC_TEXT = "taipei-youbike-selected-elc-text-layer"
 
     // Pinned route lines (always visible when pinned and not the currently active selected line)
     const val LAYER_PINNED_ROUTE_CASING = "taipei-pinned-route-casing-layer"
@@ -115,7 +121,11 @@ object MapStyleLayerManager {
     fun updateYouBikeLayersVisibility(style: Style, isYouBikeEnabled: Boolean) {
         val vis = if (isYouBikeEnabled) Property.VISIBLE else Property.NONE
         style.getLayer(LAYER_YOUBIKE_STATIONS)?.setProperties(PropertyFactory.visibility(vis))
+        style.getLayer(LAYER_YOUBIKE_SPC_TEXT)?.setProperties(PropertyFactory.visibility(vis))
+        style.getLayer(LAYER_YOUBIKE_ELC_TEXT)?.setProperties(PropertyFactory.visibility(vis))
         style.getLayer(LAYER_YOUBIKE_SELECTED)?.setProperties(PropertyFactory.visibility(vis))
+        style.getLayer(LAYER_YOUBIKE_SELECTED_SPC_TEXT)?.setProperties(PropertyFactory.visibility(vis))
+        style.getLayer(LAYER_YOUBIKE_SELECTED_ELC_TEXT)?.setProperties(PropertyFactory.visibility(vis))
     }
 
     fun updateMetroLayersVisibility(style: Style, isMetroEnabled: Boolean) {
@@ -336,22 +346,37 @@ object MapStyleLayerManager {
                 BusMarkerBitmaps.createStopClusterIcon(context, code, selected = true),
             )
         }
+        style.addImages(BusMarkerBitmaps.createAllYouBikeTemplateBitmaps(context, isDarkTheme))
 
-        val busSourceOptions = GeoJsonOptions().withCluster(false).withMaxZoom(15)
-        val stationSourceOptions = GeoJsonOptions().withCluster(false).withMaxZoom(14)
-        val metroHighDetailOptions = GeoJsonOptions().withCluster(false).withMaxZoom(16)
+        // Keep maxZoom=15 on buses and maxZoom=14 on YouBike/stations so MapLibre frustum-culls
+        // off-screen symbols tightly when zoomed in (lowering maxZoom to 13 increased RenderThread
+        // CPU by +22% due to oversized tiles). Reduce tile buffer to 32 (from default 128) and
+        // cap line sources at maxZoom=14 (matching openmaptiles) instead of default maxZoom=18.
+        val busSourceOptions = GeoJsonOptions().withCluster(false).withMaxZoom(15).withBuffer(32)
+        val youBikeSourceOptions = GeoJsonOptions().withCluster(false).withMaxZoom(14).withBuffer(32)
+        val stationSourceOptions = GeoJsonOptions().withCluster(false).withMaxZoom(14).withBuffer(32)
+        val routeLineSourceOptions = GeoJsonOptions()
+            .withCluster(false)
+            .withMaxZoom(14)
+            .withBuffer(32)
+            .withTolerance(0.5f)
+        val metroStructureOptions = GeoJsonOptions()
+            .withCluster(false)
+            .withMaxZoom(15)
+            .withBuffer(32)
+            .withTolerance(0.5f)
 
         if (style.getSource(SOURCE_METRO_STRUCTURES) == null) {
-            style.addSource(GeoJsonSource(SOURCE_METRO_STRUCTURES, metroHighDetailOptions))
+            style.addSource(GeoJsonSource(SOURCE_METRO_STRUCTURES, metroStructureOptions))
         }
         if (style.getSource(SOURCE_METRO_LINES) == null) {
-            style.addSource(GeoJsonSource(SOURCE_METRO_LINES, metroHighDetailOptions))
+            style.addSource(GeoJsonSource(SOURCE_METRO_LINES, routeLineSourceOptions))
         }
         if (style.getSource(SOURCE_METRO_STATIONS) == null) {
             style.addSource(GeoJsonSource(SOURCE_METRO_STATIONS, stationSourceOptions))
         }
         if (style.getSource(SOURCE_METRO_EXITS) == null) {
-            style.addSource(GeoJsonSource(SOURCE_METRO_EXITS, metroHighDetailOptions))
+            style.addSource(GeoJsonSource(SOURCE_METRO_EXITS, stationSourceOptions))
         }
 
         if (style.getSource(SOURCE_BUSES) == null) {
@@ -361,22 +386,22 @@ object MapStyleLayerManager {
             style.addSource(GeoJsonSource(SOURCE_BUSES_HIGHLIGHTED, busSourceOptions))
         }
         if (style.getSource(SOURCE_PINNED_ROUTES_LINE) == null) {
-            style.addSource(GeoJsonSource(SOURCE_PINNED_ROUTES_LINE))
+            style.addSource(GeoJsonSource(SOURCE_PINNED_ROUTES_LINE, routeLineSourceOptions))
         }
         if (style.getSource(SOURCE_OPPOSITE_ROUTE_LINE) == null) {
-            style.addSource(GeoJsonSource(SOURCE_OPPOSITE_ROUTE_LINE))
+            style.addSource(GeoJsonSource(SOURCE_OPPOSITE_ROUTE_LINE, routeLineSourceOptions))
         }
         if (style.getSource(SOURCE_OPPOSITE_ROUTE_STOPS) == null) {
             style.addSource(GeoJsonSource(SOURCE_OPPOSITE_ROUTE_STOPS, stationSourceOptions))
         }
         if (style.getSource(SOURCE_ROUTE_LINE) == null) {
-            style.addSource(GeoJsonSource(SOURCE_ROUTE_LINE))
+            style.addSource(GeoJsonSource(SOURCE_ROUTE_LINE, routeLineSourceOptions))
         }
         if (style.getSource(SOURCE_ROUTE_STOPS) == null) {
             style.addSource(GeoJsonSource(SOURCE_ROUTE_STOPS, stationSourceOptions))
         }
         if (style.getSource(SOURCE_YOUBIKE) == null) {
-            style.addSource(GeoJsonSource(SOURCE_YOUBIKE, stationSourceOptions))
+            style.addSource(GeoJsonSource(SOURCE_YOUBIKE, youBikeSourceOptions))
         }
 
         val labelHaloColor = if (isDarkTheme) "#111722" else "#FFFFFF"
@@ -443,7 +468,29 @@ object MapStyleLayerManager {
             style.addLayer(otherLabelLayer)
         }
 
-        // 2. YouBike 2.0 / 2.0E Stations Layer
+        // 2. YouBike 2.0 / 2.0E Stations Layers (static template sprites + native SDF count text).
+        // Template bitmap is 34dp x 38dp anchored at center (17dp, 19dp):
+        //   - Main circle (ord): (14.6, 22.6) -> delta (-2.4, +3.6)dp, base textSize = 9.6dp -> offset (-0.25, +0.375)em
+        //   - Return spaces circle (spc): (24.4, 29.6) -> delta (+7.4, +10.6)dp, base textSize = 7.6dp -> offset (+0.9737, +1.3947)em
+        //   - Top electric pill (elc): (18.2, 6.8) -> delta (+1.2, -12.2)dp, base textSize = 7.4dp -> offset (+0.1622, -1.6486)em
+        // Because textSize interpolates with the exact same zoom scale factor `s` as iconSize
+        // (13.8 -> 0.72, 15.5 -> 0.88, 17.0 -> 1.02; selected -> 1.12), constant em offsets stay
+        // pixel-locked to each circle/pill center across every zoom level.
+        val spcTextColor = if (isDarkTheme) "#EDF2F8" else "#151C24"
+        val elcTextColorExpr = Expression.match(
+            Expression.get(GeoJsonSerializer.PROP_YB_HAS_ELC),
+            Expression.literal(if (isDarkTheme) "#A0AEBE" else "#6E7C8C"),
+            Expression.stop(1, Expression.literal(if (isDarkTheme) "#FFD54F" else "#D84315")),
+        )
+        val unselectedYbFilter = Expression.eq(
+            Expression.get(GeoJsonSerializer.PROP_YB_SELECTED),
+            Expression.literal(0),
+        )
+        val selectedYbFilter = Expression.eq(
+            Expression.get(GeoJsonSerializer.PROP_YB_SELECTED),
+            Expression.literal(1),
+        )
+
         if (style.getLayer(LAYER_YOUBIKE_STATIONS) == null) {
             val youBikeLayer = SymbolLayer(LAYER_YOUBIKE_STATIONS, SOURCE_YOUBIKE)
                 .withProperties(
@@ -461,15 +508,82 @@ object MapStyleLayerManager {
                     ),
                     PropertyFactory.iconAllowOverlap(true),
                     PropertyFactory.iconIgnorePlacement(true),
-                )
-                .withFilter(
-                    Expression.eq(
-                        Expression.get(GeoJsonSerializer.PROP_YB_SELECTED),
-                        Expression.literal(0),
+                    PropertyFactory.iconPadding(0f),
+                    PropertyFactory.textField(Expression.get(GeoJsonSerializer.PROP_YB_ORD)),
+                    PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+                    PropertyFactory.textAnchor(Property.TEXT_ANCHOR_CENTER),
+                    PropertyFactory.textSize(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(13.8f, 6.912f),
+                            Expression.stop(15.5f, 8.448f),
+                            Expression.stop(17.0f, 9.792f),
+                        ),
                     ),
+                    PropertyFactory.textOffset(arrayOf(-0.25f, 0.375f)),
+                    PropertyFactory.textColor("#FFFFFF"),
+                    PropertyFactory.textAllowOverlap(true),
+                    PropertyFactory.textIgnorePlacement(true),
+                    PropertyFactory.textPadding(0f),
                 )
+                .withFilter(unselectedYbFilter)
             youBikeLayer.minZoom = 13.8f
             style.addLayer(youBikeLayer)
+        }
+
+        if (style.getLayer(LAYER_YOUBIKE_SPC_TEXT) == null) {
+            val youBikeSpcLayer = SymbolLayer(LAYER_YOUBIKE_SPC_TEXT, SOURCE_YOUBIKE)
+                .withProperties(
+                    PropertyFactory.visibility(youBikeVis),
+                    PropertyFactory.textField(Expression.get(GeoJsonSerializer.PROP_YB_SPC)),
+                    PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+                    PropertyFactory.textAnchor(Property.TEXT_ANCHOR_CENTER),
+                    PropertyFactory.textSize(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(13.8f, 5.472f),
+                            Expression.stop(15.5f, 6.688f),
+                            Expression.stop(17.0f, 7.752f),
+                        ),
+                    ),
+                    PropertyFactory.textOffset(arrayOf(0.9737f, 1.3947f)),
+                    PropertyFactory.textColor(spcTextColor),
+                    PropertyFactory.textAllowOverlap(true),
+                    PropertyFactory.textIgnorePlacement(true),
+                    PropertyFactory.textPadding(0f),
+                )
+                .withFilter(unselectedYbFilter)
+            youBikeSpcLayer.minZoom = 13.8f
+            style.addLayer(youBikeSpcLayer)
+        }
+
+        if (style.getLayer(LAYER_YOUBIKE_ELC_TEXT) == null) {
+            val youBikeElcLayer = SymbolLayer(LAYER_YOUBIKE_ELC_TEXT, SOURCE_YOUBIKE)
+                .withProperties(
+                    PropertyFactory.visibility(youBikeVis),
+                    PropertyFactory.textField(Expression.get(GeoJsonSerializer.PROP_YB_ELC)),
+                    PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+                    PropertyFactory.textAnchor(Property.TEXT_ANCHOR_CENTER),
+                    PropertyFactory.textSize(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(13.8f, 5.328f),
+                            Expression.stop(15.5f, 6.512f),
+                            Expression.stop(17.0f, 7.548f),
+                        ),
+                    ),
+                    PropertyFactory.textOffset(arrayOf(0.1622f, -1.6486f)),
+                    PropertyFactory.textColor(elcTextColorExpr),
+                    PropertyFactory.textAllowOverlap(true),
+                    PropertyFactory.textIgnorePlacement(true),
+                    PropertyFactory.textPadding(0f),
+                )
+                .withFilter(unselectedYbFilter)
+            youBikeElcLayer.minZoom = 13.8f
+            style.addLayer(youBikeElcLayer)
         }
 
         if (style.getLayer(LAYER_YOUBIKE_SELECTED) == null) {
@@ -481,15 +595,58 @@ object MapStyleLayerManager {
                     PropertyFactory.iconSize(1.12f),
                     PropertyFactory.iconAllowOverlap(true),
                     PropertyFactory.iconIgnorePlacement(true),
+                    PropertyFactory.iconPadding(0f),
+                    PropertyFactory.textField(Expression.get(GeoJsonSerializer.PROP_YB_ORD)),
+                    PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+                    PropertyFactory.textAnchor(Property.TEXT_ANCHOR_CENTER),
+                    PropertyFactory.textSize(10.752f),
+                    PropertyFactory.textOffset(arrayOf(-0.25f, 0.375f)),
+                    PropertyFactory.textColor("#FFFFFF"),
+                    PropertyFactory.textAllowOverlap(true),
+                    PropertyFactory.textIgnorePlacement(true),
+                    PropertyFactory.textPadding(0f),
                 )
-                .withFilter(
-                    Expression.eq(
-                        Expression.get(GeoJsonSerializer.PROP_YB_SELECTED),
-                        Expression.literal(1),
-                    ),
-                )
+                .withFilter(selectedYbFilter)
             youBikeSelectedLayer.minZoom = 13.5f
             style.addLayer(youBikeSelectedLayer)
+        }
+
+        if (style.getLayer(LAYER_YOUBIKE_SELECTED_SPC_TEXT) == null) {
+            val youBikeSelectedSpcLayer = SymbolLayer(LAYER_YOUBIKE_SELECTED_SPC_TEXT, SOURCE_YOUBIKE)
+                .withProperties(
+                    PropertyFactory.visibility(youBikeVis),
+                    PropertyFactory.textField(Expression.get(GeoJsonSerializer.PROP_YB_SPC)),
+                    PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+                    PropertyFactory.textAnchor(Property.TEXT_ANCHOR_CENTER),
+                    PropertyFactory.textSize(8.512f),
+                    PropertyFactory.textOffset(arrayOf(0.9737f, 1.3947f)),
+                    PropertyFactory.textColor(spcTextColor),
+                    PropertyFactory.textAllowOverlap(true),
+                    PropertyFactory.textIgnorePlacement(true),
+                    PropertyFactory.textPadding(0f),
+                )
+                .withFilter(selectedYbFilter)
+            youBikeSelectedSpcLayer.minZoom = 13.5f
+            style.addLayer(youBikeSelectedSpcLayer)
+        }
+
+        if (style.getLayer(LAYER_YOUBIKE_SELECTED_ELC_TEXT) == null) {
+            val youBikeSelectedElcLayer = SymbolLayer(LAYER_YOUBIKE_SELECTED_ELC_TEXT, SOURCE_YOUBIKE)
+                .withProperties(
+                    PropertyFactory.visibility(youBikeVis),
+                    PropertyFactory.textField(Expression.get(GeoJsonSerializer.PROP_YB_ELC)),
+                    PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+                    PropertyFactory.textAnchor(Property.TEXT_ANCHOR_CENTER),
+                    PropertyFactory.textSize(8.288f),
+                    PropertyFactory.textOffset(arrayOf(0.1622f, -1.6486f)),
+                    PropertyFactory.textColor(elcTextColorExpr),
+                    PropertyFactory.textAllowOverlap(true),
+                    PropertyFactory.textIgnorePlacement(true),
+                    PropertyFactory.textPadding(0f),
+                )
+                .withFilter(selectedYbFilter)
+            youBikeSelectedElcLayer.minZoom = 13.5f
+            style.addLayer(youBikeSelectedElcLayer)
         }
 
         // 3. Pinned Route Lines (always visible when pinned and not the currently active selected line)

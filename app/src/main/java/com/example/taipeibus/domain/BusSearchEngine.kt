@@ -11,17 +11,49 @@ import com.example.taipeibus.data.SearchFilterTab
 
 object BusSearchEngine {
 
+    @Volatile
+    private var cachedRoutesRef: List<BusRouteMeta>? = null
+
+    @Volatile
+    private var cachedRoutesByKey: Map<String, BusRouteMeta> = emptyMap()
+
+    @Volatile
+    private var cachedRoutesById: Map<Int, BusRouteMeta> = emptyMap()
+
+    private fun resolveRoutesIndex(
+        allRoutes: List<BusRouteMeta>,
+    ): Pair<Map<String, BusRouteMeta>, Map<Int, BusRouteMeta>> {
+        if (allRoutes.isEmpty()) return emptyMap<String, BusRouteMeta>() to emptyMap()
+        if (allRoutes === cachedRoutesRef) {
+            return cachedRoutesByKey to cachedRoutesById
+        }
+        val byKey = HashMap<String, BusRouteMeta>(allRoutes.size * 4 / 3 + 1)
+        val byId = HashMap<Int, BusRouteMeta>(allRoutes.size * 4 / 3 + 1)
+        for (i in allRoutes.indices) {
+            val meta = allRoutes[i]
+            val key = meta.keyString
+            if (!byKey.containsKey(key)) {
+                byKey[key] = meta
+                byId[meta.id] = meta
+            }
+        }
+        cachedRoutesByKey = byKey
+        cachedRoutesById = byId
+        cachedRoutesRef = allRoutes
+        return byKey to byId
+    }
+
     private fun isDashOrSeparator(ch: Char): Boolean {
         return ch == '-' ||
-                ch == '_' ||
-                ch == '－' ||
-                ch == '–' ||
-                ch == '—' ||
-                ch == '―' ||
-                ch == '‐' ||
-                ch == '‑' ||
-                ch == '−' ||
-                ch.isWhitespace()
+            ch == '_' ||
+            ch == '－' ||
+            ch == '–' ||
+            ch == '—' ||
+            ch == '―' ||
+            ch == '‐' ||
+            ch == '‑' ||
+            ch == '−' ||
+            ch.isWhitespace()
     }
 
     /**
@@ -61,15 +93,13 @@ object BusSearchEngine {
 
     private class MutableLineGroup(
         val lineKey: String,
-        var mainRouteId: Int?,
-        var routeName: String,
-        var normalizedName: String,
-        var normalizedSubName: String,
-        var normalizedNameEn: String,
-        var normalizedEndpoints: String,
-        var departureZh: String,
-        var destinationZh: String,
-        var providerName: String,
+        val mainRouteId: Int?,
+        val routeName: String,
+        val departureZh: String,
+        val destinationZh: String,
+        val providerName: String,
+        val isLinePinned: Boolean,
+        val score: Int = 0,
     ) {
         var activeBusCount: Int = 0
         var goCount: Int = 0
@@ -78,7 +108,33 @@ object BusSearchEngine {
         var sampleBackBusId: String? = null
         var sampleAnyBusId: String? = null
         var pinnedCount: Int = 0
-        var isLinePinned: Boolean = false
+
+        fun addLiveBus(bus: BusInfo, isPinnedBus: Boolean) {
+            activeBusCount++
+            if (sampleAnyBusId == null) sampleAnyBusId = bus.busId
+            if (bus.goBack == "0") {
+                goCount++
+                if (sampleGoBusId == null) sampleGoBusId = bus.busId
+            } else if (bus.goBack == "1") {
+                backCount++
+                if (sampleBackBusId == null) sampleBackBusId = bus.busId
+            }
+            if (isPinnedBus) {
+                pinnedCount++
+            }
+        }
+
+        fun mergeCitywideCount(countInfo: RouteActiveCountInfo) {
+            if (countInfo.goCount > goCount) {
+                goCount = countInfo.goCount
+            }
+            if (countInfo.backCount > backCount) {
+                backCount = countInfo.backCount
+            }
+            if (countInfo.totalCount > activeBusCount) {
+                activeBusCount = countInfo.totalCount
+            }
+        }
 
         fun toResult(): BusLineSearchResult {
             return BusLineSearchResult(
@@ -105,6 +161,42 @@ object BusSearchEngine {
         val score: Int,
     )
 
+    private fun createGroupFromMeta(
+        meta: BusRouteMeta,
+        pinnedLineKeys: Set<String>,
+        score: Int = 0,
+    ): MutableLineGroup {
+        val key = meta.keyString
+        return MutableLineGroup(
+            lineKey = key,
+            mainRouteId = meta.id,
+            routeName = meta.nameZh,
+            departureZh = meta.departureZh,
+            destinationZh = meta.destinationZh,
+            providerName = meta.providerName,
+            isLinePinned = pinnedLineKeys.contains(key),
+            score = score,
+        )
+    }
+
+    private fun createGroupFromBus(
+        bus: BusInfo,
+        pinnedLineKeys: Set<String>,
+        score: Int = 0,
+    ): MutableLineGroup {
+        val key = bus.lineKey
+        return MutableLineGroup(
+            lineKey = key,
+            mainRouteId = bus.mainRouteId,
+            routeName = bus.routeName,
+            departureZh = bus.departureZh,
+            destinationZh = bus.destinationZh,
+            providerName = bus.providerName,
+            isLinePinned = pinnedLineKeys.contains(key),
+            score = score,
+        )
+    }
+
     fun search(
         query: String,
         tab: SearchFilterTab,
@@ -128,26 +220,18 @@ object BusSearchEngine {
 
         val matchedLines: List<BusLineSearchResult> = if (!includeLines) {
             emptyList()
-        } else {
-            val groupsByKey = HashMap<String, MutableLineGroup>(allRoutes.size + 256)
-            for (i in allRoutes.indices) {
-                val meta = allRoutes[i]
-                val key = meta.id.toString()
-                if (!groupsByKey.containsKey(key)) {
-                    groupsByKey[key] = MutableLineGroup(
-                        lineKey = key,
-                        mainRouteId = meta.id,
-                        routeName = meta.nameZh,
-                        normalizedName = meta.normalizedNameZh,
-                        normalizedSubName = meta.normalizedSubName,
-                        normalizedNameEn = meta.normalizedNameEn,
-                        normalizedEndpoints = meta.normalizedEndpoints,
-                        departureZh = meta.departureZh,
-                        destinationZh = meta.destinationZh,
-                        providerName = meta.providerName,
-                    ).apply {
-                        isLinePinned = pinnedLineKeys.contains(key)
-                    }
+        } else if (isBlankQuery) {
+            val (routesByKey, routesById) = resolveRoutesIndex(allRoutes)
+            val estimatedActive = minOf(
+                allRoutes.size + 64,
+                maxOf(32, routeActiveCounts.size + pinnedLineKeys.size + 32),
+            )
+            val groupsByKey = HashMap<String, MutableLineGroup>(estimatedActive * 4 / 3 + 1)
+
+            if (pinnedLineKeys.isNotEmpty()) {
+                for (key in pinnedLineKeys) {
+                    val meta = routesByKey[key] ?: continue
+                    groupsByKey[key] = createGroupFromMeta(meta, pinnedLineKeys)
                 }
             }
 
@@ -155,105 +239,137 @@ object BusSearchEngine {
                 val bus = liveBuses[i]
                 val key = bus.lineKey
                 val group = groupsByKey.getOrPut(key) {
-                    MutableLineGroup(
-                        lineKey = key,
-                        mainRouteId = bus.mainRouteId,
-                        routeName = bus.routeName,
-                        normalizedName = bus.normalizedRouteName,
-                        normalizedSubName = normalizeRouteQuery(bus.subRouteName),
-                        normalizedNameEn = "",
-                        normalizedEndpoints = normalizeRouteQuery(
-                            "${bus.departureZh}${bus.destinationZh}${bus.providerName}",
-                        ),
-                        departureZh = bus.departureZh,
-                        destinationZh = bus.destinationZh,
-                        providerName = bus.providerName,
-                    ).apply {
-                        isLinePinned = pinnedLineKeys.contains(key)
+                    val meta = routesByKey[key]
+                    if (meta != null) {
+                        createGroupFromMeta(meta, pinnedLineKeys)
+                    } else {
+                        createGroupFromBus(bus, pinnedLineKeys)
                     }
                 }
-                group.activeBusCount++
-                if (group.sampleAnyBusId == null) group.sampleAnyBusId = bus.busId
-                if (bus.goBack == "0") {
-                    group.goCount++
-                    if (group.sampleGoBusId == null) group.sampleGoBusId = bus.busId
-                } else if (bus.goBack == "1") {
-                    group.backCount++
-                    if (group.sampleBackBusId == null) group.sampleBackBusId = bus.busId
-                }
-                if (pinnedBusIds.contains(bus.busId)) {
-                    group.pinnedCount++
-                }
+                group.addLiveBus(bus, pinnedBusIds.contains(bus.busId))
             }
 
-            // Merge citywide active counts from backend so routes outside the current viewport
-            // still show accurate active bus counts, Go/Back pills, and popular-route ranking.
             if (routeActiveCounts.isNotEmpty()) {
                 for ((mainRouteId, countInfo) in routeActiveCounts) {
-                    val group = groupsByKey[mainRouteId.toString()] ?: continue
-                    if (countInfo.goCount > group.goCount) {
-                        group.goCount = countInfo.goCount
+                    val meta = routesById[mainRouteId]
+                    val key = meta?.keyString ?: mainRouteId.toString()
+                    var group = groupsByKey[key]
+                    if (group == null) {
+                        if (meta == null ||
+                            (countInfo.totalCount <= 0 && countInfo.goCount <= 0 && countInfo.backCount <= 0)
+                        ) {
+                            continue
+                        }
+                        group = createGroupFromMeta(meta, pinnedLineKeys)
+                        groupsByKey[key] = group
                     }
-                    if (countInfo.backCount > group.backCount) {
-                        group.backCount = countInfo.backCount
-                    }
-                    if (countInfo.totalCount > group.activeBusCount) {
-                        group.activeBusCount = countInfo.totalCount
-                    }
+                    group.mergeCitywideCount(countInfo)
                 }
             }
 
-            if (isBlankQuery) {
-                groupsByKey.values
-                    .filter { it.activeBusCount > 0 || it.pinnedCount > 0 || it.isLinePinned }
-                    .sortedWith(
-                        compareByDescending<MutableLineGroup> { it.isLinePinned || it.pinnedCount > 0 }
-                            .thenByDescending { it.activeBusCount }
-                            .thenBy { it.routeName.length }
-                            .thenBy { it.routeName },
-                    )
-                    .take(maxLines)
-                    .map { it.toResult() }
-            } else {
-                val scored = ArrayList<ScoredItem<MutableLineGroup>>(64)
-                for (group in groupsByKey.values) {
-                    val s = scoreLineGroup(group, normRouteQ)
+            val candidates = ArrayList<MutableLineGroup>(groupsByKey.size)
+            for (g in groupsByKey.values) {
+                if (g.activeBusCount > 0 || g.pinnedCount > 0 || g.isLinePinned) {
+                    candidates.add(g)
+                }
+            }
+            candidates.sortWith { a, b ->
+                var cmp = (b.isLinePinned || b.pinnedCount > 0)
+                    .compareTo(a.isLinePinned || a.pinnedCount > 0)
+                if (cmp != 0) return@sortWith cmp
+                cmp = b.activeBusCount.compareTo(a.activeBusCount)
+                if (cmp != 0) return@sortWith cmp
+                cmp = a.routeName.length.compareTo(b.routeName.length)
+                if (cmp != 0) return@sortWith cmp
+                a.routeName.compareTo(b.routeName)
+            }
+            val limit = candidates.size.coerceAtMost(maxLines)
+            val out = ArrayList<BusLineSearchResult>(limit)
+            for (i in 0 until limit) {
+                out.add(candidates[i].toResult())
+            }
+            out
+        } else {
+            val (routesByKey, _) = resolveRoutesIndex(allRoutes)
+            val matchedGroupsByKey = HashMap<String, MutableLineGroup>(64)
+
+            for (i in allRoutes.indices) {
+                val meta = allRoutes[i]
+                val key = meta.keyString
+                if (routesByKey[key] !== meta) continue
+                val s = scoreRouteMeta(meta, normRouteQ)
+                if (s > 0) {
+                    matchedGroupsByKey[key] = createGroupFromMeta(meta, pinnedLineKeys, score = s)
+                }
+            }
+
+            var rejectedDynamicKeys: HashSet<String>? = null
+            for (i in liveBuses.indices) {
+                val bus = liveBuses[i]
+                val key = bus.lineKey
+                var group = matchedGroupsByKey[key]
+                if (group == null && !routesByKey.containsKey(key)) {
+                    if (rejectedDynamicKeys?.contains(key) == true) continue
+                    val s = scoreDynamicBusLine(bus, normRouteQ)
                     if (s > 0) {
-                        scored.add(ScoredItem(group, s))
+                        group = createGroupFromBus(bus, pinnedLineKeys, score = s)
+                        matchedGroupsByKey[key] = group
+                    } else {
+                        val rejected = rejectedDynamicKeys ?: HashSet<String>().also {
+                            rejectedDynamicKeys = it
+                        }
+                        rejected.add(key)
                     }
                 }
-                scored.sortWith { a, b ->
-                    var cmp = b.score.compareTo(a.score)
-                    if (cmp != 0) return@sortWith cmp
-                    cmp = (b.item.isLinePinned || b.item.pinnedCount > 0)
-                        .compareTo(a.item.isLinePinned || a.item.pinnedCount > 0)
-                    if (cmp != 0) return@sortWith cmp
-                    cmp = b.item.activeBusCount.compareTo(a.item.activeBusCount)
-                    if (cmp != 0) return@sortWith cmp
-                    cmp = a.item.routeName.length.compareTo(b.item.routeName.length)
-                    if (cmp != 0) return@sortWith cmp
-                    a.item.routeName.compareTo(b.item.routeName)
+                if (group != null) {
+                    group.addLiveBus(bus, pinnedBusIds.contains(bus.busId))
                 }
-                val limit = scored.size.coerceAtMost(maxLines)
-                val out = ArrayList<BusLineSearchResult>(limit)
-                for (i in 0 until limit) {
-                    out.add(scored[i].item.toResult())
-                }
-                out
             }
+
+            if (matchedGroupsByKey.isNotEmpty() && routeActiveCounts.isNotEmpty()) {
+                for (group in matchedGroupsByKey.values) {
+                    val routeId = group.mainRouteId ?: continue
+                    val countInfo = routeActiveCounts[routeId] ?: continue
+                    group.mergeCitywideCount(countInfo)
+                }
+            }
+
+            val scored = ArrayList<MutableLineGroup>(matchedGroupsByKey.values)
+            scored.sortWith { a, b ->
+                var cmp = b.score.compareTo(a.score)
+                if (cmp != 0) return@sortWith cmp
+                cmp = (b.isLinePinned || b.pinnedCount > 0)
+                    .compareTo(a.isLinePinned || a.pinnedCount > 0)
+                if (cmp != 0) return@sortWith cmp
+                cmp = b.activeBusCount.compareTo(a.activeBusCount)
+                if (cmp != 0) return@sortWith cmp
+                cmp = a.routeName.length.compareTo(b.routeName.length)
+                if (cmp != 0) return@sortWith cmp
+                a.routeName.compareTo(b.routeName)
+            }
+            val limit = scored.size.coerceAtMost(maxLines)
+            val out = ArrayList<BusLineSearchResult>(limit)
+            for (i in 0 until limit) {
+                out.add(scored[i].toResult())
+            }
+            out
         }
 
         val matchedStops: List<BusStopSearchResult> = if (!includeStops || allStops.isEmpty()) {
             emptyList()
         } else if (isBlankQuery) {
             val limit = if (tab == SearchFilterTab.ALL) 12 else maxStops
-            allStops
-                .sortedWith(
-                    compareByDescending<BusStopSearchResult> { it.routeCount }
-                        .thenBy { it.stopNameZh.length }
-                        .thenBy { it.stopNameZh },
-                )
-                .take(limit)
+            if (isSortedByStopPopularity(allStops)) {
+                if (allStops.size <= limit) allStops else allStops.subList(0, limit)
+            } else {
+                allStops
+                    .sortedWith(
+                        compareByDescending<BusStopSearchResult> { it.routeCount }
+                            .thenBy { it.stopNameZh.length }
+                            .thenBy { it.stopNameZh },
+                    )
+                    .take(limit)
+            }
         } else {
             val scored = ArrayList<ScoredItem<BusStopSearchResult>>(64)
             for (i in allStops.indices) {
@@ -301,7 +417,7 @@ object BusSearchEngine {
                     bus,
                     normPlateQ,
                     normRouteQ,
-                    allowRouteMatch = tab == SearchFilterTab.PLATES
+                    allowRouteMatch = tab == SearchFilterTab.PLATES,
                 )
                 if (s > 0) {
                     scored.add(ScoredItem(bus, s))
@@ -330,6 +446,21 @@ object BusSearchEngine {
             stops = matchedStops,
             buses = matchedBuses,
         )
+    }
+
+    private fun isSortedByStopPopularity(stops: List<BusStopSearchResult>): Boolean {
+        for (i in 0 until stops.size - 1) {
+            val a = stops[i]
+            val b = stops[i + 1]
+            if (a.routeCount < b.routeCount) return false
+            if (a.routeCount == b.routeCount) {
+                if (a.stopNameZh.length > b.stopNameZh.length) return false
+                if (a.stopNameZh.length == b.stopNameZh.length && a.stopNameZh > b.stopNameZh) {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     fun filterPassingStopCandidates(
@@ -374,30 +505,39 @@ object BusSearchEngine {
         return out
     }
 
-    private fun scoreLineGroup(group: MutableLineGroup, normRouteQ: String): Int {
+    private fun scoreRouteMeta(meta: BusRouteMeta, normRouteQ: String): Int {
         if (normRouteQ.isEmpty()) return 0
+        val normName = meta.normalizedNameZh
+        val normSub = meta.normalizedSubName
+        val normEn = meta.normalizedNameEn
         return when {
-            group.normalizedName == normRouteQ ||
-                    (group.normalizedSubName.isNotEmpty() && group.normalizedSubName == normRouteQ) ||
-                    (group.normalizedNameEn.isNotEmpty() && group.normalizedNameEn == normRouteQ) -> 1000
+            normName == normRouteQ ||
+                (normSub.isNotEmpty() && normSub == normRouteQ) ||
+                (normEn.isNotEmpty() && normEn == normRouteQ) -> 1000
 
-            group.normalizedName.startsWith(normRouteQ) ||
-                    (group.normalizedSubName.isNotEmpty() && group.normalizedSubName.startsWith(
-                        normRouteQ
-                    )) ||
-                    (group.normalizedNameEn.isNotEmpty() && group.normalizedNameEn.startsWith(
-                        normRouteQ
-                    )) -> 850
+            normName.startsWith(normRouteQ) ||
+                (normSub.isNotEmpty() && normSub.startsWith(normRouteQ)) ||
+                (normEn.isNotEmpty() && normEn.startsWith(normRouteQ)) -> 850
 
-            group.normalizedName.contains(normRouteQ) ||
-                    (group.normalizedSubName.isNotEmpty() && group.normalizedSubName.contains(
-                        normRouteQ
-                    )) ||
-                    (group.normalizedNameEn.isNotEmpty() && group.normalizedNameEn.contains(
-                        normRouteQ
-                    )) -> 680
+            normName.contains(normRouteQ) ||
+                (normSub.isNotEmpty() && normSub.contains(normRouteQ)) ||
+                (normEn.isNotEmpty() && normEn.contains(normRouteQ)) -> 680
 
-            group.normalizedEndpoints.contains(normRouteQ) -> 450
+            meta.normalizedEndpoints.contains(normRouteQ) -> 450
+            else -> 0
+        }
+    }
+
+    private fun scoreDynamicBusLine(bus: BusInfo, normRouteQ: String): Int {
+        if (normRouteQ.isEmpty()) return 0
+        val normName = bus.normalizedRouteName
+        val normSub = normalizeRouteQuery(bus.subRouteName)
+        return when {
+            normName == normRouteQ || (normSub.isNotEmpty() && normSub == normRouteQ) -> 1000
+            normName.startsWith(normRouteQ) || (normSub.isNotEmpty() && normSub.startsWith(normRouteQ)) -> 850
+            normName.contains(normRouteQ) || (normSub.isNotEmpty() && normSub.contains(normRouteQ)) -> 680
+            normalizeRouteQuery("${bus.departureZh}${bus.destinationZh}${bus.providerName}")
+                .contains(normRouteQ) -> 450
             else -> 0
         }
     }
@@ -406,15 +546,13 @@ object BusSearchEngine {
         if (normRouteQ.isEmpty()) return 0
         return when {
             stop.normalizedNameZh == normRouteQ ||
-                    (stop.normalizedNameEn.isNotEmpty() && stop.normalizedNameEn == normRouteQ) -> 1000
+                (stop.normalizedNameEn.isNotEmpty() && stop.normalizedNameEn == normRouteQ) -> 1000
 
             stop.normalizedNameZh.startsWith(normRouteQ) ||
-                    (stop.normalizedNameEn.isNotEmpty() && stop.normalizedNameEn.startsWith(
-                        normRouteQ
-                    )) -> 850
+                (stop.normalizedNameEn.isNotEmpty() && stop.normalizedNameEn.startsWith(normRouteQ)) -> 850
 
             stop.normalizedNameZh.contains(normRouteQ) ||
-                    (stop.normalizedNameEn.isNotEmpty() && stop.normalizedNameEn.contains(normRouteQ)) -> 680
+                (stop.normalizedNameEn.isNotEmpty() && stop.normalizedNameEn.contains(normRouteQ)) -> 680
 
             stop.normalizedAddress.isNotEmpty() && stop.normalizedAddress.contains(normRouteQ) -> 420
             else -> 0

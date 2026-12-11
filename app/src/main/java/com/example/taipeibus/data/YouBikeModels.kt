@@ -111,6 +111,34 @@ data class YouBikeStation(
         )
 
     /**
+     * Ring color tier for the bottom-right return-spaces circle:
+     * 0 = inactive station, 1 = 0 empty spaces, 2 = 1..3 empty spaces, 3 = >= 4 empty spaces.
+     */
+    val spaceRingTierIndex: Int
+        get() = when {
+            !isActive -> 0
+            emptySpaces <= 0 -> 1
+            emptySpaces <= 3 -> 2
+            else -> 3
+        }
+
+    /**
+     * Top electric pill visual tier:
+     * 0 = 0 electric bikes (gray narrow pill),
+     * 1 = 1..9 electric bikes (amber narrow pill),
+     * 2 = >= 10 electric bikes (amber wide pill).
+     */
+    val electricPillTierIndex: Int
+        get() {
+            val elc = if (isActive) electricBikes.coerceIn(0, 99) else 0
+            return when {
+                elc <= 0 -> 0
+                elc < 10 -> 1
+                else -> 2
+            }
+        }
+
+    /**
      * Compact sprite key encoding theme, availability color tier, ordinary bikes count,
      * available spaces count, electric bikes count, and selection state.
      */
@@ -129,9 +157,56 @@ data class YouBikeStation(
         return "yb_${themeChar}_${colorTier.tierIndex}_${ord}_${spc}_${elc}_$selFlag"
     }
 
+    /**
+     * Static badge-template sprite key (without dynamic bike/space/electric counts).
+     * Only 50 finite templates exist per theme, so all are pre-registered once on style load
+     * while dynamic counts are rendered via MapLibre native SDF symbol text layers.
+     */
+    fun templateImageId(
+        selected: Boolean = false,
+        isDarkTheme: Boolean = false,
+    ): String {
+        return formatTemplateImageId(
+            isDarkTheme = isDarkTheme,
+            colorTierIndex = colorTier.tierIndex,
+            spaceRingTierIndex = spaceRingTierIndex,
+            electricPillTierIndex = electricPillTierIndex,
+            selected = selected,
+        )
+    }
+
     companion object {
         const val AREA_CODE_TAIPEI = "00"
         const val AREA_CODE_NEW_TAIPEI = "05"
+
+        /**
+         * Exhaustive list of reachable `(colorTier, spaceRingTierIndex)` pairs for template
+         * pre-registration. Combined with `electricPillTierIndex` (0..2, or 0 when inactive)
+         * and `selected` (false/true), this yields exactly 50 static sprites per theme.
+         */
+        val VALID_TEMPLATE_TIER_PAIRS: List<Pair<YouBikeColorTier, Int>> = listOf(
+            YouBikeColorTier.PLENTY to 3,
+            YouBikeColorTier.LOW_BIKES to 2,
+            YouBikeColorTier.LOW_BIKES to 3,
+            YouBikeColorTier.LOW_SPACES to 2,
+            YouBikeColorTier.NO_SPACES to 1,
+            YouBikeColorTier.NO_ORDINARY_BIKES to 2,
+            YouBikeColorTier.NO_ORDINARY_BIKES to 3,
+            YouBikeColorTier.UNAVAILABLE to 0,
+            YouBikeColorTier.UNAVAILABLE to 1,
+        )
+
+        fun formatTemplateImageId(
+            isDarkTheme: Boolean,
+            colorTierIndex: Int,
+            spaceRingTierIndex: Int,
+            electricPillTierIndex: Int,
+            selected: Boolean,
+        ): String {
+            val themeChar = if (isDarkTheme) 'd' else 'l'
+            val selFlag = if (selected) 1 else 0
+            return "ybt_${themeChar}_${colorTierIndex}_${spaceRingTierIndex}_${electricPillTierIndex}_$selFlag"
+        }
 
         fun isTaipeiOrNewTaipei(areaCode: String?): Boolean {
             return areaCode == AREA_CODE_TAIPEI || areaCode == AREA_CODE_NEW_TAIPEI

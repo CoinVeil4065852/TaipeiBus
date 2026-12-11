@@ -25,9 +25,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val busMapViewModel: BusMapViewModel = viewModel()
-            val uiState by busMapViewModel.uiState.collectAsStateWithLifecycle()
+            val themeMode by busMapViewModel.themeModeFlow.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
-            val isDarkTheme = when (uiState.themeMode) {
+            val isDarkTheme = when (themeMode) {
                 ThemeMode.SYSTEM -> systemDark
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true

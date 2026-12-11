@@ -2,8 +2,10 @@ package com.example.taipeibus.data
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.DatabaseUtils
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.database.sqlite.SQLiteStatement
 import com.example.taipeibus.proto.v1.YouBikeStaticCatalog
 import com.example.taipeibus.shared.CoordPacker
 import com.example.taipeibus.shared.TaipeiTimeUtils
@@ -426,6 +428,31 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
         return mergedList
     }
 
+    private fun bindYouBikeFullUpsert(
+        stmt: SQLiteStatement,
+        st: YouBikeStation,
+        nowMs: Long,
+    ) {
+        val areaNum = if (st.areaCode == YouBikeStation.AREA_CODE_NEW_TAIPEI) 5L else 0L
+        stmt.clearBindings()
+        stmt.bindString(1, st.stationNo)
+        stmt.bindLong(2, areaNum)
+        stmt.bindString(3, st.nameTw)
+        stmt.bindString(4, st.districtTw)
+        stmt.bindString(5, st.addressTw)
+        stmt.bindLong(6, st.totalSpaces.toLong())
+        stmt.bindLong(7, CoordPacker.toE6(st.latitude).toLong())
+        stmt.bindLong(8, CoordPacker.toE6(st.longitude).toLong())
+        stmt.bindLong(9, st.status.toLong())
+        stmt.bindLong(10, st.availableBikes.toLong())
+        stmt.bindLong(11, st.ordinaryBikes.toLong())
+        stmt.bindLong(12, st.electricBikes.toLong())
+        stmt.bindLong(13, st.emptySpaces.toLong())
+        stmt.bindLong(14, st.forbiddenSpaces.toLong())
+        stmt.bindString(15, st.updatedAt)
+        stmt.bindLong(16, nowMs)
+    }
+
     fun upsertYouBikeStationsBatch(stations: Collection<YouBikeStation>, nowMs: Long) {
         if (stations.isEmpty()) return
         val db = writableDatabase
@@ -442,30 +469,103 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
         db.beginTransactionNonExclusive()
         try {
             for (st in stations) {
-                val areaNum = if (st.areaCode == YouBikeStation.AREA_CODE_NEW_TAIPEI) 5L else 0L
-                stmt.clearBindings()
-                stmt.bindString(1, st.stationNo)
-                stmt.bindLong(2, areaNum)
-                stmt.bindString(3, st.nameTw)
-                stmt.bindString(4, st.districtTw)
-                stmt.bindString(5, st.addressTw)
-                stmt.bindLong(6, st.totalSpaces.toLong())
-                stmt.bindLong(7, CoordPacker.toE6(st.latitude).toLong())
-                stmt.bindLong(8, CoordPacker.toE6(st.longitude).toLong())
-                stmt.bindLong(9, st.status.toLong())
-                stmt.bindLong(10, st.availableBikes.toLong())
-                stmt.bindLong(11, st.ordinaryBikes.toLong())
-                stmt.bindLong(12, st.electricBikes.toLong())
-                stmt.bindLong(13, st.emptySpaces.toLong())
-                stmt.bindLong(14, st.forbiddenSpaces.toLong())
-                stmt.bindString(15, st.updatedAt)
-                stmt.bindLong(16, nowMs)
+                bindYouBikeFullUpsert(stmt, st, nowMs)
                 stmt.executeInsert()
             }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
             stmt.close()
+        }
+    }
+
+    /**
+     * Incrementally persists only changed/removed YouBike stations.
+     * Availability-only ticks update live count columns in place (avoiding index maintenance on
+     * `idx_youbike_lat_lon` and avoiding rewriting ~2,800 unchanged stations every 15s).
+     */
+    fun applyIncrementalYouBikeChanges(
+        fullUpserts: Collection<YouBikeStation>,
+        availabilityUpserts: Collection<YouBikeStation>,
+        removedStationNos: Collection<String>,
+        nowMs: Long,
+    ) {
+        if (fullUpserts.isEmpty() && availabilityUpserts.isEmpty() && removedStationNos.isEmpty()) return
+        val db = writableDatabase
+        val deleteStmt = if (removedStationNos.isNotEmpty()) {
+            db.compileStatement("DELETE FROM youbike_stations WHERE station_no = ?")
+        } else {
+            null
+        }
+        val updateAvailStmt = if (availabilityUpserts.isNotEmpty()) {
+            db.compileStatement(
+                """
+                UPDATE youbike_stations
+                SET status = ?, available_bikes = ?, ordinary_bikes = ?,
+                    electric_bikes = ?, empty_spaces = ?, forbidden_spaces = ?,
+                    updated_at = ?, availability_saved_at_ms = ?
+                WHERE station_no = ?
+                """.trimIndent(),
+            )
+        } else {
+            null
+        }
+        var insertStmt: SQLiteStatement? = null
+        fun getOrCompileInsert(): SQLiteStatement {
+            return insertStmt ?: db.compileStatement(
+                """
+                INSERT OR REPLACE INTO youbike_stations(
+                    station_no, area_code_num, name_tw, district_tw, address_tw,
+                    total_spaces, lat_e6, lon_e6, status, available_bikes,
+                    ordinary_bikes, electric_bikes, empty_spaces, forbidden_spaces,
+                    updated_at, availability_saved_at_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent(),
+            ).also { insertStmt = it }
+        }
+
+        db.beginTransactionNonExclusive()
+        try {
+            if (deleteStmt != null) {
+                for (stationNo in removedStationNos) {
+                    deleteStmt.clearBindings()
+                    deleteStmt.bindString(1, stationNo)
+                    deleteStmt.executeUpdateDelete()
+                }
+            }
+            if (fullUpserts.isNotEmpty()) {
+                val stmt = getOrCompileInsert()
+                for (st in fullUpserts) {
+                    bindYouBikeFullUpsert(stmt, st, nowMs)
+                    stmt.executeInsert()
+                }
+            }
+            if (updateAvailStmt != null) {
+                for (st in availabilityUpserts) {
+                    updateAvailStmt.clearBindings()
+                    updateAvailStmt.bindLong(1, st.status.toLong())
+                    updateAvailStmt.bindLong(2, st.availableBikes.toLong())
+                    updateAvailStmt.bindLong(3, st.ordinaryBikes.toLong())
+                    updateAvailStmt.bindLong(4, st.electricBikes.toLong())
+                    updateAvailStmt.bindLong(5, st.emptySpaces.toLong())
+                    updateAvailStmt.bindLong(6, st.forbiddenSpaces.toLong())
+                    updateAvailStmt.bindString(7, st.updatedAt)
+                    updateAvailStmt.bindLong(8, nowMs)
+                    updateAvailStmt.bindString(9, st.stationNo)
+                    val rowsUpdated = updateAvailStmt.executeUpdateDelete()
+                    if (rowsUpdated == 0) {
+                        val stmt = getOrCompileInsert()
+                        bindYouBikeFullUpsert(stmt, st, nowMs)
+                        stmt.executeInsert()
+                    }
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            deleteStmt?.close()
+            updateAvailStmt?.close()
+            insertStmt?.close()
         }
     }
 
@@ -530,6 +630,28 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
         return out
     }
 
+    private fun bindBusUpsert(
+        stmt: SQLiteStatement,
+        bus: BusInfo,
+        nowMs: Long,
+    ) {
+        stmt.clearBindings()
+        stmt.bindString(1, bus.busId)
+        stmt.bindLong(2, (bus.mainRouteId ?: 0).toLong())
+        stmt.bindLong(3, (bus.pathAttributeId ?: 0).toLong())
+        stmt.bindString(4, bus.routeName)
+        stmt.bindLong(5, (bus.goBack.toIntOrNull() ?: 0).toLong())
+        stmt.bindLong(6, CoordPacker.toE6(bus.latitude).toLong())
+        stmt.bindLong(7, CoordPacker.toE6(bus.longitude).toLong())
+        stmt.bindLong(8, bus.speed.toLong())
+        stmt.bindLong(9, (bus.azimuth * 10f).toInt().toLong())
+        stmt.bindLong(10, (bus.carType.toIntOrNull() ?: 0).toLong())
+        stmt.bindLong(11, (bus.dutyStatus.toIntOrNull() ?: 0).toLong())
+        stmt.bindLong(12, (bus.busStatus.toIntOrNull() ?: 0).toLong())
+        stmt.bindLong(13, bus.dataTimeEpochMillis ?: 0L)
+        stmt.bindLong(14, nowMs)
+    }
+
     fun replaceCachedBuses(buses: Collection<BusInfo>, nowMs: Long) {
         if (buses.isEmpty()) return
         val capped = if (buses.size <= MAX_CACHED_BUSES) {
@@ -552,27 +674,85 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
             db.delete("cached_buses", null, null)
             for (bus in capped) {
                 if (bus.isInactiveRoutePlaceholder) continue
-                stmt.clearBindings()
-                stmt.bindString(1, bus.busId)
-                stmt.bindLong(2, (bus.mainRouteId ?: 0).toLong())
-                stmt.bindLong(3, (bus.pathAttributeId ?: 0).toLong())
-                stmt.bindString(4, bus.routeName)
-                stmt.bindLong(5, (bus.goBack.toIntOrNull() ?: 0).toLong())
-                stmt.bindLong(6, CoordPacker.toE6(bus.latitude).toLong())
-                stmt.bindLong(7, CoordPacker.toE6(bus.longitude).toLong())
-                stmt.bindLong(8, bus.speed.toLong())
-                stmt.bindLong(9, (bus.azimuth * 10f).toInt().toLong())
-                stmt.bindLong(10, (bus.carType.toIntOrNull() ?: 0).toLong())
-                stmt.bindLong(11, (bus.dutyStatus.toIntOrNull() ?: 0).toLong())
-                stmt.bindLong(12, (bus.busStatus.toIntOrNull() ?: 0).toLong())
-                stmt.bindLong(13, bus.dataTimeEpochMillis ?: 0L)
-                stmt.bindLong(14, nowMs)
+                bindBusUpsert(stmt, bus, nowMs)
                 stmt.executeInsert()
             }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
             stmt.close()
+        }
+    }
+
+    /**
+     * Incrementally upserts/deletes only dirty buses in a single transaction, enforcing
+     * [MAX_CACHED_BUSES] only when the table actually exceeds the cap.
+     */
+    fun applyIncrementalBusChanges(
+        upserts: Collection<BusInfo>,
+        removedBusIds: Collection<String>,
+        nowMs: Long,
+    ) {
+        if (upserts.isEmpty() && removedBusIds.isEmpty()) return
+        val cappedUpserts = if (upserts.size <= MAX_CACHED_BUSES) {
+            upserts
+        } else {
+            upserts.sortedByDescending { it.dataTimeEpochMillis ?: 0L }.take(MAX_CACHED_BUSES)
+        }
+        val db = writableDatabase
+        val deleteStmt = if (removedBusIds.isNotEmpty()) {
+            db.compileStatement("DELETE FROM cached_buses WHERE bus_id = ?")
+        } else {
+            null
+        }
+        val upsertStmt = if (cappedUpserts.isNotEmpty()) {
+            db.compileStatement(
+                """
+                INSERT OR REPLACE INTO cached_buses(
+                    bus_id, main_route_id, path_attribute_id, route_name_fallback,
+                    go_back, lat_e6, lon_e6, speed, azimuth_x10, car_type,
+                    duty_status, bus_status, data_time_epoch_ms, saved_at_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent(),
+            )
+        } else {
+            null
+        }
+        db.beginTransactionNonExclusive()
+        try {
+            if (deleteStmt != null) {
+                for (busId in removedBusIds) {
+                    deleteStmt.clearBindings()
+                    deleteStmt.bindString(1, busId)
+                    deleteStmt.executeUpdateDelete()
+                }
+            }
+            if (upsertStmt != null) {
+                for (bus in cappedUpserts) {
+                    if (bus.isInactiveRoutePlaceholder) continue
+                    bindBusUpsert(upsertStmt, bus, nowMs)
+                    upsertStmt.executeInsert()
+                }
+                val rowCount = DatabaseUtils.queryNumEntries(db, "cached_buses")
+                if (rowCount > MAX_CACHED_BUSES) {
+                    db.execSQL(
+                        """
+                        DELETE FROM cached_buses
+                        WHERE bus_id IN (
+                            SELECT bus_id FROM cached_buses
+                            ORDER BY saved_at_ms DESC, data_time_epoch_ms DESC
+                            LIMIT -1 OFFSET ?
+                        )
+                        """.trimIndent(),
+                        arrayOf(MAX_CACHED_BUSES),
+                    )
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            deleteStmt?.close()
+            upsertStmt?.close()
         }
     }
 
@@ -617,6 +797,54 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
         } finally {
             db.endTransaction()
             stmt.close()
+        }
+    }
+
+    /**
+     * Incrementally upserts/deletes only changed route active counts.
+     */
+    fun applyIncrementalRouteActiveCountChanges(
+        upserts: Collection<RouteActiveCountInfo>,
+        removedRouteIds: Collection<Int>,
+    ) {
+        if (upserts.isEmpty() && removedRouteIds.isEmpty()) return
+        val db = writableDatabase
+        val deleteStmt = if (removedRouteIds.isNotEmpty()) {
+            db.compileStatement("DELETE FROM route_active_counts WHERE main_route_id = ?")
+        } else {
+            null
+        }
+        val upsertStmt = if (upserts.isNotEmpty()) {
+            db.compileStatement(
+                "INSERT OR REPLACE INTO route_active_counts(main_route_id, go_count, back_count, other_count) VALUES (?, ?, ?, ?)",
+            )
+        } else {
+            null
+        }
+        db.beginTransactionNonExclusive()
+        try {
+            if (deleteStmt != null) {
+                for (routeId in removedRouteIds) {
+                    deleteStmt.clearBindings()
+                    deleteStmt.bindLong(1, routeId.toLong())
+                    deleteStmt.executeUpdateDelete()
+                }
+            }
+            if (upsertStmt != null) {
+                for (info in upserts) {
+                    upsertStmt.clearBindings()
+                    upsertStmt.bindLong(1, info.mainRouteId.toLong())
+                    upsertStmt.bindLong(2, info.goCount.toLong())
+                    upsertStmt.bindLong(3, info.backCount.toLong())
+                    upsertStmt.bindLong(4, info.otherCount.toLong())
+                    upsertStmt.executeInsert()
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+            deleteStmt?.close()
+            upsertStmt?.close()
         }
     }
 

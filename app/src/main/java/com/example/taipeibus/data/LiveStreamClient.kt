@@ -194,7 +194,7 @@ class LiveStreamClient(
                 if (activeWebSocket !== webSocket || !isActive) return
             }
             val decoded = runCatching {
-                ServerMessage.ADAPTER.decode(bytes.toByteArray())
+                ServerMessage.ADAPTER.decode(bytes)
             }.getOrNull() ?: return
             _events.tryEmit(LiveStreamEvent.MessageReceived(decoded))
         }

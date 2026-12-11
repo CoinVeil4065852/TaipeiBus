@@ -40,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -257,14 +256,10 @@ fun BusStopInfoSheet(
                 )
             }
         },
-        expandableSection = { sectionHeight, _ ->
-            if (sectionHeight > 1.dp) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(sectionHeight)
-                        .clipToBounds(),
-                ) {
+        expandableSection = { sectionModifier, _ ->
+            Column(
+                modifier = sectionModifier,
+            ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -484,7 +479,6 @@ fun BusStopInfoSheet(
                                 )
                             }
                         }
-                    }
                 }
             }
         },

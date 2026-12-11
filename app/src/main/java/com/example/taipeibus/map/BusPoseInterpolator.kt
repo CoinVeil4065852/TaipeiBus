@@ -47,6 +47,29 @@ class BusPoseInterpolator(
         _isBusAnimatingFlow.value = false
     }
 
+    /**
+     * Cancels any in-flight 30fps bus pose animation when the user starts panning/zooming
+     * and snaps moving tracks to their latest target coordinates in memory without triggering
+     * a mid-gesture `GeoJsonSource.setGeoJson()` storm.
+     * Returns true if an active animation was interrupted and needs a flush on camera idle.
+     */
+    fun snapAnimationToTargetsWithoutRebuild(): Boolean {
+        val wasAnimating = animationJob?.isActive == true
+        if (!wasAnimating) return false
+        animationJob?.cancel()
+        _isBusAnimatingFlow.value = false
+        val tracks = poseTracks
+        for (track in tracks.values) {
+            if (track.hasMovedInBatch) {
+                track.currentLon = track.targetLon
+                track.currentLat = track.targetLat
+                track.currentAzimuth = track.targetAzimuth
+                track.hasMovedInBatch = false
+            }
+        }
+        return true
+    }
+
     fun clearFollowedBusPose() {
         _followedBusPoseFlow.value = null
     }
@@ -63,8 +86,9 @@ class BusPoseInterpolator(
     /**
      * Smoothly interpolates only buses whose coordinates or heading actually changed,
      * while triggering MapLibre GeoJSON string rebuilds on a background dispatcher.
-     * When `cameraViewport.zoom < 12.5` or app is in background, skips multi-frame interpolation
-     * and emits a single target snapshot update per poll.
+     * When `cameraViewport.zoom < 12.5`, the camera is actively panning/zooming (without
+     * following a bus), or app is in background, skips multi-frame interpolation to avoid
+     * starving MapLibre's worker/render threads with 30fps `setGeoJson()` storms.
      */
     fun animateBusPosesToNewSnapshot(
         newBuses: List<BusInfo>,
@@ -77,6 +101,8 @@ class BusPoseInterpolator(
         isBusEnabledProvider: () -> Boolean,
         isAppInForegroundProvider: () -> Boolean,
         cameraViewportProvider: () -> CameraViewport,
+        isCameraMovingProvider: () -> Boolean = { false },
+        onDeferredDuringCameraMove: (() -> Unit)? = null,
     ) {
         animationJob?.cancel()
         _isBusAnimatingFlow.value = false
@@ -179,9 +205,11 @@ class BusPoseInterpolator(
         }
         poseTracks = updatedTracks
 
+        val suppressForCameraGesture = isCameraMovingProvider() && currentFollowingId == null
         val shouldSkipMultiFrameAnimation = !hasVisibleMovement ||
                 !isAppInForegroundProvider() ||
-                activeViewport.zoom < MIN_BUS_ANIMATION_ZOOM
+                activeViewport.zoom < MIN_BUS_ANIMATION_ZOOM ||
+                suppressForCameraGesture
 
         if (shouldSkipMultiFrameAnimation) {
             for (i in 0 until movingTracks.size) {
@@ -189,12 +217,17 @@ class BusPoseInterpolator(
                 tr.currentLon = tr.targetLon
                 tr.currentLat = tr.targetLat
                 tr.currentAzimuth = tr.targetAzimuth
+                tr.hasMovedInBatch = false
             }
             val folId = followingBusIdProvider()
             _followedBusPoseFlow.value = folId?.let { updatedTracks[it] }?.let {
                 RenderedBusPose(it.currentLon, it.currentLat, it.currentAzimuth)
             }
-            onRebuildRequested()
+            if (suppressForCameraGesture && onDeferredDuringCameraMove != null) {
+                onDeferredDuringCameraMove()
+            } else {
+                onRebuildRequested()
+            }
             return
         }
 
@@ -206,12 +239,14 @@ class BusPoseInterpolator(
                 val startRealtime = SystemClock.elapsedRealtime()
 
                 while (isActive && isAppInForegroundProvider()) {
-                    if (cameraViewportProvider().zoom < MIN_BUS_ANIMATION_ZOOM) {
+                    val gestureInterrupt = isCameraMovingProvider() && followingBusIdProvider() == null
+                    if (gestureInterrupt || cameraViewportProvider().zoom < MIN_BUS_ANIMATION_ZOOM) {
                         for (i in 0 until movingTracks.size) {
                             val tr = movingTracks[i]
                             tr.currentLon = tr.targetLon
                             tr.currentLat = tr.targetLat
                             tr.currentAzimuth = tr.targetAzimuth
+                            tr.hasMovedInBatch = false
                         }
                         val folId = followingBusIdProvider()
                         if (folId != null) {
@@ -224,7 +259,11 @@ class BusPoseInterpolator(
                                 )
                             }
                         }
-                        onRebuildRequested()
+                        if (gestureInterrupt && onDeferredDuringCameraMove != null) {
+                            onDeferredDuringCameraMove()
+                        } else {
+                            onRebuildRequested()
+                        }
                         break
                     }
 

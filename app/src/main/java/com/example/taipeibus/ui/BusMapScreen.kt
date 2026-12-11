@@ -41,7 +41,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.taipeibus.map.BusMarkerBitmaps
 import com.example.taipeibus.map.GeoJsonSerializer
 import com.example.taipeibus.map.MapControllerHelper
 import com.example.taipeibus.map.MapRenderLoopController
@@ -53,7 +52,6 @@ import com.example.taipeibus.ui.map.MapLoadingOverlayCard
 import com.example.taipeibus.ui.map.MapTopBannersColumn
 import com.example.taipeibus.ui.map.TopRightIconButtonsRow
 import com.example.taipeibus.ui.youbike.SelectedYouBikeStationCard
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -132,7 +130,6 @@ fun BusMapScreen(
     val currentOnSelectPinnedLineFromMap by rememberUpdatedState(viewModel::selectPinnedLine)
     val currentOnSelectYouBike by rememberUpdatedState(viewModel::selectYouBikeStation)
     val currentOnUserPan by rememberUpdatedState(viewModel::onUserGesturePanOrFling)
-    val registeredYouBikeSprites = remember { HashSet<String>(512) }
 
     DisposableEffect(lifecycleOwner, mapView) {
         val observer = LifecycleEventObserver { _, event ->
@@ -164,7 +161,6 @@ fun BusMapScreen(
         if (appliedStyleVersion == uiState.styleVersion && styleReady) return@LaunchedEffect
 
         appliedStyleVersion = uiState.styleVersion
-        synchronized(registeredYouBikeSprites) { registeredYouBikeSprites.clear() }
 
         map.setStyle(Style.Builder().fromJson(json)) { loadedStyle ->
             MapStyleLayerManager.setupTransitSourcesAndLayers(
@@ -321,27 +317,32 @@ fun BusMapScreen(
         )
     }
 
+    var hydratedMetroStyleVersion by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(styleReadyVersion, uiState.isMetroEnabled) {
+        if (!styleReady || !uiState.isMetroEnabled) return@LaunchedEffect
+        if (hydratedMetroStyleVersion == styleReadyVersion) return@LaunchedEffect
+        viewModel.metroBundleFlow.collect { metro ->
+            if (metro == null) return@collect
+            val style = mapLibreMap?.style ?: return@collect
+            MapStyleLayerManager.ensureMetroExitBadgeImages(
+                context = context,
+                style = style,
+                badges = metro.exitBadges,
+            )
+            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STRUCTURES)
+                ?.setGeoJson(metro.structuresGeoJson)
+            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_LINES)
+                ?.setGeoJson(metro.linesGeoJson)
+            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STATIONS)
+                ?.setGeoJson(metro.stationsGeoJson)
+            style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_EXITS)
+                ?.setGeoJson(metro.exitsGeoJson)
+            hydratedMetroStyleVersion = styleReadyVersion
+        }
+    }
+
     LaunchedEffect(styleReadyVersion) {
         if (!styleReady) return@LaunchedEffect
-        launch {
-            viewModel.metroBundleFlow.collect { metro ->
-                if (metro == null) return@collect
-                val style = mapLibreMap?.style ?: return@collect
-                MapStyleLayerManager.ensureMetroExitBadgeImages(
-                    context = context,
-                    style = style,
-                    badges = metro.exitBadges,
-                )
-                style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STRUCTURES)
-                    ?.setGeoJson(metro.structuresGeoJson)
-                style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_LINES)
-                    ?.setGeoJson(metro.linesGeoJson)
-                style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_STATIONS)
-                    ?.setGeoJson(metro.stationsGeoJson)
-                style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_METRO_EXITS)
-                    ?.setGeoJson(metro.exitsGeoJson)
-            }
-        }
         launch {
             viewModel.busesGeoJsonFlow.collect { json ->
                 mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_BUSES)
@@ -386,24 +387,8 @@ fun BusMapScreen(
         }
         launch {
             viewModel.youBikeRenderFlow.collectLatest { payload ->
-                val style = mapLibreMap?.style ?: return@collectLatest
-                val missing = if (payload.renderedStations.isNotEmpty()) {
-                    withContext(Dispatchers.Default) {
-                        BusMarkerBitmaps.collectMissingYouBikeBitmaps(
-                            context = context,
-                            stations = payload.renderedStations,
-                            selectedStationNo = payload.selectedStationNo,
-                            isDarkTheme = payload.isDarkTheme,
-                            registeredIds = registeredYouBikeSprites,
-                        )
-                    }
-                } else {
-                    null
-                }
-                if (!missing.isNullOrEmpty()) {
-                    style.addImages(missing)
-                }
-                style.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_YOUBIKE)
+                mapLibreMap?.style
+                    ?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_YOUBIKE)
                     ?.setGeoJson(payload.geoJson)
             }
         }
@@ -503,6 +488,7 @@ fun BusMapScreen(
 
                         map.addOnCameraMoveStartedListener { reason ->
                             renderLoopController.onCameraMoveStarted()
+                            viewModel.setCameraMoving(true)
                             if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                                 currentOnUserPan()
                             }
@@ -510,7 +496,7 @@ fun BusMapScreen(
 
                         map.addOnCameraMoveListener {
                             val now = SystemClock.elapsedRealtime()
-                            if (now - lastMoveSyncElapsedMs >= 60L) {
+                            if (now - lastMoveSyncElapsedMs >= 120L) {
                                 lastMoveSyncElapsedMs = now
                                 MapControllerHelper.syncCameraViewportToViewModel(map, viewModel)
                             }
@@ -518,6 +504,7 @@ fun BusMapScreen(
 
                         map.addOnCameraIdleListener {
                             MapControllerHelper.syncCameraViewportToViewModel(map, viewModel)
+                            viewModel.setCameraMoving(false)
                             renderLoopController.onCameraIdle()
                         }
 
@@ -721,7 +708,7 @@ fun BusMapScreen(
             pinnedLineNames = uiState.pinnedLineNames,
             activeLineKey = uiState.activeLineKey,
             pinnedBusIds = uiState.pinnedBusIds,
-            busesById = uiState.busesById,
+            busesById = if (uiState.pinnedBusIds.isEmpty()) emptyMap() else uiState.busesById,
             selectedBusId = uiState.selectedBus?.busId,
             onDisableFilterSelectedLineOnly = viewModel::disableFilterSelectedLineOnly,
             onSelectPinnedLine = viewModel::selectPinnedLineFromTopBar,

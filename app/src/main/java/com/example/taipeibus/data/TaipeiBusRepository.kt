@@ -45,6 +45,7 @@ class TaipeiBusRepository(
     private val staticMutex = Mutex()
     private val youBikeCatalogMutex = Mutex()
     private val shapeFetchMutex = Mutex()
+    private val livePersistMutex = Mutex()
     private val revalidatingShapeIds = ConcurrentHashMap.newKeySet<Int>()
 
     @Volatile
@@ -61,6 +62,12 @@ class TaipeiBusRepository(
 
     @Volatile
     private var stopsByRoute: Map<Int, List<BusStop>> = emptyMap()
+
+    @Volatile
+    private var stopById: Map<Int, BusStop> = emptyMap()
+
+    @Volatile
+    private var stopsByNameZh: Map<String, List<BusStop>> = emptyMap()
 
     @Volatile
     private var staticBundleLoadedAtMs: Long = 0L
@@ -153,18 +160,90 @@ class TaipeiBusRepository(
         persistYouBike: Boolean,
         persistCounts: Boolean,
     ) = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
-        if (persistBuses && buses.isNotEmpty()) {
-            runCatching { localDb.replaceCachedBuses(buses, now) }
+        livePersistMutex.withLock {
+            val now = System.currentTimeMillis()
+            if (persistBuses && buses.isNotEmpty()) {
+                runCatching { localDb.replaceCachedBuses(buses, now) }
+            }
+            if (persistYouBike && youBikeStations.isNotEmpty()) {
+                runCatching { localDb.upsertYouBikeStationsBatch(youBikeStations, now) }
+            }
+            if (persistCounts && routeActiveCounts.isNotEmpty()) {
+                runCatching { localDb.replaceRouteActiveCounts(routeActiveCounts) }
+            }
+            if (busUpdateTime.isNotBlank() || totalActiveBuses > 0) {
+                runCatching { localDb.saveLiveMetadata(busUpdateTime, totalActiveBuses) }
+            }
         }
-        if (persistYouBike && youBikeStations.isNotEmpty()) {
-            runCatching { localDb.upsertYouBikeStationsBatch(youBikeStations, now) }
-        }
-        if (persistCounts && routeActiveCounts.isNotEmpty()) {
-            runCatching { localDb.replaceRouteActiveCounts(routeActiveCounts) }
-        }
-        if (busUpdateTime.isNotBlank() || totalActiveBuses > 0) {
-            runCatching { localDb.saveLiveMetadata(busUpdateTime, totalActiveBuses) }
+    }
+
+    /**
+     * Incrementally persists only dirty buses, YouBike stations, and route active counts
+     * inside [livePersistMutex] to guarantee ordered writes and eliminate full-table rewrites.
+     */
+    suspend fun persistIncrementalLiveState(
+        fullBusReplace: Boolean,
+        fullBuses: List<BusInfo>,
+        busUpserts: List<BusInfo>,
+        busRemovedIds: Collection<String>,
+        fullYouBikeReplace: Boolean,
+        fullYouBikeStations: List<YouBikeStation>,
+        youBikeFullUpserts: List<YouBikeStation>,
+        youBikeAvailabilityUpserts: List<YouBikeStation>,
+        youBikeRemovedNos: Collection<String>,
+        fullRouteCountsReplace: Boolean,
+        fullRouteActiveCounts: Map<Int, RouteActiveCountInfo>,
+        routeCountUpserts: List<RouteActiveCountInfo>,
+        routeCountRemovedIds: Collection<Int>,
+        busUpdateTime: String,
+        totalActiveBuses: Int,
+        persistMetadata: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        livePersistMutex.withLock {
+            val now = System.currentTimeMillis()
+            if (fullBusReplace) {
+                if (fullBuses.isNotEmpty()) {
+                    runCatching { localDb.replaceCachedBuses(fullBuses, now) }
+                }
+            } else if (busUpserts.isNotEmpty() || busRemovedIds.isNotEmpty()) {
+                runCatching { localDb.applyIncrementalBusChanges(busUpserts, busRemovedIds, now) }
+            }
+
+            if (fullYouBikeReplace) {
+                if (fullYouBikeStations.isNotEmpty()) {
+                    runCatching { localDb.upsertYouBikeStationsBatch(fullYouBikeStations, now) }
+                }
+            } else if (
+                youBikeFullUpserts.isNotEmpty() ||
+                youBikeAvailabilityUpserts.isNotEmpty() ||
+                youBikeRemovedNos.isNotEmpty()
+            ) {
+                runCatching {
+                    localDb.applyIncrementalYouBikeChanges(
+                        fullUpserts = youBikeFullUpserts,
+                        availabilityUpserts = youBikeAvailabilityUpserts,
+                        removedStationNos = youBikeRemovedNos,
+                        nowMs = now,
+                    )
+                }
+            }
+
+            if (fullRouteCountsReplace) {
+                if (fullRouteActiveCounts.isNotEmpty()) {
+                    runCatching { localDb.replaceRouteActiveCounts(fullRouteActiveCounts) }
+                }
+            } else if (routeCountUpserts.isNotEmpty() || routeCountRemovedIds.isNotEmpty()) {
+                runCatching {
+                    localDb.applyIncrementalRouteActiveCountChanges(
+                        upserts = routeCountUpserts,
+                        removedRouteIds = routeCountRemovedIds,
+                    )
+                }
+            }
+
+            if (persistMetadata && (busUpdateTime.isNotBlank() || totalActiveBuses > 0)) {
+                runCatching { localDb.saveLiveMetadata(busUpdateTime, totalActiveBuses) }
+            }
         }
     }
 
@@ -414,31 +493,12 @@ class TaipeiBusRepository(
         val byPath = routesByPathAttr
         val stopsIndex = stopsByRoute
 
-        var targetStop: BusStop? = null
-        for (routeStops in stopsIndex.values) {
-            for (i in routeStops.indices) {
-                val s = routeStops[i]
-                if (s.id == targetStopId) {
-                    targetStop = s
-                    break
-                }
-            }
-            if (targetStop != null) break
-        }
-
+        val targetStop = stopById[targetStopId]
         val resolvedNameZh = targetStop?.nameZh?.takeIf { it.isNotBlank() }
             ?: fallbackStopNameZh?.takeIf { it.isNotBlank() }
             ?: return@withContext null
 
-        val matchingStops = ArrayList<BusStop>(32)
-        for (routeStops in stopsIndex.values) {
-            for (i in routeStops.indices) {
-                val s = routeStops[i]
-                if (s.nameZh == resolvedNameZh) {
-                    matchingStops.add(s)
-                }
-            }
-        }
+        val matchingStops = stopsByNameZh[resolvedNameZh].orEmpty()
         if (matchingStops.isEmpty()) return@withContext null
 
         // Pre-fetch shapes for all routes serving this stop name in a single batch HTTP request
@@ -775,22 +835,32 @@ class TaipeiBusRepository(
         val addrs = bundle.addresses
 
         val stopsMap = HashMap<Int, List<BusStop>>(bundle.route_stops.size * 4 / 3 + 1)
+        var totalStopEntries = 0
+        for (routeStopsRec in bundle.route_stops) {
+            totalStopEntries += routeStopsRec.stops.size
+        }
+        val byStopId = HashMap<Int, BusStop>(totalStopEntries * 4 / 3 + 1)
+        val byStopName = HashMap<String, MutableList<BusStop>>(bundle.stop_catalog.size * 4 / 3 + 1)
+
         for (routeStopsRec in bundle.route_stops) {
             val list = ArrayList<BusStop>(routeStopsRec.stops.size)
             for (st in routeStopsRec.stops) {
-                list.add(
-                    BusStop(
-                        id = st.stop_id,
-                        routeId = routeStopsRec.route_id,
-                        nameZh = namesZh.getOrElse(st.name_zh_idx) { "" },
-                        nameEn = namesEn.getOrElse(st.name_en_idx) { "" },
-                        seqNo = st.seq_no,
-                        goBack = st.go_back.toString(),
-                        longitude = CoordPacker.fromE6(st.lon_e6),
-                        latitude = CoordPacker.fromE6(st.lat_e6),
-                        address = addrs.getOrElse(st.address_idx) { "" },
-                    ),
+                val busStop = BusStop(
+                    id = st.stop_id,
+                    routeId = routeStopsRec.route_id,
+                    nameZh = namesZh.getOrElse(st.name_zh_idx) { "" },
+                    nameEn = namesEn.getOrElse(st.name_en_idx) { "" },
+                    seqNo = st.seq_no,
+                    goBack = st.go_back.toString(),
+                    longitude = CoordPacker.fromE6(st.lon_e6),
+                    latitude = CoordPacker.fromE6(st.lat_e6),
+                    address = addrs.getOrElse(st.address_idx) { "" },
                 )
+                list.add(busStop)
+                byStopId.putIfAbsent(busStop.id, busStop)
+                if (busStop.nameZh.isNotEmpty()) {
+                    byStopName.getOrPut(busStop.nameZh) { ArrayList(8) }.add(busStop)
+                }
             }
             stopsMap[routeStopsRec.route_id] = list
         }
@@ -810,11 +880,19 @@ class TaipeiBusRepository(
                 ),
             )
         }
+        // Pre-sort once by popularity so blank-query search tabs avoid O(N log N) sorting
+        catalog.sortWith(
+            compareByDescending<BusStopSearchResult> { it.routeCount }
+                .thenBy { it.stopNameZh.length }
+                .thenBy { it.stopNameZh },
+        )
 
         routesById = byId
         routesByPathAttr = byPath
         uniqueRoutesList = ArrayList(byId.values)
         stopsByRoute = stopsMap
+        stopById = byStopId
+        stopsByNameZh = byStopName
         uniqueStopsList = catalog
     }
 

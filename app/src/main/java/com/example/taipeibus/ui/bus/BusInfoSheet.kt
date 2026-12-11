@@ -27,7 +27,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -225,23 +224,18 @@ fun SelectedBusInfoCard(
                 }
             }
         },
-        expandableSection = { sectionHeight, _ ->
-            if (sectionHeight > 1.dp) {
-                ExpandableRouteStopsListSection(
-                    stops = stops,
-                    stopEtas = stopEtas,
-                    selectedStopId = selectedStopId,
-                    isRouteLoading = isRouteLoading,
-                    stopsListState = stopsListState,
-                    onSelectStop = onSelectStop,
-                    onViewedStopChanged = onViewedStopChanged,
-                    initialScrollStopId = initialScrollStopId,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(sectionHeight)
-                        .clipToBounds(),
-                )
-            }
+        expandableSection = { sectionModifier, _ ->
+            ExpandableRouteStopsListSection(
+                stops = stops,
+                stopEtas = stopEtas,
+                selectedStopId = selectedStopId,
+                isRouteLoading = isRouteLoading,
+                stopsListState = stopsListState,
+                onSelectStop = onSelectStop,
+                onViewedStopChanged = onViewedStopChanged,
+                initialScrollStopId = initialScrollStopId,
+                modifier = sectionModifier,
+            )
         },
     ) {
         Column(

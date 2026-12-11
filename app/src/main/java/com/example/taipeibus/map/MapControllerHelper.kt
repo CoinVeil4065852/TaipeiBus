@@ -97,6 +97,12 @@ object MapControllerHelper {
             .attributionEnabled(false)
             .rotateGesturesEnabled(true)
             .tiltGesturesEnabled(true)
+            // Local offline .mbtiles loads synchronously from disk; skip default prefetchZoomDelta=4
+            // parent-tile prefetching that wastes Worker/zlib CPU during rapid zoom gestures.
+            .setPrefetchZoomDelta(0)
+            // Transit overlay symbols already declare explicit overlap/placement rules; disabling
+            // cross-source collision sweeps eliminates multi-source placement stalls during zoom/pan.
+            .crossSourceCollisions(false)
             .camera(
                 CameraPosition.Builder()
                     .target(
