@@ -84,19 +84,15 @@ object MapStyleLayerManager {
     const val LAYER_SELECTED_BUS_LABEL = "taipei-selected-bus-label-layer"
 
     val HIGHLIGHTED_BUS_CLICK_LAYERS = arrayOf(
+        // Icon layers only: labels are offset from the bus position and caused mis-selections.
         LAYER_SELECTED_BUS_ICON,
-        LAYER_SELECTED_BUS_LABEL,
         LAYER_PINNED_BUSES_ICON,
-        LAYER_PINNED_BUSES_LABEL,
         LAYER_SAMELINE_BUSES_ICON,
-        LAYER_SAMELINE_BUSES_LABEL,
         LAYER_SAMELINE_OPPOSITE_BUSES_ICON,
-        LAYER_SAMELINE_OPPOSITE_BUSES_LABEL,
     )
 
     val OTHER_BUS_CLICK_LAYERS = arrayOf(
         LAYER_OTHER_BUSES_ICON,
-        LAYER_OTHER_BUSES_LABEL,
     )
 
     val ROUTE_LINE_CLICK_LAYERS = arrayOf(

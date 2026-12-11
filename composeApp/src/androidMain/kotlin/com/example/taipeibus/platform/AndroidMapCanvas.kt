@@ -478,10 +478,7 @@ actual fun PlatformMapCanvas(
                             hitBox,
                             *MapStyleLayerManager.HIGHLIGHTED_BUS_CLICK_LAYERS,
                         )
-                        val bestHighlightedBusId = highlightedBusFeatures
-                            .maxByOrNull {
-                                it.getNumberProperty(GeoJsonSerializer.PROP_TIER)?.toInt() ?: 0
-                            }
+                        val bestHighlightedBusId = nearestFeature(map, screenPoint, highlightedBusFeatures)
                             ?.getStringProperty(GeoJsonSerializer.PROP_BUS_ID)
                         if (!bestHighlightedBusId.isNullOrBlank()) {
                             currentOnSelectBusFromMap(bestHighlightedBusId)
@@ -494,7 +491,7 @@ actual fun PlatformMapCanvas(
                             MapStyleLayerManager.LAYER_ROUTE_STOP_SELECTED,
                             MapStyleLayerManager.LAYER_ROUTE_STOPS,
                         )
-                        val topStopFeature = stopFeatures.firstOrNull()
+                        val topStopFeature = nearestFeature(map, screenPoint, stopFeatures)
                         val clickedStopId = topStopFeature
                             ?.getNumberProperty(GeoJsonSerializer.PROP_STOP_ID)?.toInt()
                         val clickedClusterCode = topStopFeature
@@ -595,7 +592,7 @@ actual fun PlatformMapCanvas(
                                 hitBox,
                                 *MapStyleLayerManager.OTHER_BUS_CLICK_LAYERS,
                             )
-                            val clickedOtherBusId = otherBusFeatures.firstOrNull()
+                            val clickedOtherBusId = nearestFeature(map, screenPoint, otherBusFeatures)
                                 ?.getStringProperty(GeoJsonSerializer.PROP_BUS_ID)
                             if (!clickedOtherBusId.isNullOrBlank()) {
                                 currentOnSelectBusFromMap(clickedOtherBusId)
@@ -609,7 +606,7 @@ actual fun PlatformMapCanvas(
                             MapStyleLayerManager.LAYER_YOUBIKE_SELECTED,
                             MapStyleLayerManager.LAYER_YOUBIKE_STATIONS,
                         )
-                        val clickedYouBikeNo = youBikeFeatures.firstOrNull()
+                        val clickedYouBikeNo = nearestFeature(map, screenPoint, youBikeFeatures)
                             ?.getStringProperty(GeoJsonSerializer.PROP_YB_NO)
                         if (!clickedYouBikeNo.isNullOrBlank()) {
                             currentOnSelectYouBike(clickedYouBikeNo)
@@ -622,4 +619,29 @@ actual fun PlatformMapCanvas(
             }
         },
     )
+}
+
+/**
+ * Returns the point feature whose anchor is closest (in screen px) to [tap]. Ties within 0.5px
+ * go to the higher `tier`. MapLibre Native does not guarantee result order across layers, so
+ * we never rely on `firstOrNull()` of a query.
+ */
+private fun nearestFeature(
+    map: MapLibreMap,
+    tap: PointF,
+    features: List<org.maplibre.geojson.Feature>,
+): org.maplibre.geojson.Feature? {
+    var best: org.maplibre.geojson.Feature? = null
+    var bestDist = Float.MAX_VALUE
+    var bestTier = Int.MIN_VALUE
+    for (f in features) {
+        val point = f.geometry() as? org.maplibre.geojson.Point ?: continue
+        val p = map.projection.toScreenLocation(LatLng(point.latitude(), point.longitude()))
+        val d = kotlin.math.hypot(p.x - tap.x, p.y - tap.y)
+        val tier = f.getNumberProperty(GeoJsonSerializer.PROP_TIER)?.toInt() ?: 0
+        if (d < bestDist - 0.5f || (kotlin.math.abs(d - bestDist) <= 0.5f && tier > bestTier)) {
+            best = f; bestDist = d; bestTier = tier
+        }
+    }
+    return best ?: features.firstOrNull()
 }

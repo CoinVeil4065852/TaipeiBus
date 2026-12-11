@@ -76,19 +76,15 @@ const LAYER_USER_LOCATION_HALO = "taipei-user-location-halo-layer";
 const LAYER_USER_LOCATION_DOT = "taipei-user-location-dot-layer";
 
 const HIGHLIGHTED_BUS_CLICK_LAYERS = [
+    // Icon layers only: labels are offset from the bus position and caused mis-selections.
     LAYER_SELECTED_BUS_ICON,
-    LAYER_SELECTED_BUS_LABEL,
     LAYER_PINNED_BUSES_ICON,
-    LAYER_PINNED_BUSES_LABEL,
     LAYER_SAMELINE_BUSES_ICON,
-    LAYER_SAMELINE_BUSES_LABEL,
     LAYER_SAMELINE_OPPOSITE_BUSES_ICON,
-    LAYER_SAMELINE_OPPOSITE_BUSES_LABEL,
 ];
 
 const OTHER_BUS_CLICK_LAYERS = [
     LAYER_OTHER_BUSES_ICON,
-    LAYER_OTHER_BUSES_LABEL,
 ];
 
 const ALL_TRANSIT_SOURCE_IDS = [
@@ -2052,6 +2048,31 @@ function buildUserLocationFeatureCollection(loc) {
     };
 }
 
+// Screen-space distance (px) from the tap to a point feature's anchor; Infinity if unknown.
+function screenDistanceToFeature(map, pt, feature) {
+    const c = feature?.geometry?.type === "Point" ? feature.geometry.coordinates : null;
+    if (!c) return Infinity;
+    const p = map.project([c[0], c[1]]);
+    return Math.hypot(p.x - pt.x, p.y - pt.y);
+}
+
+// Picks the feature whose anchor is closest to the tap (ties: higher tier first).
+function pickNearestFeature(map, pt, features) {
+    let best = null;
+    let bestDist = Infinity;
+    let bestTier = -Infinity;
+    for (const f of features) {
+        const d = screenDistanceToFeature(map, pt, f);
+        const tier = Number(f?.properties?.tier || 0);
+        if (d < bestDist - 0.5 || (Math.abs(d - bestDist) <= 0.5 && tier > bestTier)) {
+            best = f;
+            bestDist = d;
+            bestTier = tier;
+        }
+    }
+    return best;
+}
+
 function queryRenderedInExistingLayers(map, bbox, layerIds) {
     const existing = layerIds.filter((id) => Boolean(map.getLayer(id)));
     if (existing.length === 0) return [];
@@ -2203,15 +2224,7 @@ export function createMapInstance(
             HIGHLIGHTED_BUS_CLICK_LAYERS,
         );
         if (highlightedBuses.length > 0) {
-            let best = highlightedBuses[0];
-            let bestTier = Number(best?.properties?.tier || 0);
-            for (const f of highlightedBuses) {
-                const t = Number(f?.properties?.tier || 0);
-                if (t > bestTier) {
-                    best = f;
-                    bestTier = t;
-                }
-            }
+            const best = pickNearestFeature(map, pt, highlightedBuses);
             const busId = best?.properties?.busId;
             if (busId) {
                 callbacks.onSelectBus(String(busId));
@@ -2225,7 +2238,7 @@ export function createMapInstance(
             LAYER_ROUTE_STOPS,
         ]);
         if (stopFeatures.length > 0) {
-            const top = stopFeatures[0];
+            const top = pickNearestFeature(map, pt, stopFeatures) || stopFeatures[0];
             const stopId = Number(top?.properties?.stopId);
             if (Number.isFinite(stopId) && stopId > 0) {
                 const clusterCode = top?.properties?.clusterCode
@@ -2296,7 +2309,7 @@ export function createMapInstance(
         // 4. Other buses
         if (state.isBusEnabled) {
             const otherBuses = queryRenderedInExistingLayers(map, hitBox, OTHER_BUS_CLICK_LAYERS);
-            const otherBusId = otherBuses[0]?.properties?.busId;
+            const otherBusId = pickNearestFeature(map, pt, otherBuses)?.properties?.busId;
             if (otherBusId) {
                 callbacks.onSelectBus(String(otherBusId));
                 return;
@@ -2308,7 +2321,7 @@ export function createMapInstance(
             LAYER_YOUBIKE_SELECTED,
             LAYER_YOUBIKE_STATIONS,
         ]);
-        const stationNo = ybFeatures[0]?.properties?.stationNo;
+        const stationNo = (pickNearestFeature(map, pt, ybFeatures) || ybFeatures[0])?.properties?.stationNo;
         if (stationNo) {
             callbacks.onSelectYouBike(String(stationNo));
         }
