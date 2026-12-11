@@ -11,14 +11,12 @@
     <link rel="apple-touch-icon" href="icons/icon-192.png" />
     <title>TaipeiBus — 大台北公車・捷運・YouBike 即時地圖</title>
     <script>
-        window.taipeiBusServiceWorkerReady = "serviceWorker" in navigator
-            ? navigator.serviceWorker.register("service-worker.js")
-                .then(() => navigator.serviceWorker.ready)
+        if ("serviceWorker" in navigator) {
+            navigator.serviceWorker.register("service-worker.js")
                 .catch((error) => {
                     console.error("TaipeiBus service worker registration failed:", error);
-                    return null;
-                })
-            : Promise.resolve(null);
+                });
+        }
     </script>
     <style>
         html, body {
@@ -118,12 +116,6 @@
         <div class="tb-loading-title">TaipeiBus</div>
         <div class="tb-loading-sub">Loading transit map…</div>
     </div>
-    <script>
-        window.taipeiBusServiceWorkerReady.then(() => {
-            const appScript = document.createElement("script");
-            appScript.src = "taipeiBusWeb.js";
-            document.body.appendChild(appScript);
-        });
-    </script>
+    <script src="taipeiBusWeb.js"></script>
 </body>
 </html>
