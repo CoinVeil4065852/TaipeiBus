@@ -27,10 +27,11 @@ DATA & MAP ATTRIBUTIONS
    (app/src/main/assets/sprites/liberty.*) are derived from OSM Liberty
    (BSD-3-Clause / CC-BY 4.0) and Maki icons by Mapbox (CC0 1.0).
 
-4. Taipei City Open Data
+4. Taipei City & New Taipei City Open Data
    Real-time bus routes, stops, vehicle positions, and estimated arrival times
-   are provided by the Department of Transportation, Taipei City Government
-   under the Taiwan Open Government Data License, version 1.0.
+   are provided by the Department of Transportation, Taipei City Government and
+   the Transportation Department, New Taipei City Government under the Taiwan
+   Open Government Data License, version 1.0.
    https://data.gov.tw/license
 
 5. Non-Affiliation & Trademarks

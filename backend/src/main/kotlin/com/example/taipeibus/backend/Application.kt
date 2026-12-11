@@ -9,6 +9,8 @@ import com.example.taipeibus.backend.state.PollerConfig
 import com.example.taipeibus.backend.state.StaticDataStore
 import com.example.taipeibus.backend.upstream.BusUpstreamClient
 import com.example.taipeibus.backend.upstream.BusUpstreamSource
+import com.example.taipeibus.backend.upstream.CompositeBusUpstreamSource
+import com.example.taipeibus.backend.upstream.NamedBusSource
 import com.example.taipeibus.backend.upstream.YouBikeUpstreamClient
 import com.example.taipeibus.backend.upstream.YouBikeUpstreamSource
 import io.ktor.http.HttpStatusCode
@@ -34,6 +36,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import org.slf4j.LoggerFactory
 import java.util.concurrent.TimeUnit
@@ -54,6 +57,10 @@ data class BackendConfig(
     val staticTtlMs: Long = System.getenv("STATIC_TTL_MS")?.toLongOrNull() ?: StaticDataStore.DEFAULT_TTL_MS,
     val apiKey: String? = System.getenv("API_KEY")?.takeIf { it.isNotBlank() },
     val rateLimitPerMinute: Int = System.getenv("RATE_LIMIT_PER_MIN")?.toIntOrNull() ?: 240,
+    val taipeiBusBaseUrl: String = System.getenv("TAIPEI_BUS_BASE_URL")?.takeIf { it.isNotBlank() }
+        ?: BusUpstreamClient.TAIPEI_BASE_URL,
+    val newTaipeiBusBaseUrl: String = System.getenv("NEW_TAIPEI_BUS_BASE_URL")?.takeIf { it.isNotBlank() }
+        ?: BusUpstreamClient.NEW_TAIPEI_BASE_URL,
 )
 
 fun main() {
@@ -69,9 +76,17 @@ fun main() {
     )
 
     val httpClient = OkHttpClient.Builder()
+        .dispatcher(Dispatcher().apply { maxRequestsPerHost = 12 })
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .build()
+
+    val busUpstream = CompositeBusUpstreamSource(
+        sources = listOf(
+            NamedBusSource("taipei", BusUpstreamClient(httpClient, config.taipeiBusBaseUrl)),
+            NamedBusSource("newtaipei", BusUpstreamClient(httpClient, config.newTaipeiBusBaseUrl)),
+        ),
+    )
 
     val server = embeddedServer(
         factory = CIO,
@@ -79,7 +94,7 @@ fun main() {
         host = config.host,
     ) {
         taipeiBusBackendModule(
-            busUpstream = BusUpstreamClient(httpClient),
+            busUpstream = busUpstream,
             youBikeUpstream = YouBikeUpstreamClient(httpClient),
             config = config,
         )

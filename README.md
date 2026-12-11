@@ -1,6 +1,6 @@
 # TaipeiBus
 
-An open-source Android transit map and companion Kotlin/Ktor streaming backend for Greater Taipei — displaying real-time Taipei City buses, stop ETAs, Greater Taipei Metro lines/exits, and Taipei/New Taipei YouBike 2.0 / 2.0E stations on an offline-capable 3D OpenStreetMap vector map.
+An open-source Android transit map and companion Kotlin/Ktor streaming backend for Greater Taipei — displaying real-time Taipei & New Taipei City buses, stop ETAs, Greater Taipei Metro lines/exits, and Taipei/New Taipei YouBike 2.0 / 2.0E stations on an offline-capable 3D OpenStreetMap vector map.
 
 > **Disclaimer:** TaipeiBus is an independent, unofficial open-source project. It is **not** affiliated with, endorsed by, or officially connected to the Taipei City Government, New Taipei City Government, Taipei Rapid Transit Corporation (臺北捷運), or YouBike Co., Ltd. Real-time transit information is provided "as is" for informational reference only.
 
@@ -57,6 +57,7 @@ See [`backend/docker-compose.yml`](backend/docker-compose.yml) and [`backend/Cad
 
 - **Base Map & Metro Geometry:** © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors ([ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)), vector tiles & fonts via [OpenFreeMap](https://openfreemap.org/) and [OpenMapTiles](https://openmaptiles.org/), styled after [OSM Liberty](https://github.com/maputnik/osm-liberty) & [Maki](https://github.com/mapbox/maki).
 - **Taipei City Real-Time Bus Data:** Provided by the Department of Transportation, Taipei City Government (臺北市政府交通局) under the [Taiwan Open Government Data License, version 1.0](https://data.gov.tw/license) (政府資料開放授權條款-第1版).
+- **New Taipei City Real-Time Bus Data:** Provided by the Transportation Department, New Taipei City Government (新北市政府交通局) via Taipei City Open Data under the [Taiwan Open Government Data License, version 1.0](https://data.gov.tw/license) (政府資料開放授權條款-第1版).
 - **YouBike 2.0 / 2.0E Station Availability:** Displayed for Taipei City and New Taipei City stations. "YouBike" is a registered trademark of YouBike Co., Ltd.
 
 Full third-party software and data license details are documented in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) and [`NOTICE`](NOTICE), and are also accessible inside the Android app via the map attribution badge and **Settings → About, Data Sources & Licenses**.

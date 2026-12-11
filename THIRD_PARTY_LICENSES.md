@@ -27,6 +27,11 @@ Bundled geographic datasets, map styles, icons, live transit feeds, and third-pa
 - **Endpoints:** `tcgbusfs.blob.core.windows.net/blobbus/` (`GetRoute.gz`, `GetStop.gz`, `GetBusShape.gz`, `GetBusData.gz`, `GetEstimateTime.gz`)
 - **License:** Taiwan Open Government Data License, version 1.0 (政府資料開放授權條款-第1版) — [data.gov.tw/license](https://data.gov.tw/license)
 
+### New Taipei City Real-Time Bus Open Data
+- **Provider:** Transportation Department, New Taipei City Government (新北市政府交通局 / 透過臺北市政府資料大平臺提供)
+- **Endpoints:** `tcgbusfs.blob.core.windows.net/ntpcbus/` (`GetRoute.gz`, `GetStop.gz`, `GetBusShape.gz`, `GetBusData.gz`, `GetEstimateTime.gz`)
+- **License:** Taiwan Open Government Data License, version 1.0 (政府資料開放授權條款-第1版) — [data.gov.tw/license](https://data.gov.tw/license)
+
 ### YouBike 2.0 / 2.0E Station Availability
 - **Scope:** Taipei City (`area_code = "00"`) and New Taipei City (`area_code = "05"`) public bicycle stations.
 - **Notice:** "YouBike" is a registered trademark of YouBike Co., Ltd. (微笑單車股份有限公司). TaipeiBus displays station availability for informational convenience only and is not affiliated with or endorsed by YouBike Co., Ltd., Taipei City Government, or New Taipei City Government.

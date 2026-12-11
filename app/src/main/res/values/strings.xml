@@ -82,7 +82,7 @@
     <string name="cd_unpin_bus_id">取消釘選 %1$s</string>
     <string name="cd_unpin_line_name">取消釘選路線 %1$s</string>
     <string name="cd_clear_all_pinned">清除全部釘選</string>
-    <string name="loading_initial_bus_and_map">正在載入臺北市即時公車與離線地圖…</string>
+    <string name="loading_initial_bus_and_map">正在載入雙北即時公車與離線地圖…</string>
 
     <!-- Bus Info Sheet & Route Stops Sheet -->
     <string name="same_line_bus_count">同線 %1$d 輛</string>
@@ -157,7 +157,7 @@
     <string name="settings_title">設定</string>
     <string name="settings_theme_title">外觀與深色模式</string>
     <string name="settings_theme_subtitle">同步切換應用程式介面與 3D 向量地圖的淺色／深色主題。</string>
-    <string name="settings_bus_title">臺北市即時公車動態</string>
+    <string name="settings_bus_title">雙北即時公車動態</string>
     <string name="settings_bus_subtitle">於地圖顯示所有營運中公車位置、行駛方向與路線站牌（亦可從地圖右上角快速切換）。</string>
     <string name="settings_metro_title">雙北捷運路線、站體與出口</string>
     <string name="settings_metro_subtitle">於所有縮放層級直接顯示捷運各線代表色路線，放大時顯示站點、站體輪廓與連通道及各編號出口（亦可從地圖右上角快速切換）。</string>
@@ -202,7 +202,7 @@
     <!-- Map Attribution, Data Sources & Open-Source Licenses -->
     <string name="map_attribution_badge">© OpenStreetMap · OpenFreeMap · ⓘ</string>
     <string name="settings_about_title">關於、資料來源與授權條款</string>
-    <string name="settings_about_subtitle">本應用程式為獨立開源專案（Apache 2.0），非官方應用程式，與臺北市政府、臺北捷運公司及微笑單車公司無涉。</string>
+    <string name="settings_about_subtitle">本應用程式為獨立開源專案（Apache 2.0），非官方應用程式，與臺北市政府、新北市政府、臺北捷運公司及微笑單車公司無涉。</string>
     <string name="settings_about_version_format">版本：%1$s</string>
     <string name="settings_about_open_attributions">檢視地圖版權、資料來源與開源授權</string>
     <string name="attribution_dialog_title">資料來源、版權與開源授權</string>
@@ -215,6 +215,8 @@
     <string name="attribution_section_transit_data">即時交通資料與商標聲明</string>
     <string name="attribution_taipei_bus_title">臺北市即時公車動態（臺北市政府交通局）</string>
     <string name="attribution_taipei_bus_desc">公車路線、站牌、即時車輛位置與預估到站時間資料來源為臺北市政府交通局（臺北市政府資料大平臺），依「政府資料開放授權條款－第 1 版」授權使用。</string>
+    <string name="attribution_new_taipei_bus_title">新北市即時公車動態（新北市政府交通局）</string>
+    <string name="attribution_new_taipei_bus_desc">新北市公車路線、站牌、即時車輛位置與預估到站時間資料來源為新北市政府交通局（透過臺北市政府資料大平臺提供），依「政府資料開放授權條款－第 1 版」授權使用。</string>
     <string name="attribution_youbike_title">雙北 YouBike 2.0 / 2.0E 站點資訊</string>
     <string name="attribution_youbike_desc">顯示臺北市與新北市公共自行車站點可借車輛與空位參考資訊。「YouBike」為微笑單車股份有限公司之註冊商標。</string>
     <string name="attribution_metro_title">大台北捷運系統（臺北捷運／新北捷運／桃園機場捷運）</string>

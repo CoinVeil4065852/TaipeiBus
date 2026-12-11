@@ -35,7 +35,7 @@ class LiveStreamSession {
     private val sentYouBike = HashMap<String, YouBikeRecord>(256)
     private val sentYouBikeAvailability = HashMap<String, YouBikeAvailabilityRecord>(256)
     private val sentEstimates = HashMap<Int, EstimateRecord>(64)
-    private val sentRouteCounts = HashMap<Int, RouteActiveCount>(512)
+    private val sentRouteCounts = HashMap<Int, RouteActiveCount>(1024)
 
     fun currentFilter(): SubscribeFilter? = currentFilter
 

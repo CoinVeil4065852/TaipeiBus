@@ -312,10 +312,10 @@ class DemandDrivenPoller(
                     try {
                         val catalog = staticStore.getRouteCatalog()
                         val batch = busUpstream.fetchLiveBuses(catalog)
-                        lastBusCheckEpochMs.set(clock())
                         if (batch != null) {
                             liveStore.updateBuses(batch.updateTime, batch.buses)
                         }
+                        lastBusCheckEpochMs.set(clock())
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (e: Exception) {
@@ -345,10 +345,10 @@ class DemandDrivenPoller(
                 scope.async<Unit> {
                     try {
                         val estimates = busUpstream.fetchEstimates()
-                        lastEtaCheckEpochMs.set(clock())
                         if (estimates != null) {
                             liveStore.updateEstimates(estimates)
                         }
+                        lastEtaCheckEpochMs.set(clock())
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (e: Exception) {
@@ -378,10 +378,10 @@ class DemandDrivenPoller(
                 scope.async<Unit> {
                     try {
                         val stations = youBikeUpstream.fetchStations()
-                        lastYouBikeCheckEpochMs.set(clock())
                         if (stations != null) {
                             liveStore.updateYouBike(stations)
                         }
+                        lastYouBikeCheckEpochMs.set(clock())
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (e: Exception) {

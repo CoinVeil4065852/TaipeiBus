@@ -15,6 +15,7 @@ import com.example.taipeibus.data.StopEtaInfo
 import com.example.taipeibus.data.StopLocationCluster
 import com.example.taipeibus.data.StopRouteEntry
 import com.example.taipeibus.data.TaggedRoutePolyline
+import com.example.taipeibus.data.TaipeiBusLocalCacheDb
 import com.example.taipeibus.data.ViewportFilterHelper
 import com.example.taipeibus.data.YouBikeColorTier
 import com.example.taipeibus.data.YouBikeStation
@@ -27,11 +28,16 @@ import com.example.taipeibus.map.GeoJsonSerializer
 import com.example.taipeibus.map.GeoMathUtils
 import com.example.taipeibus.map.RenderedBusPose
 import com.example.taipeibus.proto.v1.BusRecord
+import com.example.taipeibus.proto.v1.CompactStopRecord
 import com.example.taipeibus.proto.v1.EstimateRecord
 import com.example.taipeibus.proto.v1.LiveDelta
 import com.example.taipeibus.proto.v1.LiveSnapshot
 import com.example.taipeibus.proto.v1.RouteActiveCount
+import com.example.taipeibus.proto.v1.RouteMetaRecord
+import com.example.taipeibus.proto.v1.RouteStopsRecord
 import com.example.taipeibus.proto.v1.ServerMessage
+import com.example.taipeibus.proto.v1.StaticBundle
+import com.example.taipeibus.proto.v1.StopCatalogRecord
 import com.example.taipeibus.proto.v1.YouBikeAvailabilityRecord
 import com.example.taipeibus.proto.v1.YouBikeRecord
 import com.example.taipeibus.shared.CoordPacker
@@ -1712,5 +1718,193 @@ class ExampleUnitTest {
         assertEquals("0", fInactive.getStringProperty(GeoJsonSerializer.PROP_YB_ELC))
         assertEquals(0, fInactive.getNumberProperty(GeoJsonSerializer.PROP_YB_HAS_ELC).toInt())
         assertEquals(0, fInactive.getNumberProperty(GeoJsonSerializer.PROP_YB_SELECTED).toInt())
+    }
+
+    @Test
+    fun localCacheBlobCompression_roundTripsLargeStaticBundleAndPreservesRawProtobuf() {
+        val stopNamesZh = (0 until 6200).map { "雙北測試站牌_$it" }
+        val stopNamesEn = (0 until 6200).map { "Greater Taipei Bus Stop $it" }
+        val addresses = (0 until 6200).map { "新北市板橋區文化路一段${it}號" }
+        val routes = (1..1060).map { idx ->
+            RouteMetaRecord(
+                id = 10_000 + idx,
+                path_attribute_id = 100_000 + idx,
+                name_zh = "F$idx",
+                name_en = "F$idx",
+                path_attribute_name = "F$idx",
+                departure_zh = "起站$idx",
+                destination_zh = "迄站$idx",
+                provider_name = "新北客運",
+            )
+        }
+        val routeStops = (1..1060).map { rIdx ->
+            RouteStopsRecord(
+                route_id = 10_000 + rIdx,
+                stops = (0 until 60).map { sIdx ->
+                    val nameIdx = (rIdx * 37 + sIdx) % stopNamesZh.size
+                    CompactStopRecord(
+                        stop_id = rIdx * 100 + sIdx,
+                        seq_no = sIdx,
+                        go_back = sIdx / 30,
+                        name_zh_idx = nameIdx,
+                        name_en_idx = nameIdx,
+                        address_idx = nameIdx,
+                        lat_e6 = 25_010_000 + (sIdx * 111) + (rIdx % 50),
+                        lon_e6 = 121_460_000 + (sIdx * 173) + (rIdx % 70),
+                    )
+                },
+            )
+        }
+        val stopCatalog = (1 until 6200).map { idx ->
+            StopCatalogRecord(
+                name_zh_idx = idx,
+                name_en_idx = idx,
+                address_idx = idx,
+                representative_stop_id = idx,
+                lat_e6 = 25_010_000 + idx,
+                lon_e6 = 121_460_000 + idx,
+                route_count = 3,
+                sample_route_names = listOf("307", "F623", "橘5"),
+            )
+        }
+        val largeBundle = StaticBundle(
+            generated_at_ms = 1_760_000_000_000L,
+            routes = routes,
+            stop_names_zh = stopNamesZh,
+            stop_names_en = stopNamesEn,
+            addresses = addresses,
+            route_stops = routeStops,
+            stop_catalog = stopCatalog,
+        )
+
+        val rawBytes = StaticBundle.ADAPTER.encode(largeBundle)
+        assertTrue("Expected StaticBundle > 2 MB, was ${rawBytes.size}", rawBytes.size > 2_000_000)
+        assertFalse(TaipeiBusLocalCacheDb.isGzipped(rawBytes))
+
+        val compressed = TaipeiBusLocalCacheDb.compressBlobIfBeneficial(rawBytes)
+        assertTrue(TaipeiBusLocalCacheDb.isGzipped(compressed))
+        assertTrue(
+            "Expected GZIP blob < 1.5 MB and < half of raw size (${rawBytes.size}), was ${compressed.size}",
+            compressed.size < 1_500_000 && compressed.size * 2 < rawBytes.size,
+        )
+
+        val roundTripped = TaipeiBusLocalCacheDb.decompressBlobIfGzipped(compressed)
+        assertTrue(roundTripped.contentEquals(rawBytes))
+        assertEquals(largeBundle, StaticBundle.ADAPTER.decode(roundTripped))
+
+        // Backward compatibility with legacy uncompressed Protobuf blobs
+        assertTrue(TaipeiBusLocalCacheDb.decompressBlobIfGzipped(rawBytes).contentEquals(rawBytes))
+    }
+
+    @Test
+    fun busSearchEngine_searchesNewTaipeiRoutesAndSharedStops() {
+        val routes = listOf(
+            BusRouteMeta(
+                id = 101,
+                pathAttributeId = 1010,
+                nameZh = "307",
+                nameEn = "307",
+                pathAttributeName = "307",
+                departureZh = "撫遠街",
+                destinationZh = "板橋前站",
+                providerName = "臺北客運",
+            ),
+            BusRouteMeta(
+                id = 16906,
+                pathAttributeId = 158033,
+                nameZh = "F623",
+                nameEn = "F623",
+                pathAttributeName = "F623",
+                departureZh = "三鶯國民運動中心",
+                destinationZh = "福慶宮",
+                providerName = "三峽區公所",
+            ),
+            BusRouteMeta(
+                id = 16408,
+                pathAttributeId = 156001,
+                nameZh = "橘5",
+                nameEn = "O5",
+                pathAttributeName = "橘5",
+                departureZh = "板橋",
+                destinationZh = "捷運景安站",
+                providerName = "臺北客運",
+            ),
+        )
+        val stops = listOf(
+            BusStopSearchResult(
+                stopNameZh = "板橋公車站",
+                stopNameEn = "Banqiao Bus Station",
+                representativeStopId = 213893,
+                latitude = 25.0145,
+                longitude = 121.4637,
+                address = "新北市板橋區縣民大道二段",
+                routeCount = 12,
+                sampleRouteNames = listOf("307", "橘5"),
+            ),
+        )
+        val liveBuses = listOf(
+            BusInfo(
+                busId = "058-U7",
+                routeId = "16906",
+                mainRouteId = 16906,
+                pathAttributeId = 158033,
+                routeName = "F623",
+                subRouteName = "F623",
+                departureZh = "三鶯國民運動中心",
+                destinationZh = "福慶宮",
+                providerName = "三峽區公所",
+                goBack = "1",
+                longitude = 121.5042,
+                latitude = 25.0048,
+                speed = 24,
+                azimuth = 54f,
+                carType = "1",
+                dutyStatus = "1",
+                busStatus = "0",
+                dataTime = "2026-12-11 11:30:33",
+            ),
+        )
+
+        val f623Hit = BusSearchEngine.search(
+            query = "f623",
+            tab = SearchFilterTab.ALL,
+            liveBuses = liveBuses,
+            allRoutes = routes,
+            allStops = stops,
+            pinnedBusIds = emptySet(),
+        )
+        assertEquals(listOf("F623"), f623Hit.lines.map { it.routeName })
+        assertEquals(1, f623Hit.lines.single().activeBusCount)
+
+        val endpointHit = BusSearchEngine.search(
+            query = "三鶯",
+            tab = SearchFilterTab.ROUTES,
+            liveBuses = liveBuses,
+            allRoutes = routes,
+            allStops = stops,
+            pinnedBusIds = emptySet(),
+        )
+        assertEquals(listOf("F623"), endpointHit.lines.map { it.routeName })
+
+        val orange5Hit = BusSearchEngine.search(
+            query = "橘5",
+            tab = SearchFilterTab.ROUTES,
+            liveBuses = liveBuses,
+            allRoutes = routes,
+            allStops = stops,
+            pinnedBusIds = emptySet(),
+        )
+        assertEquals(listOf("橘5"), orange5Hit.lines.map { it.routeName })
+
+        val banqiaoHit = BusSearchEngine.search(
+            query = "板橋",
+            tab = SearchFilterTab.ALL,
+            liveBuses = liveBuses,
+            allRoutes = routes,
+            allStops = stops,
+            pinnedBusIds = emptySet(),
+        )
+        assertEquals(listOf("板橋公車站"), banqiaoHit.stops.map { it.stopNameZh })
+        assertTrue(banqiaoHit.lines.any { it.routeName == "橘5" })
     }
 }

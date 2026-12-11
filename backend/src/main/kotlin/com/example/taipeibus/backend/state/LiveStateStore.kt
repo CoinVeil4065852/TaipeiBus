@@ -162,7 +162,7 @@ class LiveStateStore(
         buses: Map<String, BusRecord>,
     ): Map<Int, RouteActiveCount> {
         if (buses.isEmpty()) return emptyMap()
-        val acc = HashMap<Int, MutableRouteCount>(512)
+        val acc = HashMap<Int, MutableRouteCount>(1024)
         for (bus in buses.values) {
             val routeId = bus.main_route_id
             if (routeId <= 0) continue

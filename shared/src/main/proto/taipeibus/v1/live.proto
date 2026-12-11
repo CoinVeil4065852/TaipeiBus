@@ -101,7 +101,7 @@ message YouBikeAvailabilityRecord {
 message EstimateRecord {
   int32 stop_id = 1;
   int32 route_id = 2;
-  // Negative values carry Taipei Bus status codes (-1 not departed, -2 no stop, -3 last bus passed, -4 no service).
+  // Negative values carry Taipei / New Taipei Bus status codes (-1 not departed, -2 no stop, -3 last bus passed, -4 no service).
   sint32 estimate_seconds = 3;
   uint32 go_back = 4;
 }

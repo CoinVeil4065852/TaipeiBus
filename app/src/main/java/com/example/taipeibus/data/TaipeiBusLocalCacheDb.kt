@@ -9,6 +9,10 @@ import android.database.sqlite.SQLiteStatement
 import com.example.taipeibus.proto.v1.YouBikeStaticCatalog
 import com.example.taipeibus.shared.CoordPacker
 import com.example.taipeibus.shared.TaipeiTimeUtils
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 
 data class CachedBlobRecord(
     val bytes: ByteArray,
@@ -26,11 +30,11 @@ data class CachedLiveMetadata(
  * (WAL mode for fast concurrent reads/writes with zero extra dependencies).
  *
  * Persists:
- * - `kv_blobs`: Protobuf `StaticBundle`, `YouBikeStaticCatalog`, and their ETags.
+ * - `kv_blobs`: GZIP-compressed Protobuf `StaticBundle`, `YouBikeStaticCatalog`, and their ETags.
  * - `route_shapes`: On-demand `RouteShapeResponse` Protobuf blobs + ETags.
  * - `youbike_stations`: Full ~2,800-station Taipei + New Taipei catalog + last-known availability
  *   counts, indexed by `(lat_e6, lon_e6)` for zero-latency panning and offline browsing.
- * - `cached_buses`: Up to 1,500 recently-seen live buses for instant cold-start and offline fallback.
+ * - `cached_buses`: Up to 3,000 recently-seen live buses for instant cold-start and offline fallback.
  * - `route_active_counts`: Citywide per-route Go/Back active bus counts.
  */
 class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
@@ -42,6 +46,8 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
     init {
         setWriteAheadLoggingEnabled(true)
     }
+
+    private val blobLock = Any()
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -143,28 +149,69 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
 
     // ---- KV Blobs (StaticBundle, YouBikeStaticCatalog) ----
 
-    fun getBlob(key: String): CachedBlobRecord? {
-        return readableDatabase.rawQuery(
-            "SELECT payload, etag, updated_at_ms FROM kv_blobs WHERE entry_key = ?",
+    fun getBlob(key: String): CachedBlobRecord? = synchronized(blobLock) {
+        val db = readableDatabase
+        var payloadLen = 0
+        var etag = ""
+        var updatedAtMs = 0L
+        db.rawQuery(
+            "SELECT length(payload), etag, updated_at_ms FROM kv_blobs WHERE entry_key = ?",
             arrayOf(key),
         ).use { cursor ->
-            if (!cursor.moveToFirst()) return@use null
-            CachedBlobRecord(
-                bytes = cursor.getBlob(0),
-                etag = cursor.getString(1),
-                updatedAtMs = cursor.getLong(2),
-            )
+            if (!cursor.moveToFirst()) return@synchronized null
+            payloadLen = cursor.getInt(0)
+            etag = cursor.getString(1)
+            updatedAtMs = cursor.getLong(2)
         }
+
+        val rawBytes = if (payloadLen <= 0) {
+            ByteArray(0)
+        } else if (payloadLen <= BLOB_DIRECT_READ_THRESHOLD) {
+            db.rawQuery(
+                "SELECT payload FROM kv_blobs WHERE entry_key = ?",
+                arrayOf(key),
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) return@synchronized null
+                cursor.getBlob(0)
+            }
+        } else {
+            val assembled = ByteArray(payloadLen)
+            var offset = 0
+            while (offset < payloadLen) {
+                val chunkLen = minOf(BLOB_CHUNK_SIZE, payloadLen - offset)
+                val chunk = db.rawQuery(
+                    "SELECT substr(payload, ${offset + 1}, $chunkLen) FROM kv_blobs WHERE entry_key = ?",
+                    arrayOf(key),
+                ).use { cursor ->
+                    if (!cursor.moveToFirst()) null else cursor.getBlob(0)
+                }
+                if (chunk == null || chunk.isEmpty()) return@synchronized null
+                val copyLen = minOf(chunk.size, payloadLen - offset)
+                System.arraycopy(chunk, 0, assembled, offset, copyLen)
+                offset += copyLen
+            }
+            assembled
+        }
+
+        val decodedBytes = runCatching { decompressBlobIfGzipped(rawBytes) }.getOrNull() ?: return@synchronized null
+        return@synchronized CachedBlobRecord(
+            bytes = decodedBytes,
+            etag = etag,
+            updatedAtMs = updatedAtMs,
+        )
     }
 
     fun putBlob(key: String, bytes: ByteArray, etag: String, updatedAtMs: Long) {
-        val cv = ContentValues(4).apply {
-            put("entry_key", key)
-            put("payload", bytes)
-            put("etag", etag)
-            put("updated_at_ms", updatedAtMs)
+        synchronized(blobLock) {
+            val storedBytes = compressBlobIfBeneficial(bytes)
+            val cv = ContentValues(4).apply {
+                put("entry_key", key)
+                put("payload", storedBytes)
+                put("etag", etag)
+                put("updated_at_ms", updatedAtMs)
+            }
+            writableDatabase.insertWithOnConflict("kv_blobs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
         }
-        writableDatabase.insertWithOnConflict("kv_blobs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     fun touchBlobTimestamp(key: String, updatedAtMs: Long) {
@@ -575,7 +622,7 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
         routesById: Map<Int, BusRouteMeta>,
         routesByPathAttr: Map<Int, BusRouteMeta>,
     ): List<BusInfo> {
-        val out = ArrayList<BusInfo>(512)
+        val out = ArrayList<BusInfo>(1024)
         readableDatabase.rawQuery(
             """
             SELECT bus_id, main_route_id, path_attribute_id, route_name_fallback,
@@ -759,7 +806,7 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
     // ---- Citywide Route Active Counts ----
 
     fun loadRouteActiveCounts(): Map<Int, RouteActiveCountInfo> {
-        val out = HashMap<Int, RouteActiveCountInfo>(512)
+        val out = HashMap<Int, RouteActiveCountInfo>(1024)
         readableDatabase.rawQuery(
             "SELECT main_route_id, go_count, back_count, other_count FROM route_active_counts",
             null,
@@ -857,6 +904,31 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
 
         private const val META_BUS_UPDATE_TIME = "bus_update_time"
         private const val META_TOTAL_ACTIVE_BUSES = "total_active_buses"
-        private const val MAX_CACHED_BUSES = 1_500
+        private const val MAX_CACHED_BUSES = 3_000
+
+        private const val BLOB_DIRECT_READ_THRESHOLD = 1_000_000
+        private const val BLOB_CHUNK_SIZE = 1_000_000
+        private const val BLOB_COMPRESS_MIN_BYTES = 1024
+
+        internal fun isGzipped(bytes: ByteArray): Boolean {
+            return bytes.size >= 2 &&
+                bytes[0] == 0x1f.toByte() &&
+                bytes[1] == 0x8b.toByte()
+        }
+
+        internal fun compressBlobIfBeneficial(bytes: ByteArray): ByteArray {
+            if (bytes.size < BLOB_COMPRESS_MIN_BYTES || isGzipped(bytes)) return bytes
+            val baos = ByteArrayOutputStream(bytes.size / 2)
+            GZIPOutputStream(baos).use { gzip ->
+                gzip.write(bytes)
+            }
+            val compressed = baos.toByteArray()
+            return if (compressed.size < bytes.size) compressed else bytes
+        }
+
+        internal fun decompressBlobIfGzipped(bytes: ByteArray): ByteArray {
+            if (!isGzipped(bytes)) return bytes
+            return GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes() }
+        }
     }
 }

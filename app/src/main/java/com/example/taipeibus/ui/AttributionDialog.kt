@@ -143,6 +143,13 @@ fun AttributionAndLicensesDialog(
                 )
 
                 AttributionEntry(
+                    title = stringResource(R.string.attribution_new_taipei_bus_title),
+                    description = stringResource(R.string.attribution_new_taipei_bus_desc),
+                    linkLabel = "data.gov.tw/license",
+                    onLinkClick = { openUrl("https://data.gov.tw/license") },
+                )
+
+                AttributionEntry(
                     title = stringResource(R.string.attribution_youbike_title),
                     description = stringResource(R.string.attribution_youbike_desc),
                 )

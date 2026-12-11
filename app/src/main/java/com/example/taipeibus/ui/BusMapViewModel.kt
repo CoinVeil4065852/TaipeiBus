@@ -647,39 +647,43 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
 
             // 2. Background stale-while-revalidate sync for StaticBundle
             launch {
-                runCatching {
-                    repository.ensureStaticBundleLoaded()
-                }.onSuccess {
-                    val routes = repository.getCachedRoutes()
-                    val stops = repository.getCachedStops()
-                    val enriched = liveAccumulator.enrichBusesWithStaticRoutes(
-                        routesById = repository.getCachedRoutesById(),
-                        routesByPathAttr = repository.getCachedRoutesByPathAttr(),
-                    )
-                    _uiState.update { state ->
-                        if (enriched != null) {
-                            state.copy(
-                                allRoutes = routes,
-                                allStops = stops,
-                                buses = enriched.buses,
-                                busesById = enriched.busesById,
-                            )
-                        } else {
-                            state.copy(allRoutes = routes, allStops = stops)
-                        }
-                    }
-                    if (enriched != null) {
-                        requestBusesGeoJsonRebuild()
-                    }
-                    if (_uiState.value.isSearchOpen) {
-                        recomputeSearchResults(triggerRemoteFetch = false)
-                    }
-                }
+                syncStaticBundle(forceRefresh = false)
             }
 
             // 3. Background stale-while-revalidate sync for full ~2,800-station YouBike catalog
             launch {
                 syncYouBikeStaticCatalog(forceRefresh = false)
+            }
+        }
+    }
+
+    private suspend fun syncStaticBundle(forceRefresh: Boolean) {
+        runCatching {
+            repository.ensureStaticBundleLoaded(forceRefresh = forceRefresh)
+        }.onSuccess {
+            val routes = repository.getCachedRoutes()
+            val stops = repository.getCachedStops()
+            val enriched = liveAccumulator.enrichBusesWithStaticRoutes(
+                routesById = repository.getCachedRoutesById(),
+                routesByPathAttr = repository.getCachedRoutesByPathAttr(),
+            )
+            _uiState.update { state ->
+                if (enriched != null) {
+                    state.copy(
+                        allRoutes = routes,
+                        allStops = stops,
+                        buses = enriched.buses,
+                        busesById = enriched.busesById,
+                    )
+                } else {
+                    state.copy(allRoutes = routes, allStops = stops)
+                }
+            }
+            if (enriched != null) {
+                requestBusesGeoJsonRebuild()
+            }
+            if (_uiState.value.isSearchOpen) {
+                recomputeSearchResults(triggerRemoteFetch = false)
             }
         }
     }
@@ -1527,7 +1531,7 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(isRefreshing = true) }
         liveStreamClient.requestForceRefresh()
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { repository.ensureStaticBundleLoaded() }
+            syncStaticBundle(forceRefresh = true)
             runCatching { syncYouBikeStaticCatalog(forceRefresh = false) }
             delay(1_200L)
             _uiState.update { it.copy(isRefreshing = false) }

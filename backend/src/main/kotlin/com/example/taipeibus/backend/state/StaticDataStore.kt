@@ -60,8 +60,8 @@ class StaticDataStore(
     }
 
     private class StringPool {
-        private val indexByValue = LinkedHashMap<String, Int>(4096)
-        private val values = ArrayList<String>(4096)
+        private val indexByValue = LinkedHashMap<String, Int>(8192)
+        private val values = ArrayList<String>(8192)
 
         init {
             // Index 0 is always empty string so proto3 default 0 maps cleanly to ""
@@ -146,7 +146,7 @@ class StaticDataStore(
     }
 
     private suspend fun fetchAndBuildSnapshot(nowMs: Long): StaticSnapshot = coroutineScope {
-        logger.info("Fetching static TaipeiBus datasets (routes, stops, shapes)...")
+        logger.info("Fetching static Greater Taipei (Taipei + New Taipei) bus datasets (routes, stops, shapes)...")
         val routesDeferred = async { upstream.fetchRoutes() }
         val stopsDeferred = async { upstream.fetchStops() }
         val shapesDeferred = async { upstream.fetchShapes() }
@@ -192,7 +192,7 @@ class StaticDataStore(
         val nameEnPool = StringPool()
         val addressPool = StringPool()
 
-        val accByName = LinkedHashMap<String, StopCatalogAccumulator>(4096)
+        val accByName = LinkedHashMap<String, StopCatalogAccumulator>(8192)
         val routeStopsList = ArrayList<RouteStopsRecord>(stopsByRoute.size)
 
         val sortedRouteIds = stopsByRoute.keys.sorted()
@@ -297,7 +297,7 @@ class StaticDataStore(
         generatedAtMs: Long,
         rawShapes: List<RawBusShape>,
     ): Pair<Map<Int, RouteShapeResponse>, Map<Int, CachedBinaryPayload>> {
-        val grouped = HashMap<Int, MutableList<SubRouteShape>>(1024)
+        val grouped = HashMap<Int, MutableList<SubRouteShape>>(2048)
         for (raw in rawShapes) {
             val encodedPolylines = WktSimplifier.parseSimplifyAndEncode(raw.wkt, simplifyEpsilonDeg)
             if (encodedPolylines.isEmpty()) continue

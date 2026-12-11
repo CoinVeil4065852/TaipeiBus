@@ -60,7 +60,7 @@ class BusUpstreamClient(
             reader.endObject()
 
             if (parsedById.isEmpty()) {
-                throw IllegalStateException("GetRoute.gz contained no valid routes")
+                throw IllegalStateException("${feedUrl("GetRoute.gz")} contained no valid routes")
             }
             RouteCatalogData(
                 byId = parsedById,
@@ -88,7 +88,7 @@ class BusUpstreamClient(
             }
             reader.endObject()
             if (map.isEmpty()) {
-                throw IllegalStateException("GetStop.gz contained no valid stops")
+                throw IllegalStateException("${feedUrl("GetStop.gz")} contained no valid stops")
             }
             map
         }
@@ -122,7 +122,7 @@ class BusUpstreamClient(
                 reader.endObject()
             }
             if (list.isEmpty()) {
-                throw IllegalStateException("GetBusShape.gz contained no valid shapes")
+                throw IllegalStateException("${feedUrl("GetBusShape.gz")} contained no valid shapes")
             }
             list
         }
@@ -214,16 +214,19 @@ class BusUpstreamClient(
             }
         }
 
+    private fun feedUrl(fileName: String): String = "${baseUrl.trimEnd('/')}/$fileName"
+
     private fun <T> streamGzJson(fileName: String, parser: (JsonReader) -> T): T {
+        val url = feedUrl(fileName)
         val req = Request.Builder()
-            .url("$baseUrl/$fileName")
+            .url(url)
             .header("User-Agent", "TaipeiBusBackend/1.0 (+https://github.com/CoinVeil4065852/TaipeiBus)")
             .cacheControl(CacheControl.FORCE_NETWORK)
             .build()
 
         httpClient.newCall(req).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IllegalStateException("Upstream $fileName failed: HTTP ${response.code}")
+                throw IllegalStateException("Upstream $url failed: HTTP ${response.code}")
             }
             openJsonReaderFromGz(response.body.byteStream()).use { reader ->
                 return parser(reader)
@@ -232,9 +235,10 @@ class BusUpstreamClient(
     }
 
     private fun <T> streamGzJsonConditional(fileName: String, parser: (JsonReader) -> T): T? {
+        val url = feedUrl(fileName)
         val cached = conditionalCache[fileName]
         val reqBuilder = Request.Builder()
-            .url("$baseUrl/$fileName")
+            .url(url)
             .header("User-Agent", "TaipeiBusBackend/1.0 (+https://github.com/CoinVeil4065852/TaipeiBus)")
             .cacheControl(CacheControl.FORCE_NETWORK)
         cached?.etag?.takeIf { it.isNotBlank() }?.let {
@@ -249,7 +253,7 @@ class BusUpstreamClient(
                 return null
             }
             if (!response.isSuccessful) {
-                throw IllegalStateException("Upstream $fileName failed: HTTP ${response.code}")
+                throw IllegalStateException("Upstream $url failed: HTTP ${response.code}")
             }
             val parsed = openJsonReaderFromGz(response.body.byteStream()).use { reader ->
                 parser(reader)
@@ -478,23 +482,25 @@ class BusUpstreamClient(
         }
     }
 
-    private fun routeMainScore(meta: RouteMetaRecord): Int {
-        var score = 0
-        if (meta.id == meta.path_attribute_id) score += 1000
-        if (meta.name_zh == meta.path_attribute_name) score += 500
-        val sub = meta.path_attribute_name
-        if (!sub.contains("調度") && !sub.contains("副") && !sub.contains("區") &&
-            !sub.contains("繞") && !sub.contains("延") && !sub.contains("直") &&
-            !sub.contains("夜間") && !sub.contains("假日") && !sub.contains("試辦")
-        ) {
-            score += 200
-        }
-        if (meta.departure_zh.isNotBlank() && meta.destination_zh.isNotBlank()) score += 50
-        score -= sub.length
-        return score
-    }
-
     companion object {
-        const val DEFAULT_BASE_URL = "https://tcgbusfs.blob.core.windows.net/blobbus"
+        const val TAIPEI_BASE_URL = "https://tcgbusfs.blob.core.windows.net/blobbus"
+        const val NEW_TAIPEI_BASE_URL = "https://tcgbusfs.blob.core.windows.net/ntpcbus"
+        const val DEFAULT_BASE_URL = TAIPEI_BASE_URL
+
+        internal fun routeMainScore(meta: RouteMetaRecord): Int {
+            var score = 0
+            if (meta.id == meta.path_attribute_id) score += 1000
+            if (meta.name_zh == meta.path_attribute_name) score += 500
+            val sub = meta.path_attribute_name
+            if (!sub.contains("調度") && !sub.contains("副") && !sub.contains("區") &&
+                !sub.contains("繞") && !sub.contains("延") && !sub.contains("直") &&
+                !sub.contains("夜間") && !sub.contains("假日") && !sub.contains("試辦")
+            ) {
+                score += 200
+            }
+            if (meta.departure_zh.isNotBlank() && meta.destination_zh.isNotBlank()) score += 50
+            score -= sub.length
+            return score
+        }
     }
 }
