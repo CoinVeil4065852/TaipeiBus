@@ -6,11 +6,8 @@ on:
       - master
     paths:
       - 'app/**'
-      - 'shared/**'
-      - 'gradle/**'
-      - 'build.gradle.kts'
-      - 'settings.gradle.kts'
-      - '.github/workflows/release-apk.yml'
+      - 'shared/src/main/**'
+      - 'shared/build.gradle.kts'
   workflow_dispatch:
 
 permissions:

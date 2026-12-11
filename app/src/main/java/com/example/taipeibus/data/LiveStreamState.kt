@@ -210,6 +210,7 @@ data class AppliedLiveState(
     val youBikeChanged: Boolean,
     val estimatesChanged: Boolean,
     val hasUnknownYouBikeStation: Boolean = false,
+    val hasUnknownBusRoute: Boolean = false,
     val dirtyDelta: LiveDirtyDelta = LiveDirtyDelta.EMPTY,
 )
 
@@ -343,6 +344,7 @@ class LiveStreamAccumulator {
      * Hydrates the accumulator from local SQLite offline cache on cold start.
      * Never overwrites fresher entries already received from a live WebSocket frame.
      */
+    @Synchronized
     fun hydrateFromCache(
         buses: List<BusInfo>,
         youBikeStations: List<YouBikeStation>,
@@ -389,6 +391,7 @@ class LiveStreamAccumulator {
      * Merges the full static YouBike catalog (~2,800 stations) into memory while preserving
      * fresher live availability counts for stations already updated over WebSocket.
      */
+    @Synchronized
     fun mergeYouBikeCatalog(stations: List<YouBikeStation>): AppliedLiveState {
         if (stations.isEmpty()) {
             return emitState(
@@ -442,6 +445,7 @@ class LiveStreamAccumulator {
      * Seeds a single bus immediately (e.g., when selecting a remote license plate from search)
      * so it renders on the map at 0ms while the WebSocket pinned-bus subscription completes.
      */
+    @Synchronized
     fun seedBus(
         bus: BusInfo,
         nowMs: Long = System.currentTimeMillis(),
@@ -457,6 +461,7 @@ class LiveStreamAccumulator {
         )
     }
 
+    @Synchronized
     fun apply(
         message: ServerMessage,
         routesById: Map<Int, BusRouteMeta>,
@@ -476,7 +481,13 @@ class LiveStreamAccumulator {
             } else {
                 null
             }
+            var hasUnknownBusRoute = false
             for (rec in snap.buses) {
+                if ((rec.main_route_id > 0 || rec.path_attribute_id > 0) &&
+                    !isKnownBusRoute(rec.main_route_id, rec.path_attribute_id, routesById, routesByPathAttr)
+                ) {
+                    hasUnknownBusRoute = true
+                }
                 busesMap[rec.bus_id] = ProtoMappers.toBusInfo(rec, routesById, routesByPathAttr)
                 busLastTouchedMs[rec.bus_id] = nowMs
                 busUpsertIds?.add(rec.bus_id)
@@ -525,6 +536,9 @@ class LiveStreamAccumulator {
                 for (rec in snap.route_active_counts) {
                     if (rec.main_route_id > 0 && (rec.go_count > 0 || rec.back_count > 0 || rec.other_count > 0)) {
                         routeActiveCountsMap[rec.main_route_id] = ProtoMappers.toRouteActiveCountInfo(rec)
+                        if (!routesById.containsKey(rec.main_route_id)) {
+                            hasUnknownBusRoute = true
+                        }
                     }
                 }
             }
@@ -549,6 +563,7 @@ class LiveStreamAccumulator {
                 youBikeChanged = snap.youbike_stations.isNotEmpty() || snap.youbike_availability.isNotEmpty() || !retainCache,
                 estimatesChanged = true,
                 hasUnknownYouBikeStation = hasUnknownYb,
+                hasUnknownBusRoute = hasUnknownBusRoute,
                 dirtyDelta = dirtyDelta,
             )
         }
@@ -570,7 +585,13 @@ class LiveStreamAccumulator {
             busLastTouchedMs.remove(removedId)
             busRemovedIds?.add(removedId)
         }
+        var hasUnknownBusRoute = false
         for (rec in delta.bus_upserts) {
+            if ((rec.main_route_id > 0 || rec.path_attribute_id > 0) &&
+                !isKnownBusRoute(rec.main_route_id, rec.path_attribute_id, routesById, routesByPathAttr)
+            ) {
+                hasUnknownBusRoute = true
+            }
             busesMap[rec.bus_id] = ProtoMappers.toBusInfo(rec, routesById, routesByPathAttr)
             busLastTouchedMs[rec.bus_id] = nowMs
             busRemovedIds?.remove(rec.bus_id)
@@ -651,6 +672,9 @@ class LiveStreamAccumulator {
                 val removedSet = routeCountRemovedIds ?: HashSet<Int>().also { routeCountRemovedIds = it }
                 removedSet.add(rec.main_route_id)
             } else {
+                if (!routesById.containsKey(rec.main_route_id)) {
+                    hasUnknownBusRoute = true
+                }
                 val nextInfo = ProtoMappers.toRouteActiveCountInfo(rec)
                 val prev = routeActiveCountsMap.put(rec.main_route_id, nextInfo)
                 if (prev != nextInfo) {
@@ -681,6 +705,7 @@ class LiveStreamAccumulator {
             youBikeChanged = ybChanged,
             estimatesChanged = estChanged,
             hasUnknownYouBikeStation = hasUnknownYb,
+            hasUnknownBusRoute = hasUnknownBusRoute,
             dirtyDelta = dirtyDelta,
         )
     }
@@ -688,17 +713,25 @@ class LiveStreamAccumulator {
     /**
      * Re-enriches already cached buses with static route metadata once [StaticBundle] finishes loading.
      */
+    @Synchronized
     fun enrichBusesWithStaticRoutes(
         routesById: Map<Int, BusRouteMeta>,
         routesByPathAttr: Map<Int, BusRouteMeta>,
     ): AppliedLiveState? {
         if (busesMap.isEmpty() || routesById.isEmpty()) return null
-        var anyChanged = false
+        val enrichedIds = HashSet<String>()
         for ((id, bus) in busesMap.entries) {
             val meta = bus.mainRouteId?.let { routesById[it] }
                 ?: bus.pathAttributeId?.let { routesByPathAttr[it] ?: routesById[it] }
-            if (meta != null && (bus.departureZh.isBlank() || bus.routeName != meta.nameZh)) {
+            if (meta != null && (
+                    bus.routeName != meta.nameZh ||
+                        (bus.departureZh.isBlank() && meta.departureZh.isNotBlank()) ||
+                        (bus.destinationZh.isBlank() && meta.destinationZh.isNotBlank()) ||
+                        (bus.providerName.isBlank() && meta.providerName.isNotBlank())
+                    )
+            ) {
                 busesMap[id] = bus.copy(
+                    routeId = meta.id.toString(),
                     mainRouteId = meta.id,
                     routeName = meta.nameZh.ifBlank { bus.routeName },
                     subRouteName = meta.pathAttributeName,
@@ -706,18 +739,20 @@ class LiveStreamAccumulator {
                     destinationZh = meta.destinationZh,
                     providerName = meta.providerName,
                 )
-                anyChanged = true
+                enrichedIds.add(id)
             }
         }
-        if (!anyChanged) return null
+        if (enrichedIds.isEmpty()) return null
         return emitState(
             busesChanged = true,
             routeActiveCountsChanged = false,
             youBikeChanged = false,
             estimatesChanged = false,
+            dirtyDelta = LiveDirtyDelta(busUpsertIds = enrichedIds),
         )
     }
 
+    @Synchronized
     fun clear() {
         busesMap.clear()
         busLastTouchedMs.clear()
@@ -731,6 +766,21 @@ class LiveStreamAccumulator {
         cachedYouBikeByNo = emptyMap()
         cachedEstimatesByStopId = emptyMap()
         lastRevision = 0L
+    }
+
+    private fun isKnownBusRoute(
+        mainRouteId: Int,
+        pathAttributeId: Int,
+        routesById: Map<Int, BusRouteMeta>,
+        routesByPathAttr: Map<Int, BusRouteMeta>,
+    ): Boolean {
+        if (mainRouteId > 0 && routesById.containsKey(mainRouteId)) return true
+        if (pathAttributeId > 0 &&
+            (routesByPathAttr.containsKey(pathAttributeId) || routesById.containsKey(pathAttributeId))
+        ) {
+            return true
+        }
+        return false
     }
 
     private fun pruneStaleBuses(nowMs: Long): Set<String> {
@@ -755,6 +805,7 @@ class LiveStreamAccumulator {
         youBikeChanged: Boolean,
         estimatesChanged: Boolean,
         hasUnknownYouBikeStation: Boolean = false,
+        hasUnknownBusRoute: Boolean = false,
         dirtyDelta: LiveDirtyDelta = LiveDirtyDelta.EMPTY,
     ): AppliedLiveState {
         if (busesChanged || cachedBusesList.size != busesMap.size) {
@@ -789,6 +840,7 @@ class LiveStreamAccumulator {
             youBikeChanged = youBikeChanged,
             estimatesChanged = estimatesChanged,
             hasUnknownYouBikeStation = hasUnknownYouBikeStation,
+            hasUnknownBusRoute = hasUnknownBusRoute,
             dirtyDelta = dirtyDelta,
         )
     }

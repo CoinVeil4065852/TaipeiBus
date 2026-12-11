@@ -1907,4 +1907,145 @@ class ExampleUnitTest {
         assertEquals(listOf("板橋公車站"), banqiaoHit.stops.map { it.stopNameZh })
         assertTrue(banqiaoHit.lines.any { it.routeName == "橘5" })
     }
+
+    @Test
+    fun liveStreamAccumulator_flagsUnknownBusRoutesAndEnrichesAfterStaticSync() {
+        val acc = LiveStreamAccumulator()
+        val tpMeta = BusRouteMeta(
+            id = 101,
+            pathAttributeId = 1010,
+            nameZh = "307",
+            nameEn = "307",
+            pathAttributeName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
+        )
+        val ntMeta = BusRouteMeta(
+            id = 10196,
+            pathAttributeId = 158514,
+            nameZh = "706",
+            nameEn = "706",
+            pathAttributeName = "706",
+            departureZh = "三峽",
+            destinationZh = "西門",
+            providerName = "臺北客運",
+        )
+
+        val initialRoutesById = mapOf(101 to tpMeta)
+        val initialRoutesByPathAttr = mapOf(101 to tpMeta, 1010 to tpMeta)
+
+        // 1. Initial snapshot contains a known Taipei bus and an unknown New Taipei bus + route count
+        val snapMsg = ServerMessage(
+            snapshot = LiveSnapshot(
+                revision = 1L,
+                bus_update_time = "2026-12-11 12:10:00",
+                total_active_buses = 2,
+                buses = listOf(
+                    BusRecord(
+                        bus_id = "EAA-101",
+                        main_route_id = 101,
+                        path_attribute_id = 1010,
+                        go_back = 0,
+                        lat_e6 = 25_046_200,
+                        lon_e6 = 121_517_500,
+                        speed = 20,
+                        azimuth_x10 = 900,
+                        car_type = 1,
+                        duty_status = 1,
+                        bus_status = 0,
+                    ),
+                    BusRecord(
+                        bus_id = "103-U7",
+                        main_route_id = 10196,
+                        path_attribute_id = 158514,
+                        route_name_fallback = "",
+                        go_back = 0,
+                        lat_e6 = 25_010_287,
+                        lon_e6 = 121_514_315,
+                        speed = 18,
+                        azimuth_x10 = 2370,
+                        car_type = 1,
+                        duty_status = 1,
+                        bus_status = 0,
+                    ),
+                ),
+                route_active_counts = listOf(
+                    RouteActiveCount(main_route_id = 16906, go_count = 1),
+                ),
+            ),
+        )
+        val state1 = acc.apply(snapMsg, initialRoutesById, initialRoutesByPathAttr)!!
+        assertTrue(state1.hasUnknownBusRoute)
+        assertEquals("307", state1.busesById["EAA-101"]!!.routeName)
+        assertEquals("10196", state1.busesById["103-U7"]!!.routeName)
+
+        // 2. Delta with only known Taipei bus clears the flag; unknown RouteActiveCount raises it
+        val knownDeltaMsg = ServerMessage(
+            delta = LiveDelta(
+                base_revision = 1L,
+                revision = 2L,
+                bus_upserts = listOf(
+                    BusRecord(
+                        bus_id = "EAA-101",
+                        main_route_id = 101,
+                        path_attribute_id = 1010,
+                        go_back = 0,
+                        lat_e6 = 25_046_300,
+                        lon_e6 = 121_517_600,
+                    ),
+                ),
+            ),
+        )
+        val state2 = acc.apply(knownDeltaMsg, initialRoutesById, initialRoutesByPathAttr)!!
+        assertFalse(state2.hasUnknownBusRoute)
+
+        val unknownCountDeltaMsg = ServerMessage(
+            delta = LiveDelta(
+                base_revision = 2L,
+                revision = 3L,
+                route_active_counts = listOf(
+                    RouteActiveCount(main_route_id = 10196, go_count = 2),
+                ),
+            ),
+        )
+        val state3 = acc.apply(unknownCountDeltaMsg, initialRoutesById, initialRoutesByPathAttr)!!
+        assertTrue(state3.hasUnknownBusRoute)
+
+        // 3. Static bundle sync completes with New Taipei metadata -> existing bus is enriched in place
+        val updatedRoutesById = mapOf(101 to tpMeta, 10196 to ntMeta)
+        val updatedRoutesByPathAttr = mapOf(
+            101 to tpMeta,
+            1010 to tpMeta,
+            10196 to ntMeta,
+            158514 to ntMeta,
+        )
+        val enriched = acc.enrichBusesWithStaticRoutes(updatedRoutesById, updatedRoutesByPathAttr)!!
+        val resolvedBus = enriched.busesById["103-U7"]!!
+        assertEquals("706", resolvedBus.routeName)
+        assertEquals("三峽", resolvedBus.departureZh)
+        assertEquals("西門", resolvedBus.destinationZh)
+        assertEquals(setOf("103-U7"), enriched.dirtyDelta.busUpsertIds)
+
+        // 4. Subsequent delta using updated maps no longer flags unknown bus route
+        val followUpDelta = ServerMessage(
+            delta = LiveDelta(
+                base_revision = 3L,
+                revision = 4L,
+                bus_upserts = listOf(
+                    BusRecord(
+                        bus_id = "103-U7",
+                        main_route_id = 10196,
+                        path_attribute_id = 158514,
+                        go_back = 0,
+                        lat_e6 = 25_011_000,
+                        lon_e6 = 121_515_000,
+                    ),
+                ),
+            ),
+        )
+        val state4 = acc.apply(followUpDelta, updatedRoutesById, updatedRoutesByPathAttr)!!
+        assertFalse(state4.hasUnknownBusRoute)
+        assertEquals("706", state4.busesById["103-U7"]!!.routeName)
+    }
 }

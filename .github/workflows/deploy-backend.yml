@@ -6,11 +6,8 @@ on:
       - master
     paths:
       - 'backend/**'
-      - 'shared/**'
-      - 'gradle/**'
-      - 'build.gradle.kts'
-      - 'settings.gradle.kts'
-      - '.github/workflows/deploy-backend.yml'
+      - 'shared/src/main/**'
+      - 'shared/build.gradle.kts'
   workflow_dispatch:
 
 permissions:

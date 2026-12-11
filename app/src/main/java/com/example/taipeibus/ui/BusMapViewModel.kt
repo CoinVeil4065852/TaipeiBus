@@ -194,6 +194,9 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile
     private var lastUnknownYouBikeResyncMs: Long = 0L
 
+    @Volatile
+    private var lastUnknownBusRouteResyncMs: Long = 0L
+
     private val persistLock = Any()
     private val pendingPersistBuffer = PendingLivePersistBuffer()
     private var lastPersistElapsedMs: Long = 0L
@@ -645,9 +648,30 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                 applyLiveStateToUi(hydrated, fromDiskCache = true)
             }
 
+            val routesById = repository.getCachedRoutesById()
+            val routesByPathAttr = repository.getCachedRoutesByPathAttr()
+            val hasCachedUnknownRoute = if (routesById.isNotEmpty()) {
+                cachedLive.buses.any { bus ->
+                    val mainId = bus.mainRouteId
+                    val pathAttrId = bus.pathAttributeId
+                    val knownByMain = mainId != null && mainId > 0 && routesById.containsKey(mainId)
+                    val knownByPath = pathAttrId != null && pathAttrId > 0 &&
+                        (routesByPathAttr.containsKey(pathAttrId) || routesById.containsKey(pathAttrId))
+                    ((mainId != null && mainId > 0) || (pathAttrId != null && pathAttrId > 0)) &&
+                        !knownByMain && !knownByPath
+                } || cachedLive.routeActiveCounts.keys.any { routeId ->
+                    routeId > 0 && !routesById.containsKey(routeId)
+                }
+            } else {
+                false
+            }
+            if (hasCachedUnknownRoute) {
+                lastUnknownBusRouteResyncMs = SystemClock.elapsedRealtime()
+            }
+
             // 2. Background stale-while-revalidate sync for StaticBundle
             launch {
-                syncStaticBundle(forceRefresh = false)
+                syncStaticBundle(forceRefresh = hasCachedUnknownRoute)
             }
 
             // 3. Background stale-while-revalidate sync for full ~2,800-station YouBike catalog
@@ -669,17 +693,45 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
             )
             _uiState.update { state ->
                 if (enriched != null) {
+                    val refreshedSelection = when (val sel = state.selection) {
+                        is MapSelectionState.BusSelected -> {
+                            val updatedBus = enriched.busesById[sel.bus.busId] ?: sel.bus
+                            val updatedOverlay = sel.routeOverlay?.let { overlay ->
+                                val overlayBus = enriched.busesById[overlay.bus.busId] ?: overlay.bus
+                                if (overlayBus != overlay.bus) overlay.copy(bus = overlayBus) else overlay
+                            }
+                            sel.copy(bus = updatedBus, routeOverlay = updatedOverlay)
+                        }
+                        is MapSelectionState.RouteStopsOpen -> {
+                            val updatedOverlay = sel.routeOverlay?.let { overlay ->
+                                val overlayBus = enriched.busesById[overlay.bus.busId] ?: overlay.bus
+                                if (overlayBus != overlay.bus) overlay.copy(bus = overlayBus) else overlay
+                            }
+                            val updatedPending = sel.pendingBus?.let { pending ->
+                                enriched.busesById[pending.busId] ?: pending
+                            }
+                            sel.copy(routeOverlay = updatedOverlay, pendingBus = updatedPending)
+                        }
+                        else -> sel
+                    }
                     state.copy(
                         allRoutes = routes,
                         allStops = stops,
                         buses = enriched.buses,
                         busesById = enriched.busesById,
+                        selection = refreshedSelection,
                     )
                 } else {
                     state.copy(allRoutes = routes, allStops = stops)
                 }
             }
             if (enriched != null) {
+                if (enriched.dirtyDelta.hasAnyChanges) {
+                    synchronized(persistLock) {
+                        pendingPersistBuffer.record(enriched.dirtyDelta)
+                    }
+                    persistDirtyLiveSnapshotAsync(force = false)
+                }
                 requestBusesGeoJsonRebuild()
             }
             if (_uiState.value.isSearchOpen) {
@@ -1426,6 +1478,17 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
                     lastUnknownYouBikeResyncMs = now
                     viewModelScope.launch(Dispatchers.IO) {
                         syncYouBikeStaticCatalog(forceRefresh = true)
+                    }
+                }
+            }
+
+            if (applied.hasUnknownBusRoute) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastUnknownBusRouteResyncMs >= UNKNOWN_BUS_ROUTE_RESYNC_COOLDOWN_MS) {
+                    lastUnknownBusRouteResyncMs = now
+                    val shouldForceRefresh = repository.getCachedRoutesById().isNotEmpty()
+                    viewModelScope.launch(Dispatchers.IO) {
+                        syncStaticBundle(forceRefresh = shouldForceRefresh)
                     }
                 }
             }
@@ -2999,5 +3062,6 @@ class BusMapViewModel(application: Application) : AndroidViewModel(application) 
         private const val IDLE_SETTLE_FLUSH_DEBOUNCE_MS = 90L
         private const val PERSIST_THROTTLE_MS = 15_000L
         private const val UNKNOWN_YOUBIKE_RESYNC_COOLDOWN_MS = 60_000L
+        private const val UNKNOWN_BUS_ROUTE_RESYNC_COOLDOWN_MS = 60_000L
     }
 }

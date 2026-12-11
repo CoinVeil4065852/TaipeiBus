@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Bus chassis with interior negative-space cutouts (route pill, windshield, headlights) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M43.5,29.5 H64.5 A11.5,11.5 0 0,1 76,41 V66 A7.5,7.5 0 0,1 68.5,73.5 H39.5 A7.5,7.5 0 0,1 32,66 V41 A11.5,11.5 0 0,1 43.5,29.5 Z M47.4,33.4 H60.6 A1.9,1.9 0 0,1 62.5,35.3 A1.9,1.9 0 0,1 60.6,37.2 H47.4 A1.9,1.9 0 0,1 45.5,35.3 A1.9,1.9 0 0,1 47.4,33.4 Z M43,40.5 H65 A5.5,5.5 0 0,1 70.5,46 V53 A3.5,3.5 0 0,1 67,56.5 H41 A3.5,3.5 0 0,1 37.5,53 V46 A5.5,5.5 0 0,1 43,40.5 Z M42.5,61.2 A3.3,3.3 0 1,1 42.5,67.8 A3.3,3.3 0 1,1 42.5,61.2 Z M65.5,61.2 A3.3,3.3 0 1,1 65.5,67.8 A3.3,3.3 0 1,1 65.5,61.2 Z" />
+
+    <!-- Wheels and side mirror pills in separate nonZero path so overlaps do not invert -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="nonZero"
+        android:pathData="M36,69 H44 V75 A3.5,3.5 0 0,1 40.5,78.5 H39.5 A3.5,3.5 0 0,1 36,75 Z M64,69 H72 V75 A3.5,3.5 0 0,1 68.5,78.5 H67.5 A3.5,3.5 0 0,1 64,75 Z M31,44.5 A1.8,1.8 0 0,1 32.8,46.3 V51.7 A1.8,1.8 0 0,1 31,53.5 A1.8,1.8 0 0,1 29.2,51.7 V46.3 A1.8,1.8 0 0,1 31,44.5 Z M77,44.5 A1.8,1.8 0 0,1 78.8,46.3 V51.7 A1.8,1.8 0 0,1 77,53.5 A1.8,1.8 0 0,1 75.2,51.7 V46.3 A1.8,1.8 0 0,1 77,44.5 Z" />
+</vector>
