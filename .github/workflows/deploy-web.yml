@@ -50,6 +50,10 @@ jobs:
           set -euo pipefail
           dist_dir="composeApp/build/dist/wasmJs/productionExecutable"
           test -f "${dist_dir}/index.html"
+          test -f "${dist_dir}/manifest.webmanifest"
+          test -f "${dist_dir}/service-worker.js"
+          test -f "${dist_dir}/icons/icon-192.png"
+          test -f "${dist_dir}/icons/icon-512.png"
           test -f "${dist_dir}/taipeiBusWeb.js"
           ls "${dist_dir}"/*.wasm >/dev/null
           test -f "${dist_dir}/assets/taipei_3d_style.json"

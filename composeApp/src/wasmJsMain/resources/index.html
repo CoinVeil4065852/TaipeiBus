@@ -4,7 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#0D6ED5" />
+    <meta name="description" content="大台北公車、捷運與 YouBike 即時地圖" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icons/icon-192.png" />
     <title>TaipeiBus — 大台北公車・捷運・YouBike 即時地圖</title>
+    <script>
+        window.taipeiBusServiceWorkerReady = "serviceWorker" in navigator
+            ? navigator.serviceWorker.register("service-worker.js")
+                .then(() => navigator.serviceWorker.ready)
+                .catch((error) => {
+                    console.error("TaipeiBus service worker registration failed:", error);
+                    return null;
+                })
+            : Promise.resolve(null);
+    </script>
     <style>
         html, body {
             margin: 0;
@@ -103,6 +118,12 @@
         <div class="tb-loading-title">TaipeiBus</div>
         <div class="tb-loading-sub">Loading transit map…</div>
     </div>
-    <script src="taipeiBusWeb.js"></script>
+    <script>
+        window.taipeiBusServiceWorkerReady.then(() => {
+            const appScript = document.createElement("script");
+            appScript.src = "taipeiBusWeb.js";
+            document.body.appendChild(appScript);
+        });
+    </script>
 </body>
 </html>

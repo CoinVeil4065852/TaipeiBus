@@ -43,6 +43,8 @@ This monorepo contains four Gradle modules:
 ./gradlew :backend:shadowJar -PskipWasm=true
 ```
 
+The HTTPS-hosted Web app is installable as a Progressive Web App. Its app shell and previously loaded same-origin assets are cached for offline relaunch; live transit data and external basemap layers still require a network connection.
+
 ### Pointing `:app` to a Custom / Self-Hosted Backend
 By default `:app` connects to `https://taipeibus.duckdns.org`. You can override this without modifying tracked files by adding the following to `local.properties` (git-ignored) or passing Gradle properties:
 

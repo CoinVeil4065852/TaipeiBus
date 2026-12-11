@@ -29,7 +29,7 @@ taipeibus.duckdns.org {
         header @assets Cache-Control "public, max-age=86400"
 
         @entrypoint {
-            path / /index.html /taipeiBusWeb.js
+            path / /index.html /taipeiBusWeb.js /manifest.webmanifest /service-worker.js
         }
         header @entrypoint Cache-Control "no-cache"
 
