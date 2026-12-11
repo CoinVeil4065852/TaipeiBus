@@ -11,6 +11,7 @@ on:
       - 'app/src/main/assets/taipei_3d_style.json'
       - 'app/src/main/assets/taipei_metro.json'
       - 'app/src/main/assets/sprites/**'
+      - 'backend/Caddyfile.example'
       - 'gradle/**'
       - 'settings.gradle.kts'
       - '.github/workflows/deploy-web.yml'
@@ -105,6 +106,7 @@ jobs:
           ssh_opts=(-i "$key_file" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
 
           scp "${ssh_opts[@]}" "$archive" "${DEPLOY_USER}@${DEPLOY_HOST}:/tmp/taipeibus-web.tar.gz"
+          scp "${ssh_opts[@]}" backend/Caddyfile.example "${DEPLOY_USER}@${DEPLOY_HOST}:/tmp/taipeibus-Caddyfile"
 
           ssh "${ssh_opts[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" bash -s <<'REMOTE'
           set -euo pipefail
@@ -125,4 +127,41 @@ jobs:
           sudo mv "$staging" /opt/taipeibus/web
           sudo rm -rf "$backup"
           ls -la /opt/taipeibus/web
+
+          caddyfile=/etc/caddy/Caddyfile
+          candidate=/etc/caddy/Caddyfile.taipeibus.new
+          caddy_backup=/etc/caddy/Caddyfile.taipeibus.bak
+          if ! command -v caddy >/dev/null 2>&1; then
+            echo "Caddy is not installed on the target host." >&2
+            exit 1
+          fi
+          sudo install -d -m 0755 /etc/caddy
+          sudo install -m 0644 /tmp/taipeibus-Caddyfile "$candidate"
+          sudo rm -f /tmp/taipeibus-Caddyfile
+          if ! sudo caddy validate --config "$candidate" --adapter caddyfile; then
+            sudo rm -f "$candidate"
+            exit 1
+          fi
+
+          if [ -f "$caddyfile" ]; then
+            sudo cp -a "$caddyfile" "$caddy_backup"
+          fi
+          sudo mv "$candidate" "$caddyfile"
+
+          start_or_reload_caddy() {
+            if sudo systemctl is-active --quiet caddy; then
+              sudo systemctl reload caddy
+            else
+              sudo systemctl enable --now caddy
+            fi
+          }
+          if ! start_or_reload_caddy; then
+            if [ -f "$caddy_backup" ]; then
+              sudo cp -a "$caddy_backup" "$caddyfile"
+              sudo systemctl reload caddy || true
+            else
+              sudo rm -f "$caddyfile"
+            fi
+            exit 1
+          fi
           REMOTE

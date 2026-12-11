@@ -56,7 +56,7 @@ backendApiKey=optional-shared-key
 docker build -f backend/Dockerfile -t taipeibus-backend:latest .
 docker run -d --name taipeibus-backend -p 127.0.0.1:8080:8080 --memory=512m taipeibus-backend:latest
 ```
-See [`backend/docker-compose.yml`](backend/docker-compose.yml) and [`backend/Caddyfile.example`](backend/Caddyfile.example) for a production HTTPS/WSS setup where Caddy reverse-proxies `/v1/*` and `/healthz` to `:8080` and serves the Kotlin/Wasm web app from `/opt/taipeibus/web` (deployed automatically by `.github/workflows/deploy-web.yml`).
+See [`backend/docker-compose.yml`](backend/docker-compose.yml) and [`backend/Caddyfile.example`](backend/Caddyfile.example) for a production HTTPS/WSS setup where Caddy reverse-proxies `/v1/*` and `/healthz` to `:8080` and serves the Kotlin/Wasm web app from `/opt/taipeibus/web`. The web deploy workflow installs this Caddy config at `/etc/caddy/Caddyfile`, validates it, and reloads (or starts) Caddy; it keeps the previous config at `/etc/caddy/Caddyfile.taipeibus.bak`. Install Caddy on the VPS first, ensure the deployment user has passwordless `sudo`, and update the hostname in `backend/Caddyfile.example` if needed.
 
 ---
 
