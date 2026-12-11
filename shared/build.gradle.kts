@@ -1,28 +1,46 @@
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.wire)
 }
 
-java {
-    sourceCompatibility = JavaVersion.VERSION_11
-    targetCompatibility = JavaVersion.VERSION_11
-}
+val skipWasm = providers.gradleProperty("skipWasm").orNull == "true"
 
 kotlin {
-    compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_11)
+    jvm {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_11)
+        }
+    }
+
+    if (!skipWasm) {
+        @OptIn(ExperimentalWasmDsl::class)
+        wasmJs {
+            browser()
+        }
+    }
+
+    sourceSets {
+        commonMain.dependencies {
+            api(libs.wire.runtime)
+        }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
     }
 }
 
 wire {
+    sourcePath {
+        srcDir("src/commonMain/proto")
+    }
     kotlin {
         android = false
     }
 }
 
-dependencies {
-    api(libs.wire.runtime)
-    testImplementation(libs.junit)
+tasks.register("test") {
+    dependsOn("jvmTest")
 }

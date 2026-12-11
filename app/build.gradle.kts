@@ -113,6 +113,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":composeApp"))
     implementation(project(":shared"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)

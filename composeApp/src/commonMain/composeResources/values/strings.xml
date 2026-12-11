@@ -1,0 +1,227 @@
+<resources>
+    <string name="app_name">TaipeiBus</string>
+
+    <!-- ThemeMode -->
+    <string name="theme_mode_system">跟隨系統</string>
+    <string name="theme_mode_light">淺色模式</string>
+    <string name="theme_mode_dark">深色模式</string>
+
+    <!-- SearchFilterTab -->
+    <string name="search_tab_all">全部</string>
+    <string name="search_tab_routes">公車路線</string>
+    <string name="search_tab_stops">公車站牌</string>
+    <string name="search_tab_plates">車牌號碼</string>
+
+    <!-- YouBikeColorTier -->
+    <string name="youbike_tier_plenty">一般車與空位充足</string>
+    <string name="youbike_tier_low_bikes">一般車偏少</string>
+    <string name="youbike_tier_low_spaces">可還空位偏少</string>
+    <string name="youbike_tier_no_spaces">車位已滿（無空位）</string>
+    <string name="youbike_tier_no_ordinary_bikes">無一般車可借</string>
+    <string name="youbike_tier_unavailable">暫停營運 / 無車無位</string>
+
+    <!-- Bus / Route / ETA / YouBike Formatters -->
+    <string name="bus_direction_outbound_to">往 %1$s (去程)</string>
+    <string name="bus_direction_outbound">去程</string>
+    <string name="bus_direction_inbound_to">往 %1$s (返程)</string>
+    <string name="bus_direction_inbound">返程</string>
+    <string name="bus_direction_operating">營運中</string>
+    <string name="bus_endpoints_both">%1$s ⇄ %2$s</string>
+    <string name="route_endpoints_both">%1$s ↔ %2$s</string>
+    <string name="bus_direction_to">往 %1$s</string>
+    <string name="bus_direction_to_compact">往%1$s</string>
+    <string name="bus_car_type_low_floor">低底盤</string>
+    <string name="bus_car_type_rehab">大復康巴士</string>
+    <string name="bus_car_type_dog_friendly">狗狗友善公車</string>
+    <string name="bus_car_type_regular">一般公車</string>
+    <string name="bus_time_inactive_route">目前無發車</string>
+    <string name="bus_time_unknown">未知</string>
+    <string name="bus_time_just_now">剛剛</string>
+    <string name="bus_time_seconds_ago">%1$d秒前</string>
+    <string name="bus_time_minutes_ago">%1$d分前</string>
+    <string name="bus_time_minutes_seconds_ago">%1$d分%2$d秒前</string>
+    <string name="bus_time_hours_minutes_ago">%1$d小時%2$d分前</string>
+
+    <!-- Stop ETA -->
+    <string name="eta_arriving">進站中</string>
+    <string name="eta_soon">即將進站</string>
+    <string name="eta_minutes">約 %1$d 分</string>
+    <string name="eta_not_departed">尚未發車</string>
+    <string name="eta_traffic_control">交管不停</string>
+    <string name="eta_last_bus_passed">末班已過</string>
+    <string name="eta_not_operating_today">今日未營</string>
+    <string name="eta_unavailable">暫無預估</string>
+    <string name="eta_short_arriving">進站中</string>
+    <string name="eta_short_one_min">1分</string>
+    <string name="eta_short_minutes">%1$d分</string>
+    <string name="eta_short_not_departed">未發車</string>
+    <string name="eta_short_last_bus_passed">末班過</string>
+
+    <!-- YouBike Cities -->
+    <string name="city_taipei">臺北市</string>
+    <string name="city_new_taipei">新北市</string>
+
+    <!-- Map Top Overlays & Controls -->
+    <string name="cd_search_bus_or_plate">搜尋公車路線、站牌或車牌</string>
+    <string name="cd_hide_bus_layer">隱藏公車圖層</string>
+    <string name="cd_show_bus_layer">顯示公車圖層</string>
+    <string name="cd_hide_metro_layer">隱藏捷運路線與站體</string>
+    <string name="cd_show_metro_layer">顯示捷運路線與站體</string>
+    <string name="cd_stop_follow_my_location">停止跟隨我的位置</string>
+    <string name="cd_follow_my_location">定位並跟隨我的位置</string>
+    <string name="cd_hide_youbike_stations">隱藏雙北 YouBike 站點</string>
+    <string name="cd_show_youbike_stations">顯示雙北 YouBike 站點</string>
+    <string name="cd_switch_2d">切換 2D 視角</string>
+    <string name="cd_switch_3d">切換 3D 視角</string>
+    <string name="cd_refresh_now">立即更新動態</string>
+    <string name="cd_open_settings">開啟設定</string>
+    <string name="banner_filter_line_only">僅顯示 %1$s 路線公車 (%2$d 輛)</string>
+    <string name="cd_show_all_buses">顯示全部公車</string>
+    <string name="pinned_bus_chip_label">%1$s (%2$s)</string>
+    <string name="pinned_line_chip_label">%1$s 路線</string>
+    <string name="cd_unpin_bus_id">取消釘選 %1$s</string>
+    <string name="cd_unpin_line_name">取消釘選路線 %1$s</string>
+    <string name="cd_clear_all_pinned">清除全部釘選</string>
+    <string name="loading_initial_bus_and_map">正在載入雙北即時公車與離線地圖…</string>
+
+    <!-- Bus Info Sheet & Route Stops Sheet -->
+    <string name="same_line_bus_count">同線 %1$d 輛</string>
+    <string name="cd_disable_filter_line_only">取消僅顯示此路線公車</string>
+    <string name="cd_enable_filter_line_only">僅顯示此路線公車</string>
+    <string name="cd_unpin_bus">取消釘選公車</string>
+    <string name="cd_pin_bus">釘選公車</string>
+    <string name="cd_unpin_line">取消釘選路線</string>
+    <string name="cd_pin_line">釘選路線</string>
+    <string name="cd_stop_follow_bus">停止跟隨此公車</string>
+    <string name="cd_follow_bus">跟隨此公車移動</string>
+    <string name="bus_inactive_route_hint">目前此路線無發車中車輛 · 顯示路線軌跡</string>
+    <string name="bus_speed_format">%1$d km/h</string>
+    <string name="bus_located_at_format">定位於 %1$s (%2$s)</string>
+    <string name="bus_default_route_title">公車路線</string>
+    <string name="cd_fit_entire_route">檢視整條路線</string>
+    <string name="route_stops_header_count">沿途停靠站 (%1$d 站) · 再點一次站牌查看站點資訊</string>
+    <string name="loading_short">載入中…</string>
+    <string name="route_stops_loading">正在載入站牌與即時到站時間…</string>
+    <string name="route_stops_empty">暫無此方向之站牌資料</string>
+    <string name="stop_info_subtitle_routes_count">停靠 %1$d 條路線</string>
+    <string name="stop_info_subtitle_routes_filtered_count">符合 %1$d / %2$d 條路線</string>
+    <string name="stop_info_subtitle_active_buses">線上 %1$d 輛</string>
+    <string name="stop_info_cluster_tab_format">%1$s 站牌 (%2$d線)</string>
+    <string name="stop_info_cluster_tab_with_hint">%1$s · %2$s</string>
+    <string name="stop_info_routes_header">停靠此站之公車路線 (%1$d 條) · 點擊切換路線</string>
+    <string name="stop_info_routes_header_filtered">經過「%1$s」之路線 (%2$d / %3$d 條) · 點擊切換路線</string>
+    <string name="stop_info_empty_routes">暫無停靠此站位之公車路線資料</string>
+    <string name="stop_filter_passing_button">途經站篩選</string>
+    <string name="stop_filter_passing_placeholder">搜尋欲篩選之途經站牌 (如 公館、板橋)…</string>
+    <string name="stop_filter_passing_search_banner">點選站牌以篩選「%1$s」途經該站之公車路線</string>
+    <string name="stop_filter_passing_active_label">途經：%1$s</string>
+    <string name="stop_filter_passing_stops_away">經 %1$d 站至 %2$s</string>
+    <string name="stop_filter_passing_via_stop">途經 %1$s</string>
+    <string name="stop_filter_passing_empty">此站位無經過「%1$s」的公車路線</string>
+    <string name="cd_clear_passing_stop_filter">清除途經站牌篩選</string>
+    <string name="stop_sort_by_eta_button">到站排序</string>
+    <string name="cd_enable_sort_by_eta">依預估到站時間排序路線</string>
+    <string name="cd_disable_sort_by_eta">恢復預設路線排序</string>
+
+    <!-- YouBike Station Sheet -->
+    <string name="youbike_brand_badge">YouBike</string>
+    <string name="youbike_location_subtitle">%1$s · %2$s · %3$s</string>
+    <string name="youbike_metric_ordinary">一般車 (2.0)</string>
+    <string name="youbike_metric_electric">電輔車 (2.0E)</string>
+    <string name="youbike_metric_empty_spaces">可還空位</string>
+    <string name="youbike_station_footer_meta">總車位 %1$d · 更新於 %2$s</string>
+
+    <!-- Search Overlay -->
+    <string name="cd_back_to_map">返回地圖</string>
+    <string name="search_placeholder">搜尋路線 (307)、站牌 (臺北車站) 或車牌 (EAA-105)</string>
+    <string name="cd_clear_search_query">清除搜尋文字</string>
+    <string name="search_online_bus_count">線上 %1$d 輛</string>
+    <string name="search_loading_catalog">正在載入公車路線、站牌與車牌資料…</string>
+    <string name="search_no_results">找不到符合「%1$s」的公車路線、站牌或車牌</string>
+    <string name="search_section_popular_lines">熱門營運中公車路線</string>
+    <string name="search_section_lines_count">公車路線 (%1$d)</string>
+    <string name="search_section_popular_stops">熱門轉乘公車站牌</string>
+    <string name="search_section_stops_count">公車站牌 (%1$d)</string>
+    <string name="search_stop_route_count">%1$d 條路線</string>
+    <string name="search_stop_routes_preview">%1$s 等 %2$d 條路線</string>
+    <string name="search_stop_routes_list">途經路線：%1$s</string>
+    <string name="search_section_pinned_and_live_plates">已釘選與即時營運車牌</string>
+    <string name="search_section_plates_count">即時營運車牌 (%1$d)</string>
+    <string name="search_line_active_count">營運中 %1$d 輛</string>
+    <string name="search_line_view_route">查看路線</string>
+    <string name="search_plate_speed_and_type">%1$d km/h · %2$s · </string>
+    <string name="cd_unpin_plate">取消釘選此車牌</string>
+    <string name="cd_pin_plate">釘選此車牌</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">設定</string>
+    <string name="settings_theme_title">外觀與深色模式</string>
+    <string name="settings_theme_subtitle">同步切換應用程式介面與 3D 向量地圖的淺色／深色主題。</string>
+    <string name="settings_bus_title">雙北即時公車動態</string>
+    <string name="settings_bus_subtitle">於地圖顯示所有營運中公車位置、行駛方向與路線站牌（亦可從地圖右上角快速切換）。</string>
+    <string name="settings_metro_title">雙北捷運路線、站體與出口</string>
+    <string name="settings_metro_subtitle">於所有縮放層級直接顯示捷運各線代表色路線，放大時顯示站點、站體輪廓與連通道及各編號出口（亦可從地圖右上角快速切換）。</string>
+    <string name="settings_youbike_title">雙北 YouBike 2.0 / 2.0E 站點</string>
+    <string name="settings_youbike_subtitle">放大地圖時顯示雙北 YouBike 站點：主圓顯示一般車數、右下小圓顯示可還空位數、上方閃電顯示電輔車數，並依一般車與空位數量自動變色。</string>
+    <string name="settings_3d_buildings_title">3D 立體建築物設定</string>
+    <string name="settings_3d_buildings_subtitle">自訂地圖放大時 (Zoom ≥ 13.5) 的 3D 建築物顯示、不透明度與立體高度比例。</string>
+    <string name="settings_3d_opacity_label">建築物不透明度</string>
+    <string name="settings_percent_default">%1$d% (預設)</string>
+    <string name="settings_percent_value">%1$d%</string>
+    <string name="settings_3d_height_scale_label">建築物立體高度比例</string>
+    <string name="settings_percent_standard">%1$d% (標準)</string>
+    <string name="settings_intervals_title">使用者 GPS 定位更新頻率</string>
+    <string name="settings_intervals_subtitle">公車即時動態、預估到站與 YouBike 站點資訊由伺服器自動即時推播；此設定僅調整裝置 GPS 藍點與跟隨定位鏡頭之感測週期。</string>
+    <string name="settings_interval_option_default">每 %1$d 秒 (預設)</string>
+    <string name="settings_interval_option">每 %1$d 秒</string>
+    <string name="settings_tiles_title">離線地圖圖磚管理 (OpenStreetMap 3D)</string>
+    <string name="settings_tiles_subtitle">手動從 OpenFreeMap 重新下載並更新大台北地區最新 OpenStreetMap 向量圖磚與 3D 建築物資料。</string>
+    <string name="settings_tiles_size_calculating">計算中</string>
+    <string name="settings_tiles_source_custom">已手動更新之最新圖磚</string>
+    <string name="settings_tiles_source_bundled">應用程式內建離線圖磚</string>
+    <string name="settings_tiles_updated_bundled_default">內建預設版本</string>
+    <string name="settings_tiles_status_format">目前狀態：%1$s (%2$s)</string>
+    <string name="settings_tiles_last_updated_format">上次手動更新：%1$s</string>
+    <string name="settings_tiles_downloading_format">正在下載大台北 3D 圖磚：%1$d / %2$d (%3$d%)</string>
+    <string name="settings_tiles_connecting">正在連線圖磚伺服器…</string>
+    <string name="settings_tiles_cancel_update">取消更新</string>
+    <string name="settings_tiles_start_update">手動更新地圖圖磚</string>
+    <string name="settings_tiles_restore_bundled">還原內建圖磚</string>
+
+    <!-- ViewModel Status & Errors -->
+    <string name="error_offline_map_load_failed">離線地圖載入失敗: %1$s</string>
+    <string name="status_last_updated_buses">%1$s · %2$d 輛營運中</string>
+    <string name="error_bus_update_failed">公車資料更新失敗: %1$s</string>
+    <string name="error_network_generic">網路錯誤</string>
+    <string name="tiles_update_connecting_openfreemap">正在連線 OpenFreeMap 圖磚伺服器…</string>
+    <string name="tiles_update_completed">圖磚更新完成！已套用最新大台北 3D 地圖圖磚。</string>
+    <string name="tiles_update_cancelled">已取消手動更新地圖圖磚。</string>
+    <string name="tiles_update_failed">更新失敗：%1$s</string>
+    <string name="tiles_restored_bundled">已還原為應用程式內建離線地圖圖磚。</string>
+
+    <!-- Map Attribution, Data Sources & Open-Source Licenses -->
+    <string name="map_attribution_badge">© OpenStreetMap · OpenFreeMap · ⓘ</string>
+    <string name="settings_about_title">關於、資料來源與授權條款</string>
+    <string name="settings_about_subtitle">本應用程式為獨立開源專案（Apache 2.0），非官方應用程式，與臺北市政府、新北市政府、臺北捷運公司及微笑單車公司無涉。</string>
+    <string name="settings_about_version_format">版本：%1$s</string>
+    <string name="settings_about_open_attributions">檢視地圖版權、資料來源與開源授權</string>
+    <string name="attribution_dialog_title">資料來源、版權與開源授權</string>
+    <string name="attribution_version_format">TaipeiBus v%1$s</string>
+    <string name="attribution_disclaimer_body">免責聲明：本應用程式為獨立開放原始碼專案，與臺北市政府、新北市政府、臺北大眾捷運股份有限公司及微笑單車股份有限公司無任何隸屬或合作關係。即時交通資訊依現況提供，僅供參考。</string>
+    <string name="attribution_section_map_data">地圖與地理資料</string>
+    <string name="attribution_osm_desc">© OpenStreetMap contributors。底圖向量圖磚與大台北捷運路網／站體／出口幾何資料衍生自 OpenStreetMap，依 ODbL 1.0 條款授權。</string>
+    <string name="attribution_openfreemap_desc">3D 向量圖磚與地圖字型（Noto Sans，SIL OFL 1.1）透過 OpenFreeMap 與 OpenMapTiles 架構提供。</string>
+    <string name="attribution_style_desc">地圖樣式與圖示衍生自 OSM Liberty（BSD-3-Clause / CC-BY 4.0）與 Maki Icons（CC0 1.0）。</string>
+    <string name="attribution_section_transit_data">即時交通資料與商標聲明</string>
+    <string name="attribution_taipei_bus_title">臺北市即時公車動態（臺北市政府交通局）</string>
+    <string name="attribution_taipei_bus_desc">公車路線、站牌、即時車輛位置與預估到站時間資料來源為臺北市政府交通局（臺北市政府資料大平臺），依「政府資料開放授權條款－第 1 版」授權使用。</string>
+    <string name="attribution_new_taipei_bus_title">新北市即時公車動態（新北市政府交通局）</string>
+    <string name="attribution_new_taipei_bus_desc">新北市公車路線、站牌、即時車輛位置與預估到站時間資料來源為新北市政府交通局（透過臺北市政府資料大平臺提供），依「政府資料開放授權條款－第 1 版」授權使用。</string>
+    <string name="attribution_youbike_title">雙北 YouBike 2.0 / 2.0E 站點資訊</string>
+    <string name="attribution_youbike_desc">顯示臺北市與新北市公共自行車站點可借車輛與空位參考資訊。「YouBike」為微笑單車股份有限公司之註冊商標。</string>
+    <string name="attribution_metro_title">大台北捷運系統（臺北捷運／新北捷運／桃園機場捷運）</string>
+    <string name="attribution_metro_desc">各路線名稱、編號與代表色僅作交通識別參考，相關名稱與標誌權屬各捷運營運機構所有。</string>
+    <string name="attribution_section_oss">開放原始碼軟體授權</string>
+    <string name="attribution_app_license_desc">Copyright © 2026 TaipeiBus Contributors。原始碼依 Apache License 2.0 授權釋出。</string>
+    <string name="attribution_dialog_close">關閉</string>
+</resources>

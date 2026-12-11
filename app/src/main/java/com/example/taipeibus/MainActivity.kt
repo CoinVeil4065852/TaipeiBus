@@ -6,56 +6,40 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.taipeibus.data.ThemeMode
-import com.example.taipeibus.ui.BusMapScreen
-import com.example.taipeibus.ui.BusMapViewModel
-import com.example.taipeibus.ui.theme.TaipeiBusTheme
+import com.example.taipeibus.platform.createAndroidAppDeps
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val busMapViewModel: BusMapViewModel = viewModel()
-            val themeMode by busMapViewModel.themeModeFlow.collectAsStateWithLifecycle()
-            val systemDark = isSystemInDarkTheme()
-            val isDarkTheme = when (themeMode) {
-                ThemeMode.SYSTEM -> systemDark
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
-            }
-
-            LaunchedEffect(systemDark) {
-                busMapViewModel.updateSystemDarkMode(systemDark)
-            }
-
-            DisposableEffect(isDarkTheme) {
-                val barStyle = if (isDarkTheme) {
-                    SystemBarStyle.dark(Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
-                }
-                enableEdgeToEdge(
-                    statusBarStyle = barStyle,
-                    navigationBarStyle = barStyle,
-                )
-                onDispose {}
-            }
-
-            TaipeiBusTheme(darkTheme = isDarkTheme) {
-                BusMapScreen(
-                    modifier = Modifier.fillMaxSize(),
-                    viewModel = busMapViewModel,
+            val deps = remember(application) {
+                createAndroidAppDeps(
+                    application = application,
+                    backendBaseUrl = BuildConfig.BACKEND_BASE_URL,
+                    backendApiKey = BuildConfig.BACKEND_API_KEY,
+                    appVersionName = BuildConfig.VERSION_NAME,
                 )
             }
+
+            TaipeiBusApp(
+                deps = deps,
+                onDarkThemeChanged = { isDarkTheme ->
+                    val barStyle = if (isDarkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(
+                        statusBarStyle = barStyle,
+                        navigationBarStyle = barStyle,
+                    )
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

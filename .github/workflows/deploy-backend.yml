@@ -6,7 +6,7 @@ on:
       - master
     paths:
       - 'backend/**'
-      - 'shared/src/main/**'
+      - 'shared/src/**'
       - 'shared/build.gradle.kts'
   workflow_dispatch:
 
@@ -41,7 +41,7 @@ jobs:
 
       - name: Run shared and backend tests
         shell: bash
-        run: ./gradlew :shared:test :backend:test --no-daemon
+        run: ./gradlew :shared:jvmTest :backend:test -PskipWasm=true --no-daemon
 
       - name: Compute image metadata
         id: meta

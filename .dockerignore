@@ -3,6 +3,7 @@
 .gradle
 .idea
 app/
+composeApp/
 **/build/
 local.properties
 *.iml

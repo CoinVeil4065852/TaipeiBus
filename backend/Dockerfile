@@ -19,7 +19,7 @@ COPY shared/src ./shared/src
 COPY backend/src ./backend/src
 
 RUN --mount=type=cache,target=/root/.gradle \
-    ./gradlew :backend:shadowJar --no-daemon -x test
+    ./gradlew :backend:shadowJar --no-daemon -x test -PskipWasm=true
 
 # Runtime stage targets the container architecture (linux/arm64 on Oracle Cloud ARM)
 FROM eclipse-temurin:21-jre-alpine AS runtime

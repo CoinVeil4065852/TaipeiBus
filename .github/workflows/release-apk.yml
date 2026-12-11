@@ -6,7 +6,8 @@ on:
       - master
     paths:
       - 'app/**'
-      - 'shared/src/main/**'
+      - 'composeApp/**'
+      - 'shared/src/**'
       - 'shared/build.gradle.kts'
   workflow_dispatch:
 
@@ -110,7 +111,7 @@ jobs:
 
       - name: Run unit tests
         shell: bash
-        run: ./gradlew :app:testDebugUnitTest
+        run: ./gradlew :shared:jvmTest :composeApp:testAndroidHostTest :app:testDebugUnitTest -PskipWasm=true --no-daemon
 
       - name: Build release APK
         shell: bash
@@ -123,8 +124,10 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           ./gradlew :app:assembleRelease \
+            -PskipWasm=true \
             -PappVersionCode="${APP_VERSION_CODE}" \
-            -PappVersionName="${APP_VERSION_NAME}"
+            -PappVersionName="${APP_VERSION_NAME}" \
+            --no-daemon
 
       - name: Clean up decoded keystore
         if: always()
