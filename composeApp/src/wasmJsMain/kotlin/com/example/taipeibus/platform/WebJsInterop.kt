@@ -72,6 +72,7 @@ external interface JsMapHandle : JsAny {
     fun setBusEnabled(enabled: Boolean)
     fun setYouBikeEnabled(enabled: Boolean)
     fun setMetroEnabled(enabled: Boolean)
+    fun setSelectionLabelZoomState(isStationSelected: Boolean, isLineSelected: Boolean)
     fun set3dBuildingSettings(enabled: Boolean, opacityPercent: Int, heightScalePercent: Int)
     fun setHasClickableRouteLines(hasLines: Boolean)
     fun setUserLocation(lat: Double, lon: Double, bearing: Double, accuracy: Double)

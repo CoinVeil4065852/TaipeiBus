@@ -71,7 +71,11 @@ object MapStyleLayerManager {
     const val LAYER_ROUTE_LINE = "taipei-route-line-layer"
     const val LAYER_ROUTE_ARROWS = "taipei-route-line-arrows-layer"
     const val LAYER_ROUTE_STOPS = "taipei-route-stops-layer"
+    const val LAYER_ROUTE_STOPS_LABEL = "taipei-route-stops-label-layer"
     const val LAYER_ROUTE_STOP_SELECTED = "taipei-route-stop-selected-layer"
+
+    private const val BUS_LABEL_MIN_ZOOM = 14.4f
+    private const val ROUTE_STOP_LABEL_MIN_ZOOM = 14.4f
 
     // Topmost layers: same-line opposite buses, same-line buses, pinned buses, and selected bus
     const val LAYER_SAMELINE_OPPOSITE_BUSES_ICON = "taipei-sameline-opposite-buses-icon-layer"
@@ -103,6 +107,19 @@ object MapStyleLayerManager {
         LAYER_PINNED_ROUTE_LINE,
         LAYER_PINNED_ROUTE_CASING,
     )
+
+    fun updateSelectionLabelZoomThresholds(
+        style: Style,
+        isStationSelected: Boolean,
+        isLineSelected: Boolean,
+    ) {
+        val busLabelMinZoom = if (isStationSelected) BUS_LABEL_MIN_ZOOM else 0f
+        style.getLayer(LAYER_SAMELINE_BUSES_LABEL)?.minZoom = busLabelMinZoom
+        style.getLayer(LAYER_SAMELINE_OPPOSITE_BUSES_LABEL)?.minZoom = busLabelMinZoom
+
+        val stopLabelMinZoom = if (isLineSelected) ROUTE_STOP_LABEL_MIN_ZOOM else 0f
+        style.getLayer(LAYER_ROUTE_STOPS_LABEL)?.minZoom = stopLabelMinZoom
+    }
 
     /**
      * Toggles visibility of ONLY the unselected/unpinned "other" buses layer.
@@ -869,6 +886,20 @@ object MapStyleLayerManager {
                     ),
                     PropertyFactory.iconAllowOverlap(true),
                     PropertyFactory.iconIgnorePlacement(true),
+                )
+                .withFilter(
+                    Expression.eq(
+                        Expression.get(GeoJsonSerializer.PROP_STOP_SELECTED),
+                        Expression.literal(0),
+                    ),
+                )
+            style.addLayer(stopsLayer)
+        }
+
+        if (style.getLayer(LAYER_ROUTE_STOPS_LABEL) == null) {
+            val stopsLabelLayer = SymbolLayer(LAYER_ROUTE_STOPS_LABEL, SOURCE_ROUTE_STOPS)
+                .withProperties(
+                    PropertyFactory.visibility(Property.VISIBLE),
                     PropertyFactory.textField(Expression.get(GeoJsonSerializer.PROP_STOP_LABEL)),
                     PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
                     PropertyFactory.textSize(11.5f),
@@ -885,7 +916,7 @@ object MapStyleLayerManager {
                         Expression.literal(0),
                     ),
                 )
-            style.addLayer(stopsLayer)
+            style.addLayer(stopsLabelLayer)
         }
 
         if (style.getLayer(LAYER_ROUTE_STOP_SELECTED) == null) {

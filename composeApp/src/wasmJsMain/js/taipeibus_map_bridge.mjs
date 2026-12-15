@@ -61,7 +61,11 @@ const LAYER_ROUTE_CASING = "taipei-route-line-casing-layer";
 const LAYER_ROUTE_LINE = "taipei-route-line-layer";
 const LAYER_ROUTE_ARROWS = "taipei-route-line-arrows-layer";
 const LAYER_ROUTE_STOPS = "taipei-route-stops-layer";
+const LAYER_ROUTE_STOPS_LABEL = "taipei-route-stops-label-layer";
 const LAYER_ROUTE_STOP_SELECTED = "taipei-route-stop-selected-layer";
+
+const BUS_LABEL_MIN_ZOOM = 14.4;
+const ROUTE_STOP_LABEL_MIN_ZOOM = 14.4;
 
 const LAYER_SAMELINE_OPPOSITE_BUSES_ICON = "taipei-sameline-opposite-buses-icon-layer";
 const LAYER_SAMELINE_OPPOSITE_BUSES_LABEL = "taipei-sameline-opposite-buses-label-layer";
@@ -1351,6 +1355,21 @@ function updateYouBikeVisibility(map, isYouBikeEnabled) {
     }
 }
 
+function setLayerZoomRangeSafe(map, layerId, minzoom, maxzoom) {
+    if (map.getLayer(layerId)) {
+        map.setLayerZoomRange(layerId, minzoom, maxzoom);
+    }
+}
+
+function updateSelectionLabelZoomThresholds(map, isStationSelected, isLineSelected) {
+    const busLabelMinZoom = isStationSelected ? BUS_LABEL_MIN_ZOOM : 0;
+    setLayerZoomRangeSafe(map, LAYER_SAMELINE_BUSES_LABEL, busLabelMinZoom, 24);
+    setLayerZoomRangeSafe(map, LAYER_SAMELINE_OPPOSITE_BUSES_LABEL, busLabelMinZoom, 24);
+
+    const stopLabelMinZoom = isLineSelected ? ROUTE_STOP_LABEL_MIN_ZOOM : 0;
+    setLayerZoomRangeSafe(map, LAYER_ROUTE_STOPS_LABEL, stopLabelMinZoom, 24);
+}
+
 function setupTransitSourcesAndLayers(map, state) {
     const {
         isDarkTheme,
@@ -1880,6 +1899,16 @@ function setupTransitSourcesAndLayers(map, state) {
             "icon-size": ["interpolate", ["linear"], ["zoom"], 11, 0.72, 15, 1.05],
             "icon-allow-overlap": true,
             "icon-ignore-placement": true,
+        },
+    });
+
+    addLayerIfMissing(map, {
+        id: LAYER_ROUTE_STOPS_LABEL,
+        type: "symbol",
+        source: SOURCE_ROUTE_STOPS,
+        filter: ["==", ["get", "stopSelected"], 0],
+        layout: {
+            visibility: "visible",
             "text-field": ["get", "stopLabel"],
             "text-font": ["Noto Sans Regular"],
             "text-size": 11.5,
@@ -2030,6 +2059,12 @@ function setupTransitSourcesAndLayers(map, state) {
             "circle-stroke-color": "#FFFFFF",
         },
     });
+
+    updateSelectionLabelZoomThresholds(
+        map,
+        Boolean(state.isStationSelected),
+        Boolean(state.isLineSelected),
+    );
 }
 
 function buildUserLocationFeatureCollection(loc) {
@@ -2127,6 +2162,8 @@ export function createMapInstance(
         isBusEnabled: Boolean(isBusEnabled),
         isYouBikeEnabled: Boolean(isYouBikeEnabled),
         isMetroEnabled: Boolean(isMetroEnabled),
+        isStationSelected: false,
+        isLineSelected: false,
         is3dBuildingsEnabled: Boolean(is3dBuildingsEnabled),
         building3dOpacityPercent: Number(building3dOpacityPercent),
         building3dHeightScalePercent: Number(building3dHeightScalePercent),
@@ -2377,6 +2414,17 @@ export function createMapInstance(
         setMetroEnabled(enabled) {
             state.isMetroEnabled = Boolean(enabled);
             if (state.styleReady) updateMetroVisibility(map, state.isMetroEnabled);
+        },
+        setSelectionLabelZoomState(isStationSelected, isLineSelected) {
+            state.isStationSelected = Boolean(isStationSelected);
+            state.isLineSelected = Boolean(isLineSelected);
+            if (state.styleReady) {
+                updateSelectionLabelZoomThresholds(
+                    map,
+                    state.isStationSelected,
+                    state.isLineSelected,
+                );
+            }
         },
         set3dBuildingSettings(enabled, opacityPercent, heightScalePercent) {
             state.is3dBuildingsEnabled = Boolean(enabled);

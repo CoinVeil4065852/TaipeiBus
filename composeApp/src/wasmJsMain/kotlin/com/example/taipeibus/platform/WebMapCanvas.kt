@@ -207,6 +207,16 @@ actual fun PlatformMapCanvas(
         mapHandle?.setMetroEnabled(uiState.isMetroEnabled)
     }
 
+    val isStationSelected = uiState.selectedStopGroup != null
+    val isLineSelected = uiState.selectedRoute != null
+    LaunchedEffect(mapHandle, styleReadyVersion, isStationSelected, isLineSelected) {
+        if (!styleReady) return@LaunchedEffect
+        mapHandle?.setSelectionLabelZoomState(
+            isStationSelected = isStationSelected,
+            isLineSelected = isLineSelected,
+        )
+    }
+
     LaunchedEffect(
         mapHandle,
         styleReadyVersion,

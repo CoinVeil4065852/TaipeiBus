@@ -263,6 +263,19 @@ actual fun PlatformMapCanvas(
         }
     }
 
+    val isStationSelected = uiState.selectedStopGroup != null
+    val isLineSelected = uiState.selectedRoute != null
+    LaunchedEffect(styleReadyVersion, isStationSelected, isLineSelected) {
+        if (!styleReady) return@LaunchedEffect
+        mapLibreMap?.style?.let {
+            MapStyleLayerManager.updateSelectionLabelZoomThresholds(
+                style = it,
+                isStationSelected = isStationSelected,
+                isLineSelected = isLineSelected,
+            )
+        }
+    }
+
     LaunchedEffect(
         styleReadyVersion,
         uiState.is3dBuildingsEnabled,
