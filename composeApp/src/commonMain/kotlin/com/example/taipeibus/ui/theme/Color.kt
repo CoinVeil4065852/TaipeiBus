@@ -66,3 +66,18 @@ val YouBikeSpaceTealLight = Color(YouBikeLowSpacesBadgeArgb)
 val YouBikeSpaceTealDark = Color(YouBikeLowSpacesDarkTextArgb)
 val YouBikeNoSpaceIndigoLight = Color(YouBikeNoSpacesBadgeArgb)
 val YouBikeNoSpaceIndigoDark = Color(YouBikeNoSpacesDarkTextArgb)
+
+val OccupancyComfortableBgLight = Color(0xFFE8F5E9)
+val OccupancyComfortableTextLight = Color(0xFF2E7D32)
+val OccupancyComfortableBgDark = Color(0xFF1B5E20)
+val OccupancyComfortableTextDark = Color(0xFF81C784)
+
+val OccupancyNormalBgLight = Color(0xFFFFF3E0)
+val OccupancyNormalTextLight = Color(0xFFEF6C00)
+val OccupancyNormalBgDark = Color(0xFFE65100)
+val OccupancyNormalTextDark = Color(0xFFFFB74D)
+
+val OccupancyCrowdedBgLight = Color(0xFFFFEBEE)
+val OccupancyCrowdedTextLight = Color(0xFFC62828)
+val OccupancyCrowdedBgDark = Color(0xFFB71C1C)
+val OccupancyCrowdedTextDark = Color(0xFFFF8A80)

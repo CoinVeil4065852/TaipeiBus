@@ -9,12 +9,15 @@ import com.example.taipeibus.data.MetroGeoJsonBundle
 import com.example.taipeibus.data.RouteActiveCountInfo
 import com.example.taipeibus.data.ThemeMode
 import com.example.taipeibus.data.YouBikeStation
+import com.example.taipeibus.map.OfflineMapTier
 import com.example.taipeibus.map.TileBundleStatus
 import com.example.taipeibus.proto.v1.ServerMessage
 import com.example.taipeibus.proto.v1.SubscribeFilter
 import com.example.taipeibus.proto.v1.YouBikeStaticCatalog
 import com.example.taipeibus.ui.BusMapUiState
 import com.example.taipeibus.ui.BusMapViewModel
+import com.example.taipeibus.update.AppUpdateCheckResult
+import com.example.taipeibus.update.AppUpdateInfo
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -116,12 +119,15 @@ interface PlatformSettingsStore {
     fun setUserLocationUpdateIntervalSeconds(seconds: Int)
     fun setThemeMode(mode: ThemeMode)
     fun setBusEnabled(enabled: Boolean)
+    fun setAllBusStopsEnabled(enabled: Boolean)
     fun setYouBikeEnabled(enabled: Boolean)
     fun setMetroEnabled(enabled: Boolean)
     fun getPinnedBusIds(): Set<String>
     fun setPinnedBusIds(ids: Set<String>)
     fun getPinnedLineKeys(): Set<String>
     fun setPinnedLineKeys(keys: Set<String>)
+    fun getFavoriteGroupsJson(): String
+    fun setFavoriteGroupsJson(json: String)
     fun set3dBuildingsEnabled(enabled: Boolean)
     fun setBuilding3dOpacityPercent(percent: Int)
     fun setBuilding3dHeightScalePercent(percent: Int)
@@ -139,10 +145,44 @@ interface PlatformMapStyleProvider {
         settings: AppSettings,
         isDarkTheme: Boolean,
     ): Pair<String, TileBundleStatus?>
-    suspend fun downloadLatestTaipeiTiles(
+    suspend fun downloadOfflineTaiwanTiles(
+        tier: OfflineMapTier,
         onProgress: (completed: Int, total: Int) -> Unit,
     ): String
     suspend fun deleteCustomUpdatedTiles()
+    suspend fun clearStreamedTileCache() = Unit
+}
+
+interface PlatformAppUpdater {
+    val supportsInAppUpdate: Boolean
+    suspend fun checkForUpdate(currentVersionName: String): AppUpdateCheckResult
+    suspend fun downloadUpdateApk(
+        info: AppUpdateInfo,
+        onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit,
+    ): String
+
+    fun canRequestPackageInstalls(): Boolean
+    fun openInstallPermissionSettings()
+    fun launchApkInstaller(localFilePath: String): Boolean
+    fun openReleasePage(url: String)
+    fun cleanupDownloadedApks()
+}
+
+object NoOpPlatformAppUpdater : PlatformAppUpdater {
+    override val supportsInAppUpdate: Boolean = false
+    override suspend fun checkForUpdate(currentVersionName: String): AppUpdateCheckResult =
+        AppUpdateCheckResult.UpToDate
+
+    override suspend fun downloadUpdateApk(
+        info: AppUpdateInfo,
+        onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit,
+    ): String = throw UnsupportedOperationException("In-app updates are only supported on Android.")
+
+    override fun canRequestPackageInstalls(): Boolean = false
+    override fun openInstallPermissionSettings() = Unit
+    override fun launchApkInstaller(localFilePath: String): Boolean = false
+    override fun openReleasePage(url: String) = Unit
+    override fun cleanupDownloadedApks() = Unit
 }
 
 class PlatformAppDeps(
@@ -153,6 +193,7 @@ class PlatformAppDeps(
     val metroDataSource: PlatformMetroDataSource,
     val mapStyleProvider: PlatformMapStyleProvider,
     val appVersionName: String,
+    val appUpdater: PlatformAppUpdater = NoOpPlatformAppUpdater,
 )
 
 @Composable

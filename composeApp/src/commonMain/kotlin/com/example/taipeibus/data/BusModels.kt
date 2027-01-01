@@ -48,6 +48,17 @@ data class BusRouteMeta(
             }
 }
 
+enum class BusOccupancyLevel {
+    COMFORTABLE,
+    NORMAL,
+    CROWDED,
+}
+
+enum class BusStopPresence {
+    DEPARTED,
+    AT_STOP,
+}
+
 data class BusInfo(
     val busId: String,
     val routeId: String,
@@ -68,6 +79,10 @@ data class BusInfo(
     val busStatus: String,
     val dataTime: String,
     val dataTimeEpochMillis: Long? = TaipeiTimeParser.parseTaipeiDataTimeMillis(dataTime),
+    val stopId: Int? = null,
+    val stopPresence: BusStopPresence? = null,
+    val occupancyLevel: BusOccupancyLevel? = null,
+    val passengerCount: Int? = null,
 ) {
     private var _normalizedPlate: String? = null
     val normalizedPlate: String
@@ -375,6 +390,16 @@ data class BusLineSearchResult(
     val sampleAnyBusId: String?,
     val pinnedCount: Int,
     val isLinePinned: Boolean = false,
+    val formerRouteNumber: String? = null,
+)
+
+data class MapBusStopCluster(
+    val stopNameZh: String,
+    val clusterCode: String,
+    val hasMultipleClusters: Boolean,
+    val representativeStopId: Int,
+    val latitude: Double,
+    val longitude: Double,
 )
 
 data class BusStopSearchResult(

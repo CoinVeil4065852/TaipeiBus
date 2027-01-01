@@ -33,6 +33,7 @@ private const val SOURCE_OPPOSITE_ROUTE_LINE = "taipei-opposite-route-line-sourc
 private const val SOURCE_OPPOSITE_ROUTE_STOPS = "taipei-opposite-route-stops-source"
 private const val SOURCE_ROUTE_LINE = "taipei-selected-route-line-source"
 private const val SOURCE_ROUTE_STOPS = "taipei-selected-route-stops-source"
+private const val SOURCE_ALL_BUS_STOPS = "taipei-all-bus-stops-source"
 private const val SOURCE_YOUBIKE = "taipei-youbike-source"
 
 @Composable
@@ -69,6 +70,7 @@ actual fun PlatformMapCanvas(
         viewModel.selectBusById(busId = busId, moveCamera = false)
     }
     val currentOnMapStopClicked by rememberUpdatedState(viewModel::onMapStopClicked)
+    val currentOnMapAllBusStopClicked by rememberUpdatedState(viewModel::onMapAllBusStopClicked)
     val currentOnMapRouteLineClicked by rememberUpdatedState(viewModel::onMapRouteLineClicked)
     val currentOnSelectPinnedLineFromMap by rememberUpdatedState(viewModel::selectPinnedLine)
     val currentOnSelectYouBike by rememberUpdatedState(viewModel::selectYouBikeStation)
@@ -127,6 +129,9 @@ actual fun PlatformMapCanvas(
                 onMapStopClicked = { stopId, clusterCode ->
                     currentOnMapStopClicked(stopId, clusterCode.takeIf { it.isNotBlank() })
                 },
+                onMapAllBusStopClicked = { stopId, stopName ->
+                    currentOnMapAllBusStopClicked(stopId, stopName.takeIf { it.isNotBlank() })
+                },
                 onMapRouteLineClicked = { lineKey, goBack, stopId, isOpposite ->
                     currentOnMapRouteLineClicked(
                         lineKey.takeIf { it.isNotBlank() },
@@ -148,9 +153,10 @@ actual fun PlatformMapCanvas(
                 centerLon = MapDefaults.TAIPEI_MAIN_STATION_LON,
                 centerLat = MapDefaults.TAIPEI_MAIN_STATION_LAT,
                 initialZoom = 14.5,
-                initialPitch = if (uiState.is3dMode) 52.0 else 0.0,
+                initialPitch = 48.0,
                 isDarkTheme = uiState.isDarkTheme,
                 isBusEnabled = uiState.isBusEnabled,
+                isAllBusStopsEnabled = uiState.isAllBusStopsEnabled,
                 isYouBikeEnabled = uiState.isYouBikeEnabled,
                 isMetroEnabled = uiState.isMetroEnabled,
                 is3dBuildingsEnabled = uiState.is3dBuildingsEnabled,
@@ -195,6 +201,11 @@ actual fun PlatformMapCanvas(
     LaunchedEffect(mapHandle, styleReadyVersion, uiState.isBusEnabled) {
         if (!styleReady) return@LaunchedEffect
         mapHandle?.setBusEnabled(uiState.isBusEnabled)
+    }
+
+    LaunchedEffect(mapHandle, styleReadyVersion, uiState.isAllBusStopsEnabled) {
+        if (!styleReady) return@LaunchedEffect
+        mapHandle?.setAllBusStopsEnabled(uiState.isAllBusStopsEnabled)
     }
 
     LaunchedEffect(mapHandle, styleReadyVersion, uiState.isYouBikeEnabled) {
@@ -289,6 +300,11 @@ actual fun PlatformMapCanvas(
             }
         }
         launch {
+            viewModel.allBusStopsGeoJsonFlow.collect { json ->
+                handle.setSourceGeoJson(SOURCE_ALL_BUS_STOPS, json)
+            }
+        }
+        launch {
             viewModel.youBikeRenderFlow.collectLatest { payload ->
                 handle.setSourceGeoJson(SOURCE_YOUBIKE, payload.geoJson)
             }
@@ -356,11 +372,5 @@ actual fun PlatformMapCanvas(
             if (userLoc == null) return@collect
             handle.easeToPoint(userLoc.longitude, userLoc.latitude, 15.6, 450)
         }
-    }
-
-    LaunchedEffect(mapHandle, styleReadyVersion, uiState.is3dMode) {
-        val handle = mapHandle ?: return@LaunchedEffect
-        if (!styleReady) return@LaunchedEffect
-        handle.setPitch(if (uiState.is3dMode) 52.0 else 0.0, 450)
     }
 }

@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.taipeibus.data.BusInfo
+import com.example.taipeibus.data.BusOccupancyLevel
 import com.example.taipeibus.data.BusStop
 import com.example.taipeibus.data.SelectedBusRouteOverlay
 import com.example.taipeibus.data.StopEtaInfo
@@ -45,6 +46,18 @@ import com.example.taipeibus.ui.theme.BusBadgeOrange
 import com.example.taipeibus.ui.theme.BusFilterOrange
 import com.example.taipeibus.ui.theme.BusSameLineAmberBg
 import com.example.taipeibus.ui.theme.BusSameLineAmberDarkText
+import com.example.taipeibus.ui.theme.OccupancyComfortableBgDark
+import com.example.taipeibus.ui.theme.OccupancyComfortableBgLight
+import com.example.taipeibus.ui.theme.OccupancyComfortableTextDark
+import com.example.taipeibus.ui.theme.OccupancyComfortableTextLight
+import com.example.taipeibus.ui.theme.OccupancyCrowdedBgDark
+import com.example.taipeibus.ui.theme.OccupancyCrowdedBgLight
+import com.example.taipeibus.ui.theme.OccupancyCrowdedTextDark
+import com.example.taipeibus.ui.theme.OccupancyCrowdedTextLight
+import com.example.taipeibus.ui.theme.OccupancyNormalBgDark
+import com.example.taipeibus.ui.theme.OccupancyNormalBgLight
+import com.example.taipeibus.ui.theme.OccupancyNormalTextDark
+import com.example.taipeibus.ui.theme.OccupancyNormalTextLight
 import com.example.taipeibus.ui.theme.PinnedAccentYellow
 import com.example.taipeibus.ui.theme.PinnedPurple
 import com.example.taipeibus.ui.theme.TaiwanBusPlateBorderWhite
@@ -54,17 +67,21 @@ import com.example.taipeibus.ui.util.carTypeLabel
 import com.example.taipeibus.ui.util.directionLabel
 import com.example.taipeibus.ui.util.endpointsLabel
 import com.example.taipeibus.ui.util.formatLocationTimeDiff
+import com.example.taipeibus.ui.util.label
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import taipeibus.composeapp.generated.resources.Res
 import taipeibus.composeapp.generated.resources.bus_inactive_route_hint
 import taipeibus.composeapp.generated.resources.bus_located_at_format
+import taipeibus.composeapp.generated.resources.bus_occupancy_unknown
+import taipeibus.composeapp.generated.resources.bus_occupancy_with_count_format
 import taipeibus.composeapp.generated.resources.bus_speed_format
-import taipeibus.composeapp.generated.resources.cd_disable_filter_line_only
-import taipeibus.composeapp.generated.resources.cd_enable_filter_line_only
+import taipeibus.composeapp.generated.resources.cd_bus_occupancy
+import taipeibus.composeapp.generated.resources.cd_favorite_bus
 import taipeibus.composeapp.generated.resources.cd_follow_bus
 import taipeibus.composeapp.generated.resources.cd_pin_bus
 import taipeibus.composeapp.generated.resources.cd_stop_follow_bus
+import taipeibus.composeapp.generated.resources.cd_unfavorite_bus
 import taipeibus.composeapp.generated.resources.cd_unpin_bus
 import taipeibus.composeapp.generated.resources.same_line_bus_count
 import kotlin.time.Duration.Companion.seconds
@@ -74,19 +91,21 @@ fun SelectedBusInfoCard(
     bus: BusInfo,
     routeOverlay: SelectedBusRouteOverlay?,
     sameLineBusCount: Int,
-    isFilteringSelectedLineOnly: Boolean,
     isPinned: Boolean,
+    isFavorited: Boolean,
     isFollowingBus: Boolean,
     stopEtas: Map<Int, StopEtaInfo>,
     selectedStopId: Int?,
     isRouteLoading: Boolean,
-    onToggleFilterSelectedLineOnly: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleFollowBus: () -> Unit,
     onSelectStop: (BusStop) -> Unit,
     onViewedStopChanged: (BusStop?) -> Unit = {},
     onOpenRouteDrawer: () -> Unit,
     onDismiss: () -> Unit,
+    routeBuses: List<BusInfo> = emptyList(),
+    onSelectBus: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val isLiveBus = !bus.isInactiveRoutePlaceholder
@@ -154,36 +173,32 @@ fun SelectedBusInfoCard(
             }
         },
         trailingActions = {
-            FilledIconButton(
-                onClick = onToggleFilterSelectedLineOnly,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (isFilteringSelectedLineOnly) {
-                        BusFilterOrange
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    contentColor = if (isFilteringSelectedLineOnly) {
-                        Color.White
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                ),
-                modifier = Modifier.size(34.dp),
-            ) {
-                Icon(
-                    imageVector = AppIcons.FilterAlt,
-                    contentDescription = stringResource(
-                        if (isFilteringSelectedLineOnly) {
-                            Res.string.cd_disable_filter_line_only
+            if (isLiveBus) {
+                FilledIconButton(
+                    onClick = onToggleFavorite,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = if (isFavorited) {
+                            PinnedAccentYellow.copy(alpha = 0.25f)
                         } else {
-                            Res.string.cd_enable_filter_line_only
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        contentColor = if (isFavorited) {
+                            PinnedAccentYellow
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     ),
-                    modifier = Modifier.size(17.dp),
-                )
-            }
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isFavorited) AppIcons.Star else AppIcons.StarBorder,
+                        contentDescription = stringResource(
+                            if (isFavorited) Res.string.cd_unfavorite_bus else Res.string.cd_favorite_bus,
+                        ),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
 
-            if (isLiveBus) {
                 FilledIconButton(
                     onClick = onTogglePin,
                     colors = IconButtonDefaults.filledIconButtonColors(
@@ -245,6 +260,11 @@ fun SelectedBusInfoCard(
                 onSelectStop = onSelectStop,
                 onViewedStopChanged = onViewedStopChanged,
                 initialScrollStopId = initialScrollStopId,
+                routeBuses = routeBuses,
+                lineKey = routeOverlay?.bus?.lineKey ?: bus.lineKey,
+                goBack = routeOverlay?.bus?.goBack ?: bus.goBack,
+                highlightedBusId = bus.busId,
+                onSelectBus = onSelectBus,
                 modifier = sectionModifier,
             )
         },
@@ -363,8 +383,118 @@ private fun BusLiveMetadataSection(
             }
         }
 
-        // Line 2: Live Location Timestamp Pill
-        BusLiveTimestampPill(bus = bus)
+        // Line 2: Occupancy + Live Location Timestamp
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            BusOccupancyPill(
+                occupancyLevel = bus.occupancyLevel,
+                passengerCount = bus.passengerCount,
+                showPassengerCount = true,
+            )
+            BusLiveTimestampPill(bus = bus)
+        }
+    }
+}
+
+@Composable
+internal fun occupancyBadgeColors(level: BusOccupancyLevel?): Pair<Color, Color> {
+    val isDark = isAppInDarkTheme()
+    return when (level) {
+        BusOccupancyLevel.COMFORTABLE -> {
+            if (isDark) {
+                OccupancyComfortableBgDark.copy(alpha = 0.28f) to OccupancyComfortableTextDark
+            } else {
+                OccupancyComfortableBgLight to OccupancyComfortableTextLight
+            }
+        }
+
+        BusOccupancyLevel.NORMAL -> {
+            if (isDark) {
+                OccupancyNormalBgDark.copy(alpha = 0.28f) to OccupancyNormalTextDark
+            } else {
+                OccupancyNormalBgLight to OccupancyNormalTextLight
+            }
+        }
+
+        BusOccupancyLevel.CROWDED -> {
+            if (isDark) {
+                OccupancyCrowdedBgDark.copy(alpha = 0.28f) to OccupancyCrowdedTextDark
+            } else {
+                OccupancyCrowdedBgLight to OccupancyCrowdedTextLight
+            }
+        }
+
+        null -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+}
+
+@Composable
+internal fun occupancyDotColor(level: BusOccupancyLevel?): Color {
+    val isDark = isAppInDarkTheme()
+    return when (level) {
+        BusOccupancyLevel.COMFORTABLE -> {
+            if (isDark) OccupancyComfortableTextDark else OccupancyComfortableTextLight
+        }
+
+        BusOccupancyLevel.NORMAL -> {
+            if (isDark) OccupancyNormalTextDark else OccupancyNormalTextLight
+        }
+
+        BusOccupancyLevel.CROWDED -> {
+            if (isDark) OccupancyCrowdedTextDark else OccupancyCrowdedTextLight
+        }
+
+        null -> MaterialTheme.colorScheme.outline
+    }
+}
+
+@Composable
+internal fun BusOccupancyPill(
+    occupancyLevel: BusOccupancyLevel?,
+    passengerCount: Int?,
+    showPassengerCount: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
+    val (bgColor, textColor) = occupancyBadgeColors(occupancyLevel)
+    val labelText = when {
+        occupancyLevel == null -> stringResource(Res.string.bus_occupancy_unknown)
+        showPassengerCount && passengerCount != null -> stringResource(
+            Res.string.bus_occupancy_with_count_format,
+            occupancyLevel.label(),
+            passengerCount,
+        )
+
+        else -> occupancyLevel.label()
+    }
+
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = bgColor,
+        modifier = modifier,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+        ) {
+            Icon(
+                imageVector = AppIcons.Groups,
+                contentDescription = stringResource(Res.string.cd_bus_occupancy),
+                tint = textColor,
+                modifier = Modifier.size(13.dp),
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = labelText,
+                style = MaterialTheme.typography.labelSmall,
+                color = textColor,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

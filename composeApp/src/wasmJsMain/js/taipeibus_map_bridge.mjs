@@ -12,6 +12,14 @@ let forwardDepth = 0;
 let pointerRouterInstalled = false;
 
 let lightStyleTemplateText = null;
+let cachedOpenFreeMapTileJson = null;
+const TAIWAN_BOUNDS = [118.15, 21.80, 122.15, 26.45];
+const TAIWAN_MAX_BOUNDS = [
+    [118.15, 21.80],
+    [122.15, 26.45],
+];
+const TAIWAN_MIN_ZOOM = 6.5;
+const TAIWAN_MAX_ZOOM = 20;
 const generatedSpriteCache = new Map();
 
 const SOURCE_METRO_STRUCTURES = "taipei-metro-structures-source";
@@ -25,6 +33,7 @@ const SOURCE_OPPOSITE_ROUTE_LINE = "taipei-opposite-route-line-source";
 const SOURCE_OPPOSITE_ROUTE_STOPS = "taipei-opposite-route-stops-source";
 const SOURCE_ROUTE_LINE = "taipei-selected-route-line-source";
 const SOURCE_ROUTE_STOPS = "taipei-selected-route-stops-source";
+const SOURCE_ALL_BUS_STOPS = "taipei-all-bus-stops-source";
 const SOURCE_YOUBIKE = "taipei-youbike-source";
 const SOURCE_USER_LOCATION = "taipei-user-location-source";
 
@@ -40,6 +49,9 @@ const LAYER_METRO_EXITS = "taipei-metro-exits-layer";
 
 const LAYER_OTHER_BUSES_ICON = "taipei-other-buses-icon-layer";
 const LAYER_OTHER_BUSES_LABEL = "taipei-other-buses-label-layer";
+
+const LAYER_ALL_BUS_STOPS_ICON = "taipei-all-bus-stops-icon-layer";
+const LAYER_ALL_BUS_STOPS_LABEL = "taipei-all-bus-stops-label-layer";
 
 const LAYER_YOUBIKE_STATIONS = "taipei-youbike-stations-layer";
 const LAYER_YOUBIKE_SPC_TEXT = "taipei-youbike-spc-text-layer";
@@ -103,6 +115,7 @@ const ALL_TRANSIT_SOURCE_IDS = [
     SOURCE_OPPOSITE_ROUTE_STOPS,
     SOURCE_ROUTE_LINE,
     SOURCE_ROUTE_STOPS,
+    SOURCE_ALL_BUS_STOPS,
     SOURCE_YOUBIKE,
 ];
 
@@ -507,10 +520,34 @@ export async function prepareWebStyleJson(isDarkTheme) {
     }
     const root = JSON.parse(lightStyleTemplateText);
     root.sources = root.sources || {};
-    root.sources.openmaptiles = {
-        type: "vector",
-        url: "https://tiles.openfreemap.org/planet",
-    };
+    if (!cachedOpenFreeMapTileJson) {
+        try {
+            const tileJsonResp = await fetch("https://tiles.openfreemap.org/planet");
+            if (tileJsonResp.ok) {
+                cachedOpenFreeMapTileJson = await tileJsonResp.json();
+            }
+        } catch (_err) {
+            // Fall back to URL source with bounds constraint below.
+        }
+    }
+    if (cachedOpenFreeMapTileJson && Array.isArray(cachedOpenFreeMapTileJson.tiles)) {
+        root.sources.openmaptiles = {
+            type: "vector",
+            tiles: cachedOpenFreeMapTileJson.tiles,
+            minzoom: cachedOpenFreeMapTileJson.minzoom ?? 0,
+            maxzoom: cachedOpenFreeMapTileJson.maxzoom ?? 14,
+            bounds: TAIWAN_BOUNDS,
+            attribution:
+                cachedOpenFreeMapTileJson.attribution ||
+                "© OpenStreetMap contributors",
+        };
+    } else {
+        root.sources.openmaptiles = {
+            type: "vector",
+            url: "https://tiles.openfreemap.org/planet",
+            bounds: TAIWAN_BOUNDS,
+        };
+    }
     root.sprite = new URL("assets/sprites/liberty", window.location.href).href;
     root.glyphs = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
 
@@ -1216,7 +1253,7 @@ function ensureAllSprites(map, isDarkTheme, knownExitBadges) {
         );
     }
 
-    for (let codeChar = 65; codeChar <= 72; codeChar++) {
+    for (let codeChar = 65; codeChar <= 90; codeChar++) {
         const code = String.fromCharCode(codeChar);
         addImageIfMissing(
             map,
@@ -1342,6 +1379,11 @@ function updateBusVisibility(map, isBusEnabled) {
     setVis(map, LAYER_OTHER_BUSES_LABEL, isBusEnabled);
 }
 
+function updateAllBusStopsVisibility(map, isAllBusStopsEnabled) {
+    setVis(map, LAYER_ALL_BUS_STOPS_ICON, isAllBusStopsEnabled);
+    setVis(map, LAYER_ALL_BUS_STOPS_LABEL, isAllBusStopsEnabled);
+}
+
 function updateYouBikeVisibility(map, isYouBikeEnabled) {
     for (const id of [
         LAYER_YOUBIKE_STATIONS,
@@ -1374,6 +1416,7 @@ function setupTransitSourcesAndLayers(map, state) {
     const {
         isDarkTheme,
         isBusEnabled,
+        isAllBusStopsEnabled,
         isYouBikeEnabled,
         isMetroEnabled,
         is3dBuildingsEnabled,
@@ -1403,6 +1446,7 @@ function setupTransitSourcesAndLayers(map, state) {
     addSourceIfMissing(map, SOURCE_OPPOSITE_ROUTE_STOPS, sourceDataCache.get(SOURCE_OPPOSITE_ROUTE_STOPS), stationSourceOpts);
     addSourceIfMissing(map, SOURCE_ROUTE_LINE, sourceDataCache.get(SOURCE_ROUTE_LINE), routeLineSourceOpts);
     addSourceIfMissing(map, SOURCE_ROUTE_STOPS, sourceDataCache.get(SOURCE_ROUTE_STOPS), stationSourceOpts);
+    addSourceIfMissing(map, SOURCE_ALL_BUS_STOPS, sourceDataCache.get(SOURCE_ALL_BUS_STOPS), stationSourceOpts);
     addSourceIfMissing(map, SOURCE_YOUBIKE, sourceDataCache.get(SOURCE_YOUBIKE), stationSourceOpts);
     addSourceIfMissing(map, SOURCE_USER_LOCATION, buildUserLocationFeatureCollection(userLocation), { maxzoom: 18 });
 
@@ -1411,6 +1455,7 @@ function setupTransitSourcesAndLayers(map, state) {
     const stopLabelColor = isDarkTheme ? "#F1F5F9" : "#1E293B";
     const metroVis = isMetroEnabled ? "visible" : "none";
     const busVis = isBusEnabled ? "visible" : "none";
+    const allBusStopsVis = isAllBusStopsEnabled ? "visible" : "none";
     const youBikeVis = isYouBikeEnabled ? "visible" : "none";
 
     // 0. Metro layers
@@ -1588,6 +1633,42 @@ function setupTransitSourcesAndLayers(map, state) {
             "text-color": otherBusLabelColor,
             "text-halo-color": labelHaloColor,
             "text-halo-width": 1.6,
+        },
+    });
+
+    // 1b. All bus stops layer (visible when toggled on and zoomed in >= 15.0)
+    addLayerIfMissing(map, {
+        id: LAYER_ALL_BUS_STOPS_ICON,
+        type: "symbol",
+        source: SOURCE_ALL_BUS_STOPS,
+        minzoom: 15.0,
+        layout: {
+            visibility: allBusStopsVis,
+            "icon-image": ["get", "stopIcon"],
+            "icon-size": ["interpolate", ["linear"], ["zoom"], 15.0, 0.70, 17.0, 0.96],
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true,
+        },
+    });
+
+    addLayerIfMissing(map, {
+        id: LAYER_ALL_BUS_STOPS_LABEL,
+        type: "symbol",
+        source: SOURCE_ALL_BUS_STOPS,
+        minzoom: 15.4,
+        layout: {
+            visibility: allBusStopsVis,
+            "text-field": ["get", "stopLabel"],
+            "text-font": ["Noto Sans Regular"],
+            "text-size": 10.5,
+            "text-offset": [0, 1.15],
+            "text-anchor": "top",
+            "text-optional": true,
+        },
+        paint: {
+            "text-color": stopLabelColor,
+            "text-halo-color": labelHaloColor,
+            "text-halo-width": 1.5,
         },
     });
 
@@ -2121,6 +2202,7 @@ export function createMapCallbacks(
     onCameraIdle,
     onSelectBus,
     onMapStopClicked,
+    onMapAllBusStopClicked,
     onMapRouteLineClicked,
     onSelectPinnedLine,
     onSelectYouBike,
@@ -2132,6 +2214,7 @@ export function createMapCallbacks(
         onCameraIdle,
         onSelectBus,
         onMapStopClicked,
+        onMapAllBusStopClicked,
         onMapRouteLineClicked,
         onSelectPinnedLine,
         onSelectYouBike,
@@ -2147,6 +2230,7 @@ export function createMapInstance(
     initialPitch,
     isDarkTheme,
     isBusEnabled,
+    isAllBusStopsEnabled,
     isYouBikeEnabled,
     isMetroEnabled,
     is3dBuildingsEnabled,
@@ -2160,6 +2244,7 @@ export function createMapInstance(
     const state = {
         isDarkTheme: Boolean(isDarkTheme),
         isBusEnabled: Boolean(isBusEnabled),
+        isAllBusStopsEnabled: Boolean(isAllBusStopsEnabled),
         isYouBikeEnabled: Boolean(isYouBikeEnabled),
         isMetroEnabled: Boolean(isMetroEnabled),
         isStationSelected: false,
@@ -2182,6 +2267,9 @@ export function createMapInstance(
         style: parsedInitialStyle,
         center: [Number(centerLon), Number(centerLat)],
         zoom: Number(initialZoom),
+        minZoom: TAIWAN_MIN_ZOOM,
+        maxZoom: TAIWAN_MAX_ZOOM,
+        maxBounds: TAIWAN_MAX_BOUNDS,
         pitch: Number(initialPitch),
         bearing: 0,
         attributionControl: false,
@@ -2353,6 +2441,22 @@ export function createMapInstance(
             }
         }
 
+        // 4b. All bus stops (when toggled on)
+        if (state.isAllBusStopsEnabled) {
+            const allStopFeatures = queryRenderedInExistingLayers(map, hitBox, [
+                LAYER_ALL_BUS_STOPS_ICON,
+            ]);
+            const topAllStop = pickNearestFeature(map, pt, allStopFeatures) || allStopFeatures[0];
+            const allStopId = Number(topAllStop?.properties?.stopId);
+            if (Number.isFinite(allStopId) && allStopId > 0) {
+                const stopName = topAllStop?.properties?.stopName
+                    ? String(topAllStop.properties.stopName)
+                    : "";
+                callbacks.onMapAllBusStopClicked(allStopId, stopName);
+                return;
+            }
+        }
+
         // 5. YouBike stations
         const ybFeatures = queryRenderedInExistingLayers(map, hitBox, [
             LAYER_YOUBIKE_SELECTED,
@@ -2406,6 +2510,10 @@ export function createMapInstance(
         setBusEnabled(enabled) {
             state.isBusEnabled = Boolean(enabled);
             if (state.styleReady) updateBusVisibility(map, state.isBusEnabled);
+        },
+        setAllBusStopsEnabled(enabled) {
+            state.isAllBusStopsEnabled = Boolean(enabled);
+            if (state.styleReady) updateAllBusStopsVisibility(map, state.isAllBusStopsEnabled);
         },
         setYouBikeEnabled(enabled) {
             state.isYouBikeEnabled = Boolean(enabled);

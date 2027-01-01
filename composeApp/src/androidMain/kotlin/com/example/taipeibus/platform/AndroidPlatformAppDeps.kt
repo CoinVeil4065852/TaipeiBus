@@ -7,6 +7,8 @@ import com.example.taipeibus.data.AndroidPlatformLocalCacheStore
 import com.example.taipeibus.data.AppSettingsRepository
 import com.example.taipeibus.data.LiveStreamClient
 import com.example.taipeibus.map.AndroidPlatformMapStyleProvider
+import com.example.taipeibus.map.MapTileNetworkConfig
+import com.example.taipeibus.update.AndroidPlatformAppUpdater
 
 fun createAndroidAppDeps(
     application: Application,
@@ -15,6 +17,7 @@ fun createAndroidAppDeps(
     appVersionName: String,
 ): PlatformAppDeps {
     val appContext = application.applicationContext
+    MapTileNetworkConfig.ensureInitialized(appContext)
     return PlatformAppDeps(
         httpClient = AndroidPlatformHttpClient(
             context = appContext,
@@ -31,5 +34,6 @@ fun createAndroidAppDeps(
         metroDataSource = AndroidMetroDataSource(appContext),
         mapStyleProvider = AndroidPlatformMapStyleProvider(appContext),
         appVersionName = appVersionName,
+        appUpdater = AndroidPlatformAppUpdater(appContext),
     )
 }

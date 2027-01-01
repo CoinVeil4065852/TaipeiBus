@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.taipeibus.data.FavoriteItem
+import com.example.taipeibus.data.FavoriteItemType
 import com.example.taipeibus.data.SelectedStopGroupOverlay
 import com.example.taipeibus.platform.PlatformBackHandler
 import com.example.taipeibus.platform.PlatformMapCanvas
@@ -33,6 +38,7 @@ import com.example.taipeibus.ui.bus.BusLineDrawer
 import com.example.taipeibus.ui.bus.BusStopInfoSheet
 import com.example.taipeibus.ui.bus.SelectedBusInfoCard
 import com.example.taipeibus.ui.components.LocalIsDesktopLayout
+import com.example.taipeibus.ui.map.MapLayersPopoverCard
 import com.example.taipeibus.ui.map.MapLoadingOverlayCard
 import com.example.taipeibus.ui.map.MapTopBannersColumn
 import com.example.taipeibus.ui.map.TopRightIconButtonsRow
@@ -45,9 +51,23 @@ fun BusMapScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isDesktop = LocalIsDesktopLayout.current
+    var isLayersMenuOpen by remember { mutableStateOf(false) }
 
-    PlatformBackHandler(enabled = uiState.canNavigateBack) {
-        viewModel.navigateBack()
+    PlatformBackHandler(enabled = uiState.canNavigateBack || isLayersMenuOpen) {
+        if (isLayersMenuOpen) {
+            isLayersMenuOpen = false
+        } else {
+            viewModel.navigateBack()
+        }
+    }
+
+    LaunchedEffect(
+        uiState.selection,
+        uiState.isSearchOpen,
+        uiState.isSettingsOpen,
+        uiState.isCollectionsOpen
+    ) {
+        isLayersMenuOpen = false
     }
 
     val requestLocationPermission = rememberLocationPermissionRequester { granted ->
@@ -61,56 +81,69 @@ fun BusMapScreen(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var showAttributionDialog by remember { mutableStateOf(false) }
 
+    val pinnedCount = uiState.pinnedLineKeys.size + uiState.pinnedBusIds.size
+
     Box(modifier = modifier.fillMaxSize()) {
         PlatformMapCanvas(
             uiState = uiState,
             viewModel = viewModel,
-            onMapInteracted = {},
+            onMapInteracted = { isLayersMenuOpen = false },
             modifier = Modifier.fillMaxSize(),
         )
 
         TopRightIconButtonsRow(
-            isBusEnabled = uiState.isBusEnabled,
-            isMetroEnabled = uiState.isMetroEnabled,
             isFollowingUser = uiState.isFollowingUser,
-            isYouBikeEnabled = uiState.isYouBikeEnabled,
-            is3dMode = uiState.is3dMode,
-            isRefreshing = uiState.isRefreshing,
-            onOpenSearch = viewModel::openSearch,
-            onToggleBus = viewModel::toggleBusEnabled,
-            onToggleMetro = viewModel::toggleMetroEnabled,
+            isLayersMenuOpen = isLayersMenuOpen,
+            pinnedCount = pinnedCount,
+            onOpenSearch = {
+                isLayersMenuOpen = false
+                viewModel.openSearch()
+            },
             onLocationClick = {
+                isLayersMenuOpen = false
                 if (uiState.hasLocationPermission) {
                     viewModel.toggleFollowUserLocation()
                 } else {
                     requestLocationPermission()
                 }
             },
-            onToggleYouBike = viewModel::toggleYouBikeEnabled,
-            onToggle3d = viewModel::toggle3dMode,
-            onRefresh = viewModel::refreshNow,
-            onOpenSettings = viewModel::openSettings,
+            onToggleLayersMenu = { isLayersMenuOpen = !isLayersMenuOpen },
+            onOpenCollections = {
+                isLayersMenuOpen = false
+                viewModel.openCollections()
+            },
+            onOpenSettings = {
+                isLayersMenuOpen = false
+                viewModel.openSettings()
+            },
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = statusBarTop + 10.dp, end = 12.dp, start = 12.dp),
         )
 
+        AnimatedVisibility(
+            visible = isLayersMenuOpen,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = statusBarTop + 60.dp, end = 12.dp),
+        ) {
+            MapLayersPopoverCard(
+                isBusEnabled = uiState.isBusEnabled,
+                isAllBusStopsEnabled = uiState.isAllBusStopsEnabled,
+                isMetroEnabled = uiState.isMetroEnabled,
+                isYouBikeEnabled = uiState.isYouBikeEnabled,
+                isRefreshing = uiState.isRefreshing,
+                onToggleBus = viewModel::toggleBusEnabled,
+                onToggleAllBusStops = viewModel::toggleAllBusStopsEnabled,
+                onToggleMetro = viewModel::toggleMetroEnabled,
+                onToggleYouBike = viewModel::toggleYouBikeEnabled,
+                onRefresh = viewModel::refreshNow,
+            )
+        }
+
         MapTopBannersColumn(
-            isFilteringSelectedLineOnly = uiState.isFilteringSelectedLineOnly,
-            activeRouteName = uiState.activeRouteName,
-            sameLineBusCount = uiState.sameLineBusCount,
-            pinnedLineKeys = uiState.pinnedLineKeys,
-            pinnedLineNames = uiState.pinnedLineNames,
-            activeLineKey = uiState.activeLineKey,
-            pinnedBusIds = uiState.pinnedBusIds,
-            busesById = if (uiState.pinnedBusIds.isEmpty()) emptyMap() else uiState.busesById,
-            selectedBusId = uiState.selectedBus?.busId,
-            onDisableFilterSelectedLineOnly = viewModel::disableFilterSelectedLineOnly,
-            onSelectPinnedLine = viewModel::selectPinnedLineFromTopBar,
-            onUnpinLine = viewModel::togglePinLine,
-            onSelectPinnedBus = viewModel::selectPinnedBusFromTopBar,
-            onUnpinBus = viewModel::togglePinBus,
-            onClearAllPinned = viewModel::clearAllPinnedBuses,
             errorMessage = uiState.errorMessage,
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -172,24 +205,47 @@ fun BusMapScreen(
                 is MapSelectionState.RouteStopsOpen -> {
                     val selectedRoute = sel.routeOverlay
                     if (selectedRoute != null) {
-                        val isLinePinned =
-                            uiState.pinnedLineKeys.contains(selectedRoute.bus.lineKey)
+                        val lineKey = selectedRoute.bus.lineKey
+                        val isLinePinned = uiState.pinnedLineKeys.contains(lineKey)
+                        val routeSubtitle = buildString {
+                            if (selectedRoute.bus.departureZh.isNotBlank() && selectedRoute.bus.destinationZh.isNotBlank()) {
+                                append(selectedRoute.bus.departureZh)
+                                append(" ↔ ")
+                                append(selectedRoute.bus.destinationZh)
+                            }
+                        }
+                        val lineFavItem = FavoriteItem(
+                            type = FavoriteItemType.LINE,
+                            key = lineKey,
+                            label = selectedRoute.bus.routeName.ifBlank { lineKey },
+                            subtitle = routeSubtitle,
+                        )
+                        val isLineFavorited =
+                            uiState.allFavoritedKeys.contains(lineFavItem.uniqueId)
+
                         BusLineDrawer(
                             routeSelection = selectedRoute,
                             allRoutes = uiState.allRoutes,
                             sameLineBusCount = uiState.sameLineBusCount,
-                            isFilteringSelectedLineOnly = uiState.isFilteringSelectedLineOnly,
                             isLinePinned = isLinePinned,
+                            isLineFavorited = isLineFavorited,
                             stopEtas = uiState.selectedRouteEtas,
                             selectedStopId = uiState.selectedStopId,
                             isRouteLoading = uiState.isRouteLoading,
-                            onToggleFilterSelectedLineOnly = viewModel::toggleFilterSelectedLineOnly,
+                            onToggleFavoriteLine = { viewModel.openFavoritePicker(lineFavItem) },
                             onTogglePinLine = viewModel::togglePinActiveLine,
                             onSelectDirection = viewModel::selectRouteDirection,
                             onSelectStop = viewModel::onStopItemClicked,
                             onViewedStopChanged = viewModel::onViewedRouteStopChanged,
                             onFitRoute = { viewModel.fitRouteOnMap(selectedRoute) },
                             onDismiss = { viewModel.clearSelectedBus() },
+                            routeBuses = uiState.buses,
+                            onSelectBus = { busId ->
+                                viewModel.selectBusById(
+                                    busId,
+                                    moveCamera = true
+                                )
+                            },
                         )
                     }
                 }
@@ -198,17 +254,30 @@ fun BusMapScreen(
                     val selectedBus = sel.bus
                     val isPinned = !selectedBus.isInactiveRoutePlaceholder &&
                         uiState.pinnedBusIds.contains(selectedBus.busId)
+                    val busFavItem = FavoriteItem(
+                        type = FavoriteItemType.BUS,
+                        key = selectedBus.busId,
+                        label = selectedBus.busId,
+                        subtitle = selectedBus.routeName,
+                    )
+                    val isFavorited = !selectedBus.isInactiveRoutePlaceholder &&
+                            uiState.allFavoritedKeys.contains(busFavItem.uniqueId)
+
                     SelectedBusInfoCard(
                         bus = selectedBus,
                         routeOverlay = sel.routeOverlay,
                         sameLineBusCount = uiState.sameLineBusCount,
-                        isFilteringSelectedLineOnly = uiState.isFilteringSelectedLineOnly,
                         isPinned = isPinned,
+                        isFavorited = isFavorited,
                         isFollowingBus = uiState.followingBusId == selectedBus.busId,
                         stopEtas = uiState.selectedRouteEtas,
                         selectedStopId = uiState.selectedStopId,
                         isRouteLoading = uiState.isRouteLoading,
-                        onToggleFilterSelectedLineOnly = viewModel::toggleFilterSelectedLineOnly,
+                        onToggleFavorite = {
+                            if (!selectedBus.isInactiveRoutePlaceholder) {
+                                viewModel.openFavoritePicker(busFavItem)
+                            }
+                        },
                         onTogglePin = {
                             if (!selectedBus.isInactiveRoutePlaceholder) {
                                 viewModel.togglePinBus(selectedBus.busId)
@@ -219,6 +288,13 @@ fun BusMapScreen(
                         onViewedStopChanged = viewModel::onViewedRouteStopChanged,
                         onOpenRouteDrawer = { viewModel.selectActiveRouteLine(fromBusCard = true) },
                         onDismiss = { viewModel.clearSelectedBus() },
+                        routeBuses = uiState.buses,
+                        onSelectBus = { busId ->
+                            viewModel.selectBusById(
+                                busId,
+                                moveCamera = true
+                            )
+                        },
                     )
                 }
 
@@ -229,17 +305,30 @@ fun BusMapScreen(
                             clusters = emptyList(),
                             selectedClusterCode = "A",
                         )
+                    val activeCluster = stopGroup.activeCluster
+                    val stopFavItem = FavoriteItem(
+                        type = FavoriteItemType.STOP,
+                        key = stopGroup.stopNameZh,
+                        label = stopGroup.stopNameZh,
+                        subtitle = activeCluster?.directionHint.orEmpty(),
+                        stopId = activeCluster?.stopIds?.firstOrNull() ?: sel.targetStopId,
+                        clusterCode = activeCluster?.code,
+                        latitude = activeCluster?.latitude,
+                        longitude = activeCluster?.longitude,
+                    )
+                    val isStopFavorited = uiState.allFavoritedKeys.contains(stopFavItem.uniqueId)
+
                     BusStopInfoSheet(
                         stopGroupOverlay = stopGroup,
                         stopEtas = uiState.selectedRouteEtas,
                         activeBusCountsByLineDirection = uiState.activeStopBusCountsByLineDirection,
                         totalServingActiveBusCount = uiState.totalServingActiveBusCount,
                         pinnedLineKeys = uiState.pinnedLineKeys,
-                        isFilteringSelectedLineOnly = uiState.isFilteringSelectedLineOnly,
+                        isStopFavorited = isStopFavorited,
                         isLoading = uiState.isRouteLoading,
                         onSelectCluster = viewModel::selectStopCluster,
                         onSelectRouteFromStop = viewModel::selectRouteFromStop,
-                        onToggleFilterSelectedLineOnly = viewModel::toggleFilterSelectedLineOnly,
+                        onToggleFavoriteStop = { viewModel.openFavoritePicker(stopFavItem) },
                         onDismiss = { viewModel.clearSelectedBus() },
                         passingStopFilter = uiState.stopPassingFilter,
                         onOpenPassingStopFilterSearch = viewModel::openPassingStopFilterSearch,
@@ -256,6 +345,47 @@ fun BusMapScreen(
 
                 MapSelectionState.None -> Unit
             }
+        }
+
+        AnimatedVisibility(
+            visible = uiState.isCollectionsOpen,
+            enter = slideInVertically(initialOffsetY = { it }),
+            exit = slideOutVertically(targetOffsetY = { it }),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            CollectionsScreen(
+                initialTab = uiState.collectionsInitialTab,
+                pinnedLineKeys = uiState.pinnedLineKeys,
+                pinnedLineNames = uiState.pinnedLineNames,
+                pinnedBusIds = uiState.pinnedBusIds,
+                busesById = uiState.busesById,
+                allRoutes = uiState.allRoutes,
+                routeActiveCounts = uiState.routeActiveCounts,
+                favoriteGroups = uiState.favoriteGroups,
+                allFavoritedKeys = uiState.allFavoritedKeys,
+                onSelectPinnedLine = { lineKey ->
+                    viewModel.closeCollections()
+                    viewModel.selectPinnedLineFromTopBar(lineKey)
+                },
+                onUnpinLine = viewModel::togglePinLine,
+                onSelectPinnedBus = { busId ->
+                    viewModel.closeCollections()
+                    viewModel.selectPinnedBusFromTopBar(busId)
+                },
+                onUnpinBus = viewModel::togglePinBus,
+                onTogglePinLine = viewModel::togglePinLine,
+                onTogglePinBus = viewModel::togglePinBus,
+                onClearAllPinned = viewModel::clearAllPinnedBuses,
+                onOpenFavoritePicker = viewModel::openFavoritePicker,
+                onCreateGroup = { name -> viewModel.createFavoriteGroup(name) },
+                onRenameGroup = viewModel::renameFavoriteGroup,
+                onDeleteGroup = viewModel::deleteFavoriteGroup,
+                onTogglePinGroup = viewModel::togglePinFavoriteGroup,
+                onRemoveItemFromGroup = viewModel::removeItemFromFavoriteGroup,
+                onAddItemsToGroup = viewModel::openSearchToAddToFavoriteGroup,
+                onOpenFavoriteItem = viewModel::openFavoriteItemOnMap,
+                onNavigateBack = viewModel::closeCollections,
+            )
         }
 
         AnimatedVisibility(
@@ -280,6 +410,15 @@ fun BusMapScreen(
                 onClose = viewModel::closeSearch,
                 passingFilterOriginStopName = uiState.passingFilterOriginStopName,
                 isLoadingRemote = uiState.isSearchLoadingRemote,
+                pinnedLineKeys = uiState.pinnedLineKeys,
+                allFavoritedKeys = uiState.allFavoritedKeys,
+                onOpenFavoritePicker = viewModel::openFavoritePicker,
+                targetFavoriteGroup = uiState.targetFavoriteGroup,
+                onToggleItemInTargetGroup = { item ->
+                    uiState.addingToFavoriteGroupId?.let { groupId ->
+                        viewModel.toggleItemInFavoriteGroup(groupId, item)
+                    }
+                },
             )
         }
 
@@ -292,6 +431,7 @@ fun BusMapScreen(
             SettingsScreen(
                 currentThemeMode = uiState.themeMode,
                 isBusEnabled = uiState.isBusEnabled,
+                isAllBusStopsEnabled = uiState.isAllBusStopsEnabled,
                 isMetroEnabled = uiState.isMetroEnabled,
                 isYouBikeEnabled = uiState.isYouBikeEnabled,
                 is3dBuildingsEnabled = uiState.is3dBuildingsEnabled,
@@ -302,8 +442,11 @@ fun BusMapScreen(
                 tileUpdateProgress = uiState.tileUpdateProgress,
                 appVersionName = viewModel.appVersionName,
                 supportsOfflineTileManagement = viewModel.supportsOfflineTileManagement,
+                supportsInAppUpdate = viewModel.supportsInAppUpdate,
+                appUpdateState = uiState.appUpdateState,
                 onSelectThemeMode = viewModel::setThemeMode,
                 onToggleBus = viewModel::setBusEnabled,
+                onToggleAllBusStops = viewModel::setAllBusStopsEnabled,
                 onToggleMetro = viewModel::setMetroEnabled,
                 onToggleYouBike = viewModel::setYouBikeEnabled,
                 onToggle3dBuildings = viewModel::set3dBuildingsEnabled,
@@ -312,8 +455,39 @@ fun BusMapScreen(
                 onSelectUserLocationIntervalSeconds = viewModel::setUserLocationUpdateIntervalSeconds,
                 onStartManualTileUpdate = viewModel::startManualTileUpdate,
                 onCancelTileUpdate = viewModel::cancelManualTileUpdate,
-                onRestoreBundledTiles = viewModel::restoreBundledTiles,
+                onDeleteOfflineMap = viewModel::deleteOfflineMap,
+                onClearStreamedTileCache = viewModel::clearStreamedTileCache,
+                onCheckForUpdate = { viewModel.checkForAppUpdate(isUserInitiated = true) },
+                onOpenUpdateDialog = viewModel::openAppUpdateDialog,
                 onNavigateBack = viewModel::closeSettings,
+            )
+        }
+
+        if (uiState.appUpdateState.showDialog) {
+            AppUpdateDialog(
+                updateState = uiState.appUpdateState,
+                currentVersionName = viewModel.appVersionName,
+                onStartDownload = viewModel::startAppUpdateDownload,
+                onCancelDownload = viewModel::cancelAppUpdateDownload,
+                onOpenInstallPermissionSettings = viewModel::openInstallPermissionSettings,
+                onRetryInstall = viewModel::retryInstallDownloadedApk,
+                onOpenReleasePage = viewModel::openAppUpdateReleasePage,
+                onDismiss = viewModel::dismissAppUpdateDialog,
+            )
+        }
+
+        uiState.favoritePickerItem?.let { pickerItem ->
+            FavoriteGroupPickerDialog(
+                item = pickerItem,
+                groups = uiState.favoriteGroups,
+                onToggleInGroup = viewModel::toggleItemInFavoriteGroup,
+                onCreateGroupAndAdd = { name, item ->
+                    val newGroupId = viewModel.createFavoriteGroup(name)
+                    if (newGroupId != null) {
+                        viewModel.toggleItemInFavoriteGroup(newGroupId, item)
+                    }
+                },
+                onDismiss = viewModel::closeFavoritePicker,
             )
         }
 

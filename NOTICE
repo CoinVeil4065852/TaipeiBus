@@ -9,9 +9,10 @@ DATA & MAP ATTRIBUTIONS
 -----------------------
 
 1. OpenStreetMap
-   Bundled vector tiles (app/src/main/assets/taipei.mbtiles) and Taipei Metro
-   overlay geometry (app/src/main/assets/taipei_metro.json) contain geographic
-   data derived from OpenStreetMap.
+   Online-streamed and optionally downloaded offline vector tiles (via
+   OpenFreeMap) and Taipei Metro overlay geometry
+   (app/src/main/assets/taipei_metro.json) contain geographic data derived from
+   OpenStreetMap.
    Copyright: (c) OpenStreetMap contributors
    License: Open Database License (ODbL) 1.0
    https://www.openstreetmap.org/copyright

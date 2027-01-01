@@ -25,3 +25,6 @@ keystore.properties
 .env
 .env.*
 !.env.example
+
+# Local API documentation & research references (untracked)
+/api-docs/

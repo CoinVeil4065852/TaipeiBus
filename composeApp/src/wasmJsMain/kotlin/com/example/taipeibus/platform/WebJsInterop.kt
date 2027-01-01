@@ -70,6 +70,7 @@ external interface JsMapHandle : JsAny {
     fun setSourceGeoJson(sourceId: String, geoJsonString: String)
     fun ensureMetroExitBadges(badgesCsv: String)
     fun setBusEnabled(enabled: Boolean)
+    fun setAllBusStopsEnabled(enabled: Boolean)
     fun setYouBikeEnabled(enabled: Boolean)
     fun setMetroEnabled(enabled: Boolean)
     fun setSelectionLabelZoomState(isStationSelected: Boolean, isLineSelected: Boolean)
@@ -137,6 +138,7 @@ external object WebMapBridge {
         onCameraIdle: () -> Unit,
         onSelectBus: (String) -> Unit,
         onMapStopClicked: (Int, String) -> Unit,
+        onMapAllBusStopClicked: (Int, String) -> Unit,
         onMapRouteLineClicked: (String, String, Int, Boolean) -> Unit,
         onSelectPinnedLine: (String) -> Unit,
         onSelectYouBike: (String) -> Unit,
@@ -150,6 +152,7 @@ external object WebMapBridge {
         initialPitch: Double,
         isDarkTheme: Boolean,
         isBusEnabled: Boolean,
+        isAllBusStopsEnabled: Boolean,
         isYouBikeEnabled: Boolean,
         isMetroEnabled: Boolean,
         is3dBuildingsEnabled: Boolean,

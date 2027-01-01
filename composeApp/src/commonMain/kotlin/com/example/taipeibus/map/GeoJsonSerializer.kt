@@ -2,6 +2,7 @@ package com.example.taipeibus.map
 
 import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusStop
+import com.example.taipeibus.data.MapBusStopCluster
 import com.example.taipeibus.data.SelectedStopGroupOverlay
 import com.example.taipeibus.data.StopEtaInfo
 import com.example.taipeibus.data.TaggedRoutePolyline
@@ -33,6 +34,7 @@ object GeoJsonSerializer {
     const val TIER_SELECTED = 4
 
     const val PROP_STOP_ID = "stopId"
+    const val PROP_STOP_NAME = "stopName"
     const val PROP_STOP_CLUSTER_CODE = "clusterCode"
     const val PROP_STOP_ICON = "stopIcon"
     const val PROP_STOP_LABEL = "stopLabel"
@@ -579,5 +581,60 @@ object GeoJsonSerializer {
         } else {
             EMPTY_FEATURE_COLLECTION_JSON to emptyList()
         }
+    }
+
+    fun buildAllBusStopsGeoJsonForViewport(
+        clusters: List<MapBusStopCluster>,
+        excludeStopNameZh: String? = null,
+        viewport: CameraViewport? = null,
+    ): String {
+        if (clusters.isEmpty()) return EMPTY_FEATURE_COLLECTION_JSON
+        if (viewport != null && viewport.zoom < CameraViewport.BUS_STOPS_MIN_RENDER_ZOOM) {
+            return EMPTY_FEATURE_COLLECTION_JSON
+        }
+        val sb = StringBuilder(minOf(clusters.size, 256) * 160 + 64)
+        sb.append("""{"type":"FeatureCollection","features":[""")
+        var written = 0
+        for (i in clusters.indices) {
+            val cluster = clusters[i]
+            if (!excludeStopNameZh.isNullOrEmpty() && cluster.stopNameZh == excludeStopNameZh) {
+                continue
+            }
+            if (viewport != null && !viewport.containsWithBusStopsOverscan(
+                    cluster.latitude,
+                    cluster.longitude
+                )
+            ) {
+                continue
+            }
+            val iconId = if (cluster.hasMultipleClusters) {
+                MarkerImageIds.stopClusterImageId(cluster.clusterCode, selected = false)
+            } else {
+                MarkerImageIds.IMAGE_STATION
+            }
+            if (written > 0) sb.append(',')
+            written++
+            sb.append("""{"type":"Feature","geometry":{"type":"Point","coordinates":[""")
+            appendFixed6(sb, cluster.longitude)
+            sb.append(',')
+            appendFixed6(sb, cluster.latitude)
+            sb.append("""]},"properties":{"stopId":""")
+            sb.append(cluster.representativeStopId)
+            sb.append(""","stopName":"""")
+            appendJsonEscaped(sb, cluster.stopNameZh)
+            sb.append("""","clusterCode":"""")
+            appendJsonEscaped(sb, cluster.clusterCode)
+            sb.append("""","stopIcon":"""")
+            appendJsonEscaped(sb, iconId)
+            sb.append("""","stopLabel":"""")
+            if (cluster.hasMultipleClusters) {
+                appendJsonEscaped(sb, "${cluster.clusterCode} · ${cluster.stopNameZh}")
+            } else {
+                appendJsonEscaped(sb, cluster.stopNameZh)
+            }
+            sb.append(""""}}""")
+        }
+        sb.append("]}")
+        return if (written > 0) sb.toString() else EMPTY_FEATURE_COLLECTION_JSON
     }
 }

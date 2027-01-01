@@ -10,6 +10,7 @@ import com.example.taipeibus.platform.CachedBlobRecord
 import com.example.taipeibus.platform.CachedLiveMetadata
 import com.example.taipeibus.proto.v1.YouBikeStaticCatalog
 import com.example.taipeibus.shared.CoordPacker
+import com.example.taipeibus.shared.TaiwanYouBikeAreas
 import com.example.taipeibus.shared.TaipeiTimeUtils
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -118,7 +119,11 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
                 duty_status INTEGER NOT NULL,
                 bus_status INTEGER NOT NULL,
                 data_time_epoch_ms INTEGER NOT NULL,
-                saved_at_ms INTEGER NOT NULL
+                saved_at_ms INTEGER NOT NULL,
+                stop_id INTEGER NOT NULL DEFAULT 0,
+                car_on_stop INTEGER NOT NULL DEFAULT 0,
+                occupancy_level INTEGER NOT NULL DEFAULT 0,
+                passenger_count_plus_one INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent(),
         )
@@ -135,7 +140,12 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // v1 initial schema
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE cached_buses ADD COLUMN stop_id INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE cached_buses ADD COLUMN car_on_stop INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE cached_buses ADD COLUMN occupancy_level INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE cached_buses ADD COLUMN passenger_count_plus_one INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     // ---- KV Blobs (StaticBundle, YouBikeStaticCatalog) ----
@@ -337,7 +347,7 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
     // ---- YouBike Local Station Database ----
 
     fun loadAllYouBikeStations(): List<YouBikeStation> {
-        val out = ArrayList<YouBikeStation>(3000)
+        val out = ArrayList<YouBikeStation>(11000)
         readableDatabase.rawQuery(
             """
             SELECT station_no, area_code_num, name_tw, district_tw, address_tw,
@@ -348,11 +358,7 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
             null,
         ).use { c ->
             while (c.moveToNext()) {
-                val areaCode = if (c.getInt(1) == 5) {
-                    YouBikeStation.AREA_CODE_NEW_TAIPEI
-                } else {
-                    YouBikeStation.AREA_CODE_TAIPEI
-                }
+                val areaCode = TaiwanYouBikeAreas.decodeAreaCode(c.getInt(1))
                 out.add(
                     YouBikeStation(
                         stationNo = c.getString(0),
@@ -383,7 +389,7 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
      * stations that no longer exist in the catalog.
      */
     fun upsertYouBikeStaticCatalog(catalog: YouBikeStaticCatalog, nowMs: Long): List<YouBikeStation> {
-        val existingByNo = HashMap<String, YouBikeStation>(3000)
+        val existingByNo = HashMap<String, YouBikeStation>(11000)
         for (st in loadAllYouBikeStations()) {
             existingByNo[st.stationNo] = st
         }
@@ -437,11 +443,7 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
                 mergedList.add(
                     YouBikeStation(
                         stationNo = rec.station_no,
-                        areaCode = if (rec.area_code_num == 5) {
-                            YouBikeStation.AREA_CODE_NEW_TAIPEI
-                        } else {
-                            YouBikeStation.AREA_CODE_TAIPEI
-                        },
+                        areaCode = TaiwanYouBikeAreas.decodeAreaCode(rec.area_code_num),
                         nameTw = rec.name_tw,
                         districtTw = districtTw,
                         addressTw = rec.address_tw,
@@ -471,7 +473,7 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
         st: YouBikeStation,
         nowMs: Long,
     ) {
-        val areaNum = if (st.areaCode == YouBikeStation.AREA_CODE_NEW_TAIPEI) 5L else 0L
+        val areaNum = (TaiwanYouBikeAreas.encodeAreaCode(st.areaCode) ?: 0).toLong()
         stmt.clearBindings()
         stmt.bindString(1, st.stationNo)
         stmt.bindLong(2, areaNum)
@@ -618,7 +620,8 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
             """
             SELECT bus_id, main_route_id, path_attribute_id, route_name_fallback,
                    go_back, lat_e6, lon_e6, speed, azimuth_x10, car_type,
-                   duty_status, bus_status, data_time_epoch_ms
+                   duty_status, bus_status, data_time_epoch_ms,
+                   stop_id, car_on_stop, occupancy_level, passenger_count_plus_one
             FROM cached_buses
             ORDER BY saved_at_ms DESC
             LIMIT ?
@@ -639,6 +642,12 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
                     ?: resolvedRouteId.ifBlank { busId }
                 val epochMs = c.getLong(12).takeIf { it > 0L }
                 val dataTime = if (epochMs != null) TaipeiTimeUtils.formatTaipeiDataTime(epochMs) else ""
+                val stopId = c.getInt(13).takeIf { it > 0 }
+                val stopPresence = ProtoMappers.decodeStopPresence(c.getInt(14))
+                val occupancyLevel = ProtoMappers.decodeOccupancyLevel(c.getInt(15))
+                val passengerCountPlusOne = c.getInt(16)
+                val passengerCount =
+                    if (passengerCountPlusOne > 0) passengerCountPlusOne - 1 else null
 
                 out.add(
                     BusInfo(
@@ -661,6 +670,10 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
                         busStatus = c.getInt(11).toString(),
                         dataTime = dataTime,
                         dataTimeEpochMillis = epochMs,
+                        stopId = stopId,
+                        stopPresence = stopPresence,
+                        occupancyLevel = occupancyLevel,
+                        passengerCount = passengerCount,
                     ),
                 )
             }
@@ -688,6 +701,10 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
         stmt.bindLong(12, (bus.busStatus.toIntOrNull() ?: 0).toLong())
         stmt.bindLong(13, bus.dataTimeEpochMillis ?: 0L)
         stmt.bindLong(14, nowMs)
+        stmt.bindLong(15, (bus.stopId ?: 0).toLong())
+        stmt.bindLong(16, ProtoMappers.encodeStopPresence(bus.stopPresence).toLong())
+        stmt.bindLong(17, ProtoMappers.encodeOccupancyLevel(bus.occupancyLevel).toLong())
+        stmt.bindLong(18, (bus.passengerCount?.takeIf { it >= 0 }?.plus(1) ?: 0).toLong())
     }
 
     fun replaceCachedBuses(buses: Collection<BusInfo>, nowMs: Long) {
@@ -703,8 +720,9 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
             INSERT OR REPLACE INTO cached_buses(
                 bus_id, main_route_id, path_attribute_id, route_name_fallback,
                 go_back, lat_e6, lon_e6, speed, azimuth_x10, car_type,
-                duty_status, bus_status, data_time_epoch_ms, saved_at_ms
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                duty_status, bus_status, data_time_epoch_ms, saved_at_ms,
+                stop_id, car_on_stop, occupancy_level, passenger_count_plus_one
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
         )
         db.beginTransactionNonExclusive()
@@ -749,8 +767,9 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
                 INSERT OR REPLACE INTO cached_buses(
                     bus_id, main_route_id, path_attribute_id, route_name_fallback,
                     go_back, lat_e6, lon_e6, speed, azimuth_x10, car_type,
-                    duty_status, bus_status, data_time_epoch_ms, saved_at_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    duty_status, bus_status, data_time_epoch_ms, saved_at_ms,
+                    stop_id, car_on_stop, occupancy_level, passenger_count_plus_one
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """.trimIndent(),
             )
         } else {
@@ -888,7 +907,7 @@ class TaipeiBusLocalCacheDb(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "taipeibus_offline_cache.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         const val KEY_STATIC_BUNDLE = "static_bundle"
         const val KEY_YOUBIKE_CATALOG = "youbike_static_catalog"

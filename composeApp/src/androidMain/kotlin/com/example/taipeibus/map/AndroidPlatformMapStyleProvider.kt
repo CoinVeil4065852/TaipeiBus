@@ -20,16 +20,22 @@ class AndroidPlatformMapStyleProvider(context: Context) : PlatformMapStyleProvid
         )
     }
 
-    override suspend fun downloadLatestTaipeiTiles(
+    override suspend fun downloadOfflineTaiwanTiles(
+        tier: OfflineMapTier,
         onProgress: (completed: Int, total: Int) -> Unit,
     ): String {
-        return OfflineTileHelper.downloadLatestTaipeiTiles(
+        return OfflineTileHelper.downloadTaiwanOfflineTiles(
             context = appContext,
+            tier = tier,
             onProgress = onProgress,
         )
     }
 
     override suspend fun deleteCustomUpdatedTiles() {
         OfflineTileHelper.deleteCustomUpdatedTiles(appContext)
+    }
+
+    override suspend fun clearStreamedTileCache() {
+        MapTileNetworkConfig.clearStreamedCache(appContext)
     }
 }

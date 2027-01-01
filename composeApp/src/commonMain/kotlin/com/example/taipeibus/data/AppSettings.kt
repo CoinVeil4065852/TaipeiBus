@@ -25,6 +25,7 @@ enum class ThemeMode(
 data class AppSettings(
     val userLocationUpdateIntervalSeconds: Int = DEFAULT_USER_LOCATION_INTERVAL_SEC,
     val isBusEnabled: Boolean = true,
+    val isAllBusStopsEnabled: Boolean = false,
     val isYouBikeEnabled: Boolean = true,
     val isMetroEnabled: Boolean = true,
     val is3dBuildingsEnabled: Boolean = true,

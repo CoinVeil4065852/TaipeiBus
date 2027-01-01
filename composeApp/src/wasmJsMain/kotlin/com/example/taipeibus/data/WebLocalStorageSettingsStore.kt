@@ -42,6 +42,7 @@ class WebLocalStorageSettingsStore : PlatformSettingsStore {
 
         val themeMode = ThemeMode.fromStorageKey(getItem(KEY_THEME_MODE))
         val busEnabled = getBoolean(KEY_BUS_ENABLED, true)
+        val allBusStopsEnabled = getBoolean(KEY_ALL_BUS_STOPS_ENABLED, false)
         val youBikeEnabled = getBoolean(KEY_YOUBIKE_ENABLED, true)
         val metroEnabled = getBoolean(KEY_METRO_ENABLED, true)
         val buildings3dEnabled = getBoolean(KEY_3D_BUILDINGS_ENABLED, true)
@@ -57,6 +58,7 @@ class WebLocalStorageSettingsStore : PlatformSettingsStore {
         return AppSettings(
             userLocationUpdateIntervalSeconds = userLocInterval,
             isBusEnabled = busEnabled,
+            isAllBusStopsEnabled = allBusStopsEnabled,
             isYouBikeEnabled = youBikeEnabled,
             isMetroEnabled = metroEnabled,
             is3dBuildingsEnabled = buildings3dEnabled,
@@ -82,6 +84,11 @@ class WebLocalStorageSettingsStore : PlatformSettingsStore {
     override fun setBusEnabled(enabled: Boolean) {
         setItem(KEY_BUS_ENABLED, enabled.toString())
         _settings.update { it.copy(isBusEnabled = enabled) }
+    }
+
+    override fun setAllBusStopsEnabled(enabled: Boolean) {
+        setItem(KEY_ALL_BUS_STOPS_ENABLED, enabled.toString())
+        _settings.update { it.copy(isAllBusStopsEnabled = enabled) }
     }
 
     override fun setYouBikeEnabled(enabled: Boolean) {
@@ -136,6 +143,14 @@ class WebLocalStorageSettingsStore : PlatformSettingsStore {
         setItem(KEY_PINNED_LINE_KEYS, serialized)
     }
 
+    override fun getFavoriteGroupsJson(): String {
+        return getItem(KEY_FAVORITE_GROUPS_JSON).orEmpty()
+    }
+
+    override fun setFavoriteGroupsJson(json: String) {
+        setItem(KEY_FAVORITE_GROUPS_JSON, json)
+    }
+
     override fun set3dBuildingsEnabled(enabled: Boolean) {
         setItem(KEY_3D_BUILDINGS_ENABLED, enabled.toString())
         _settings.update { it.copy(is3dBuildingsEnabled = enabled) }
@@ -161,10 +176,12 @@ class WebLocalStorageSettingsStore : PlatformSettingsStore {
         private const val KEY_USER_LOC_UPDATE_INTERVAL_SEC = "taipei_bus_user_loc_update_interval_sec"
         private const val KEY_THEME_MODE = "taipei_bus_theme_mode"
         private const val KEY_BUS_ENABLED = "taipei_bus_bus_enabled"
+        private const val KEY_ALL_BUS_STOPS_ENABLED = "taipei_bus_all_bus_stops_enabled"
         private const val KEY_YOUBIKE_ENABLED = "taipei_bus_youbike_enabled"
         private const val KEY_METRO_ENABLED = "taipei_bus_metro_enabled"
         private const val KEY_PINNED_BUS_IDS = "taipei_bus_pinned_bus_ids_ordered"
         private const val KEY_PINNED_LINE_KEYS = "taipei_bus_pinned_line_keys_ordered"
+        private const val KEY_FAVORITE_GROUPS_JSON = "taipei_bus_favorite_groups_json_v1"
         private const val KEY_3D_BUILDINGS_ENABLED = "taipei_bus_buildings_3d_enabled"
         private const val KEY_3D_BUILDING_OPACITY_PCT = "taipei_bus_building_3d_opacity_pct"
         private const val KEY_3D_BUILDING_HEIGHT_SCALE_PCT = "taipei_bus_building_3d_height_scale_pct"

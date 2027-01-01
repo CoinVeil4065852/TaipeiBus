@@ -3,9 +3,11 @@ package com.example.taipeibus.ui.util
 import androidx.compose.runtime.Composable
 import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusLineSearchResult
+import com.example.taipeibus.data.BusOccupancyLevel
 import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.StopEtaInfo
 import com.example.taipeibus.data.YouBikeStation
+import com.example.taipeibus.shared.TaiwanYouBikeAreas
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import taipeibus.composeapp.generated.resources.Res
@@ -20,6 +22,9 @@ import taipeibus.composeapp.generated.resources.bus_direction_outbound
 import taipeibus.composeapp.generated.resources.bus_direction_outbound_to
 import taipeibus.composeapp.generated.resources.bus_direction_to
 import taipeibus.composeapp.generated.resources.bus_endpoints_both
+import taipeibus.composeapp.generated.resources.bus_occupancy_comfortable
+import taipeibus.composeapp.generated.resources.bus_occupancy_crowded
+import taipeibus.composeapp.generated.resources.bus_occupancy_normal
 import taipeibus.composeapp.generated.resources.bus_time_hours_minutes_ago
 import taipeibus.composeapp.generated.resources.bus_time_inactive_route
 import taipeibus.composeapp.generated.resources.bus_time_just_now
@@ -206,17 +211,30 @@ fun StopEtaInfo.displayTextNonComposable(): String {
 
 @Composable
 fun YouBikeStation.cityNameTw(): String {
-    return when (areaCode) {
+    return when (areaCode.trim().uppercase()) {
         YouBikeStation.AREA_CODE_TAIPEI -> stringResource(Res.string.city_taipei)
         YouBikeStation.AREA_CODE_NEW_TAIPEI -> stringResource(Res.string.city_new_taipei)
-        else -> areaCode
+        else -> TaiwanYouBikeAreas.cityNameTw(areaCode)
     }
 }
 
 fun YouBikeStation.cityNameTwNonComposable(): String {
-    return when (areaCode) {
-        YouBikeStation.AREA_CODE_TAIPEI -> "臺北市"
-        YouBikeStation.AREA_CODE_NEW_TAIPEI -> "新北市"
-        else -> areaCode
+    return TaiwanYouBikeAreas.cityNameTw(areaCode)
+}
+
+@Composable
+fun BusOccupancyLevel.label(): String {
+    return when (this) {
+        BusOccupancyLevel.COMFORTABLE -> stringResource(Res.string.bus_occupancy_comfortable)
+        BusOccupancyLevel.NORMAL -> stringResource(Res.string.bus_occupancy_normal)
+        BusOccupancyLevel.CROWDED -> stringResource(Res.string.bus_occupancy_crowded)
+    }
+}
+
+fun BusOccupancyLevel.labelNonComposable(): String {
+    return when (this) {
+        BusOccupancyLevel.COMFORTABLE -> "舒適"
+        BusOccupancyLevel.NORMAL -> "一般"
+        BusOccupancyLevel.CROWDED -> "擁擠"
     }
 }

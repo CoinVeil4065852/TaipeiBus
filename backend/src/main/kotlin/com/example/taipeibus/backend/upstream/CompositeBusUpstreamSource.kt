@@ -295,14 +295,43 @@ class CompositeBusUpstreamSource(
 
         internal fun pickFresherBus(existing: BusRecord, candidate: BusRecord): BusRecord {
             val timeDiffMs = candidate.data_time_epoch_ms - existing.data_time_epoch_ms
-            if (timeDiffMs > 60_000L) return candidate
-            if (timeDiffMs < -60_000L) return existing
-            val candidateResolved = candidate.main_route_id > 0
-            val existingResolved = existing.main_route_id > 0
-            if (candidateResolved != existingResolved) {
-                return if (candidateResolved) candidate else existing
+            val (winner, loser) = when {
+                timeDiffMs > 60_000L -> candidate to existing
+                timeDiffMs < -60_000L -> existing to candidate
+                else -> {
+                    val candidateResolved = candidate.main_route_id > 0
+                    val existingResolved = existing.main_route_id > 0
+                    when {
+                        candidateResolved != existingResolved -> {
+                            if (candidateResolved) candidate to existing else existing to candidate
+                        }
+
+                        timeDiffMs > 0L -> candidate to existing
+                        else -> existing to candidate
+                    }
+                }
             }
-            return if (timeDiffMs > 0L) candidate else existing
+            if (kotlin.math.abs(timeDiffMs) <= 120_000L && winner.main_route_id == loser.main_route_id) {
+                val mergeStop = winner.stop_id == 0 && loser.stop_id > 0
+                val mergeCarOnStop = winner.car_on_stop == 0 && loser.car_on_stop > 0 &&
+                        (winner.stop_id == 0 || winner.stop_id == loser.stop_id)
+                val mergeOccupancy = winner.occupancy_level == 0 && loser.occupancy_level > 0
+                val mergePassengers =
+                    winner.passenger_count_plus_one == 0 && loser.passenger_count_plus_one > 0
+                if (mergeStop || mergeCarOnStop || mergeOccupancy || mergePassengers) {
+                    return winner.copy(
+                        stop_id = if (mergeStop) loser.stop_id else winner.stop_id,
+                        car_on_stop = if (mergeCarOnStop) loser.car_on_stop else winner.car_on_stop,
+                        occupancy_level = if (mergeOccupancy) loser.occupancy_level else winner.occupancy_level,
+                        passenger_count_plus_one = if (mergePassengers) {
+                            loser.passenger_count_plus_one
+                        } else {
+                            winner.passenger_count_plus_one
+                        },
+                    )
+                }
+            }
+            return winner
         }
     }
 }

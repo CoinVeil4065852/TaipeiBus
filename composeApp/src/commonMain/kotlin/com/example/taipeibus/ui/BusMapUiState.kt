@@ -5,6 +5,8 @@ import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.BusSearchResults
 import com.example.taipeibus.data.BusStopSearchResult
+import com.example.taipeibus.data.FavoriteGroup
+import com.example.taipeibus.data.FavoriteItem
 import com.example.taipeibus.data.RouteActiveCountInfo
 import com.example.taipeibus.data.SearchFilterTab
 import com.example.taipeibus.data.SelectedBusRouteOverlay
@@ -15,6 +17,7 @@ import com.example.taipeibus.data.StopRouteEntry
 import com.example.taipeibus.data.ThemeMode
 import com.example.taipeibus.data.YouBikeStation
 import com.example.taipeibus.map.TileBundleStatus
+import com.example.taipeibus.update.AppUpdateState
 
 data class UserLocationState(
     val latitude: Double,
@@ -62,7 +65,6 @@ sealed interface MapSelectionState {
 internal data class SelectionHistoryEntry(
     val selection: MapSelectionState,
     val selectedStopId: Int?,
-    val isFilteringSelectedLineOnly: Boolean,
     val followingBusId: String?,
 )
 
@@ -106,7 +108,6 @@ data class BusMapUiState(
     val selection: MapSelectionState = MapSelectionState.None,
     val hasSelectionBackStack: Boolean = false,
     val cameraCommand: MapCameraCommand? = null,
-    val isFilteringSelectedLineOnly: Boolean = false,
     val sameLineBusCount: Int = 0,
     val selectedRouteEtas: Map<Int, StopEtaInfo> = emptyMap(),
     val selectedStopId: Int? = null,
@@ -118,7 +119,6 @@ data class BusMapUiState(
     val isFollowingUser: Boolean = false,
     val hasLocationPermission: Boolean = false,
     val userLocation: UserLocationState? = null,
-    val is3dMode: Boolean = true,
     val is3dBuildingsEnabled: Boolean = true,
     val building3dOpacityPercent: Int = AppSettings.DEFAULT_BUILDING_OPACITY_PERCENT,
     val building3dHeightScalePercent: Int = AppSettings.DEFAULT_BUILDING_HEIGHT_SCALE_PERCENT,
@@ -126,15 +126,24 @@ data class BusMapUiState(
     val errorMessage: String? = null,
     // Feature toggles
     val isBusEnabled: Boolean = true,
+    val isAllBusStopsEnabled: Boolean = false,
     val isMetroEnabled: Boolean = true,
     val isYouBikeEnabled: Boolean = true,
     val youBikeStations: List<YouBikeStation> = emptyList(),
     val youBikeStationCount: Int = 0,
-    // Settings & manual tile updates
+    // Collections (Pinned & Favorites management)
+    val isCollectionsOpen: Boolean = false,
+    val collectionsInitialTab: Int = 0,
+    val favoriteGroups: List<FavoriteGroup> = emptyList(),
+    val favoritePickerItem: FavoriteItem? = null,
+    val addingToFavoriteGroupId: String? = null,
+    // Settings & offline/streaming map management
     val isSettingsOpen: Boolean = false,
     val userLocationUpdateIntervalSeconds: Int = AppSettings.DEFAULT_USER_LOCATION_INTERVAL_SEC,
     val tileBundleStatus: TileBundleStatus? = null,
     val tileUpdateProgress: TileUpdateProgressState = TileUpdateProgressState(),
+    // In-app update (Android GitHub Releases)
+    val appUpdateState: AppUpdateState = AppUpdateState(),
 ) {
     val selectedBus: BusInfo?
         get() = (selection as? MapSelectionState.BusSelected)?.bus
@@ -272,7 +281,27 @@ data class BusMapUiState(
         }
 
     val canNavigateBack: Boolean
-        get() = isSettingsOpen || isSearchOpen || selection != MapSelectionState.None || hasSelectionBackStack
+        get() = appUpdateState.showDialog ||
+                favoritePickerItem != null ||
+                isCollectionsOpen ||
+                isSettingsOpen ||
+                isSearchOpen ||
+                selection != MapSelectionState.None ||
+                hasSelectionBackStack
+
+    val targetFavoriteGroup: FavoriteGroup?
+        get() = addingToFavoriteGroupId?.let { id -> favoriteGroups.firstOrNull { it.id == id } }
+
+    val allFavoritedKeys: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (favoriteGroups.isEmpty()) return@lazy emptySet()
+        val set = HashSet<String>()
+        for (group in favoriteGroups) {
+            for (item in group.items) {
+                set.add(item.uniqueId)
+            }
+        }
+        set
+    }
 
     val pinnedLineNames: Map<String, String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         if (pinnedLineKeys.isEmpty()) return@lazy emptyMap()

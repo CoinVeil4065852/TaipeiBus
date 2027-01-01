@@ -22,6 +22,7 @@ import com.example.taipeibus.map.GeoJsonSerializer
 import com.example.taipeibus.map.MapControllerHelper
 import com.example.taipeibus.map.MapRenderLoopController
 import com.example.taipeibus.map.MapStyleLayerManager
+import com.example.taipeibus.map.MapTileNetworkConfig
 import com.example.taipeibus.ui.BusMapUiState
 import com.example.taipeibus.ui.BusMapViewModel
 import com.example.taipeibus.ui.MapCameraCommand
@@ -51,7 +52,9 @@ actual fun PlatformMapCanvas(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     remember(context) {
-        MapLibre.getInstance(context.applicationContext)
+        val appContext = context.applicationContext
+        MapLibre.getInstance(appContext)
+        MapTileNetworkConfig.ensureInitialized(appContext)
     }
 
     LaunchedEffect(context) {
@@ -76,6 +79,7 @@ actual fun PlatformMapCanvas(
     var appliedStyleVersion by remember { mutableIntStateOf(-1) }
 
     val currentIsBusEnabled by rememberUpdatedState(uiState.isBusEnabled)
+    val currentIsAllBusStopsEnabled by rememberUpdatedState(uiState.isAllBusStopsEnabled)
     val currentHasClickableRouteLines by rememberUpdatedState(
         uiState.selectedRoute != null ||
             uiState.activeStopCluster != null ||
@@ -85,6 +89,7 @@ actual fun PlatformMapCanvas(
         viewModel.selectBusById(busId = busId, moveCamera = false)
     }
     val currentOnMapStopClicked by rememberUpdatedState(viewModel::onMapStopClicked)
+    val currentOnMapAllBusStopClicked by rememberUpdatedState(viewModel::onMapAllBusStopClicked)
     val currentOnMapRouteLineClicked by rememberUpdatedState(viewModel::onMapRouteLineClicked)
     val currentOnSelectPinnedLineFromMap by rememberUpdatedState(viewModel::selectPinnedLine)
     val currentOnSelectYouBike by rememberUpdatedState(viewModel::selectYouBikeStation)
@@ -130,6 +135,7 @@ actual fun PlatformMapCanvas(
                 style = loadedStyle,
                 isDarkTheme = uiState.isDarkTheme,
                 isBusEnabled = uiState.isBusEnabled,
+                isAllBusStopsEnabled = uiState.isAllBusStopsEnabled,
                 isYouBikeEnabled = uiState.isYouBikeEnabled,
                 isMetroEnabled = uiState.isMetroEnabled,
                 is3dBuildingsEnabled = uiState.is3dBuildingsEnabled,
@@ -239,6 +245,16 @@ actual fun PlatformMapCanvas(
             MapStyleLayerManager.updateBusLayersVisibility(
                 it,
                 uiState.isBusEnabled,
+            )
+        }
+    }
+
+    LaunchedEffect(styleReadyVersion, uiState.isAllBusStopsEnabled) {
+        if (!styleReady) return@LaunchedEffect
+        mapLibreMap?.style?.let {
+            MapStyleLayerManager.updateAllBusStopsLayersVisibility(
+                it,
+                uiState.isAllBusStopsEnabled,
             )
         }
     }
@@ -361,6 +377,12 @@ actual fun PlatformMapCanvas(
             }
         }
         launch {
+            viewModel.allBusStopsGeoJsonFlow.collect { json ->
+                mapLibreMap?.style?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_ALL_BUS_STOPS)
+                    ?.setGeoJson(json)
+            }
+        }
+        launch {
             viewModel.youBikeRenderFlow.collectLatest { payload ->
                 mapLibreMap?.style
                     ?.getSourceAs<GeoJsonSource>(MapStyleLayerManager.SOURCE_YOUBIKE)
@@ -430,20 +452,6 @@ actual fun PlatformMapCanvas(
         }
     }
 
-    LaunchedEffect(styleReadyVersion, uiState.is3dMode) {
-        if (!styleReady) return@LaunchedEffect
-        val map = mapLibreMap ?: return@LaunchedEffect
-        val current = map.cameraPosition
-        map.animateCamera(
-            CameraUpdateFactory.newCameraPosition(
-                CameraPosition.Builder(current)
-                    .tilt(if (uiState.is3dMode) 52.0 else 0.0)
-                    .build(),
-            ),
-            450,
-        )
-    }
-
     AndroidView(
         factory = { mapView },
         modifier = modifier,
@@ -451,6 +459,7 @@ actual fun PlatformMapCanvas(
             if (mapLibreMap == null) {
                 view.getMapAsync { map ->
                     mapLibreMap = map
+                    MapControllerHelper.applyTaiwanCameraConstraints(map)
                     MapControllerHelper.syncCameraViewportToViewModel(map, viewModel)
                     var lastMoveSyncElapsedMs = 0L
 
@@ -609,6 +618,23 @@ actual fun PlatformMapCanvas(
                                 ?.getStringProperty(GeoJsonSerializer.PROP_BUS_ID)
                             if (!clickedOtherBusId.isNullOrBlank()) {
                                 currentOnSelectBusFromMap(clickedOtherBusId)
+                                return@addOnMapClickListener true
+                            }
+                        }
+
+                        // 4b. All bus stops layer (when toggled on)
+                        if (currentIsAllBusStopsEnabled) {
+                            val allStopFeatures = map.queryRenderedFeatures(
+                                hitBox,
+                                MapStyleLayerManager.LAYER_ALL_BUS_STOPS_ICON,
+                            )
+                            val topAllStop = nearestFeature(map, screenPoint, allStopFeatures)
+                            val allStopId = topAllStop
+                                ?.getNumberProperty(GeoJsonSerializer.PROP_STOP_ID)?.toInt()
+                            val allStopName = topAllStop
+                                ?.getStringProperty(GeoJsonSerializer.PROP_STOP_NAME)
+                            if (allStopId != null && allStopId > 0) {
+                                currentOnMapAllBusStopClicked(allStopId, allStopName)
                                 return@addOnMapClickListener true
                             }
                         }

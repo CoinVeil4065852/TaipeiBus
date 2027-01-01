@@ -3,7 +3,13 @@
   "sources": {
     "openmaptiles": {
       "type": "vector",
-      "url": "mbtiles://__MBTILES_PATH__"
+      "url": "mbtiles://__MBTILES_PATH__",
+      "bounds": [
+        118.15,
+        21.80,
+        122.15,
+        26.45
+      ]
     }
   },
   "sprite": "asset://sprites/liberty",
@@ -62,6 +68,9 @@
           1,
           1.5
         ]
+      },
+      "layout": {
+        "visibility": "none"
       }
     },
     {
@@ -170,6 +179,9 @@
         "fill-opacity": 0.8,
         "fill-pattern": "wetland_bg_11",
         "fill-translate-anchor": "map"
+      },
+      "layout": {
+        "visibility": "none"
       }
     },
     {
@@ -187,6 +199,9 @@
       ],
       "paint": {
         "fill-color": "#DEE3CD"
+      },
+      "layout": {
+        "visibility": "none"
       }
     },
     {
@@ -204,6 +219,9 @@
       ],
       "paint": {
         "fill-color": "#DEE3CD"
+      },
+      "layout": {
+        "visibility": "none"
       }
     },
     {
@@ -221,6 +239,9 @@
       ],
       "paint": {
         "fill-color": "hsl(75,37%,81%)"
+      },
+      "layout": {
+        "visibility": "none"
       }
     },
     {
@@ -1596,6 +1617,9 @@
       ],
       "paint": {
         "fill-pattern": "pedestrian_polygon"
+      },
+      "layout": {
+        "visibility": "none"
       }
     },
     {
@@ -1718,7 +1742,8 @@
           20,
           11
         ]
-      }
+      },
+      "minzoom": 16
     },
     {
       "id": "road_link_casing",
@@ -2076,7 +2101,7 @@
       "type": "line",
       "source": "openmaptiles",
       "source-layer": "transportation",
-      "minzoom": 14,
+      "minzoom": 16,
       "filter": [
         "all",
         [
@@ -2140,7 +2165,8 @@
           1,
           20,
           10
-        ]
+        ],
+        "line-opacity": 0.55
       }
     },
     {
@@ -2263,7 +2289,8 @@
           20,
           7.5
         ]
-      }
+      },
+      "minzoom": 16
     },
     {
       "id": "road_link",
@@ -2818,7 +2845,8 @@
       ],
       "layout": {
         "icon-image": "arrow",
-        "symbol-placement": "line"
+        "symbol-placement": "line",
+        "visibility": "none"
       }
     },
     {
@@ -2838,7 +2866,8 @@
       "layout": {
         "icon-image": "arrow",
         "icon-rotate": 180,
-        "symbol-placement": "line"
+        "symbol-placement": "line",
+        "visibility": "none"
       }
     },
     {
@@ -4205,7 +4234,7 @@
       "type": "symbol",
       "source": "openmaptiles",
       "source-layer": "waterway",
-      "minzoom": 10,
+      "minzoom": 13.5,
       "filter": [
         "match",
         [
@@ -4478,7 +4507,8 @@
           0,
           0.6
         ],
-        "text-size": 12
+        "text-size": 12,
+        "visibility": "none"
       },
       "paint": {
         "text-color": "#666",
@@ -4615,7 +4645,8 @@
           0,
           0.6
         ],
-        "text-size": 12
+        "text-size": 12,
+        "visibility": "none"
       },
       "paint": {
         "text-color": "#666",
@@ -4629,7 +4660,7 @@
       "type": "symbol",
       "source": "openmaptiles",
       "source-layer": "poi",
-      "minzoom": 15,
+      "minzoom": 16,
       "filter": [
         "all",
         [
@@ -4705,6 +4736,27 @@
             "class"
           ],
           "railway"
+        ],
+        [
+          "match",
+          [
+            "get",
+            "class"
+          ],
+          [
+            "hospital",
+            "college",
+            "university",
+            "park",
+            "stadium",
+            "museum",
+            "zoo",
+            "library",
+            "town_hall",
+            "theme_park"
+          ],
+          true,
+          false
         ]
       ],
       "layout": {
@@ -4752,13 +4804,14 @@
           0,
           0.6
         ],
-        "text-size": 12
+        "text-size": 11
       },
       "paint": {
         "text-color": "#666",
         "text-halo-blur": 0.5,
         "text-halo-color": "#ffffff",
-        "text-halo-width": 1
+        "text-halo-width": 1,
+        "text-opacity": 0.78
       }
     },
     {
@@ -4766,7 +4819,7 @@
       "type": "symbol",
       "source": "openmaptiles",
       "source-layer": "poi",
-      "minzoom": 12,
+      "minzoom": 13,
       "filter": [
         "match",
         [
@@ -4890,7 +4943,8 @@
           0,
           0.65
         ],
-        "text-size": 11
+        "text-size": 11,
+        "visibility": "none"
       },
       "paint": {
         "text-color": "#00695C",
@@ -4947,7 +5001,8 @@
           12,
           14,
           13
-        ]
+        ],
+        "visibility": "none"
       },
       "paint": {
         "text-color": "hsl(30,23%,62%)",
@@ -4960,7 +5015,7 @@
       "type": "symbol",
       "source": "openmaptiles",
       "source-layer": "transportation_name",
-      "minzoom": 15,
+      "minzoom": 16.5,
       "filter": [
         "all",
         [
@@ -5029,7 +5084,8 @@
       "paint": {
         "text-color": "#666",
         "text-halo-blur": 0.5,
-        "text-halo-width": 1
+        "text-halo-width": 1,
+        "text-opacity": 0.72
       }
     },
     {
@@ -5037,7 +5093,7 @@
       "type": "symbol",
       "source": "openmaptiles",
       "source-layer": "transportation_name",
-      "minzoom": 12.2,
+      "minzoom": 13,
       "filter": [
         "match",
         [
@@ -5092,7 +5148,8 @@
       "paint": {
         "text-color": "#666",
         "text-halo-blur": 0.5,
-        "text-halo-width": 1
+        "text-halo-width": 1,
+        "text-opacity": 0.85
       }
     },
     {
@@ -5100,7 +5157,7 @@
       "type": "symbol",
       "source": "openmaptiles",
       "source-layer": "transportation_name",
-      "minzoom": 8,
+      "minzoom": 11,
       "filter": [
         "all",
         [
@@ -5178,7 +5235,7 @@
       "type": "symbol",
       "source": "openmaptiles",
       "source-layer": "transportation_name",
-      "minzoom": 7,
+      "minzoom": 11,
       "filter": [
         "all",
         [
@@ -5260,7 +5317,7 @@
       "type": "symbol",
       "source": "openmaptiles",
       "source-layer": "transportation_name",
-      "minzoom": 9,
+      "minzoom": 11,
       "filter": [
         "all",
         [
@@ -5393,7 +5450,7 @@
       "type": "symbol",
       "source": "openmaptiles",
       "source-layer": "place",
-      "minzoom": 8,
+      "minzoom": 13.5,
       "filter": [
         "match",
         [
@@ -5452,7 +5509,8 @@
         "text-color": "#333",
         "text-halo-blur": 1,
         "text-halo-color": "#fff",
-        "text-halo-width": 1
+        "text-halo-width": 1,
+        "text-opacity": 0.72
       }
     },
     {
@@ -5460,7 +5518,7 @@
       "type": "symbol",
       "source": "openmaptiles",
       "source-layer": "place",
-      "minzoom": 9,
+      "minzoom": 12.5,
       "filter": [
         "==",
         [

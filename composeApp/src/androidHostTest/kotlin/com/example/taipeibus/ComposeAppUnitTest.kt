@@ -1,11 +1,18 @@
 package com.example.taipeibus
 
 import com.example.taipeibus.data.BusInfo
+import com.example.taipeibus.data.BusOccupancyLevel
 import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.BusStop
+import com.example.taipeibus.data.BusStopPresence
 import com.example.taipeibus.data.BusStopSearchResult
 import com.example.taipeibus.data.EtaStatusCategory
+import com.example.taipeibus.data.FavoriteGroup
+import com.example.taipeibus.data.FavoriteGroupsCodec
+import com.example.taipeibus.data.FavoriteItem
+import com.example.taipeibus.data.FavoriteItemType
 import com.example.taipeibus.data.LiveStreamAccumulator
+import com.example.taipeibus.data.MapBusStopCluster
 import com.example.taipeibus.data.PassingStopCandidate
 import com.example.taipeibus.data.ProtoMappers
 import com.example.taipeibus.data.RouteActiveCountInfo
@@ -26,7 +33,13 @@ import com.example.taipeibus.map.BusPoseInterpolator
 import com.example.taipeibus.map.CameraViewport
 import com.example.taipeibus.map.GeoJsonSerializer
 import com.example.taipeibus.map.GeoMathUtils
+import com.example.taipeibus.map.MapTileNetworkConfig
 import com.example.taipeibus.map.RenderedBusPose
+import com.example.taipeibus.shared.TaiwanMapBounds
+import com.example.taipeibus.update.AndroidPlatformAppUpdater
+import com.example.taipeibus.update.AppUpdateCheckResult
+import com.example.taipeibus.update.AppVersionComparator
+import com.example.taipeibus.update.ReleaseSha256Parser
 import com.example.taipeibus.proto.v1.BusRecord
 import com.example.taipeibus.proto.v1.CompactStopRecord
 import com.example.taipeibus.proto.v1.EstimateRecord
@@ -43,6 +56,7 @@ import com.example.taipeibus.proto.v1.YouBikeRecord
 import com.example.taipeibus.shared.CoordPacker
 import com.example.taipeibus.ui.BusMapUiState
 import com.example.taipeibus.ui.MapSelectionState
+import com.example.taipeibus.ui.bus.computeRouteStopBusPositions
 import com.example.taipeibus.ui.util.cityNameTwNonComposable
 import com.example.taipeibus.ui.util.displayTextNonComposable
 import com.example.taipeibus.ui.util.formatLocationTimeDiffNonComposable
@@ -2047,5 +2061,545 @@ class ComposeAppUnitTest {
         val state4 = acc.apply(followUpDelta, updatedRoutesById, updatedRoutesByPathAttr)!!
         assertFalse(state4.hasUnknownBusRoute)
         assertEquals("706", state4.busesById["103-U7"]!!.routeName)
+    }
+
+    @Test
+    fun protoMapper_decodesStopPresenceAndOccupancyLevels() {
+        val route = BusRouteMeta(
+            id = 101,
+            pathAttributeId = 1010,
+            nameZh = "307",
+            nameEn = "307",
+            pathAttributeName = "307",
+            departureZh = "撫遠街",
+            destinationZh = "板橋前站",
+            providerName = "臺北客運",
+        )
+        val routesById = mapOf(101 to route)
+        val routesByPath = mapOf(1010 to route)
+
+        val unknownBus = ProtoMappers.toBusInfo(
+            record = BusRecord(
+                bus_id = "UNKNOWN-1",
+                main_route_id = 101,
+                path_attribute_id = 1010,
+                lat_e6 = CoordPacker.toE6(25.0462),
+                lon_e6 = CoordPacker.toE6(121.5175),
+            ),
+            routesById = routesById,
+            routesByPathAttr = routesByPath,
+        )
+        assertNull(unknownBus.stopId)
+        assertNull(unknownBus.stopPresence)
+        assertNull(unknownBus.occupancyLevel)
+        assertNull(unknownBus.passengerCount)
+
+        val comfortableEmptyBus = ProtoMappers.toBusInfo(
+            record = BusRecord(
+                bus_id = "COMF-0",
+                main_route_id = 101,
+                path_attribute_id = 1010,
+                lat_e6 = CoordPacker.toE6(25.0462),
+                lon_e6 = CoordPacker.toE6(121.5175),
+                stop_id = 5001,
+                car_on_stop = 2,
+                occupancy_level = 1,
+                passenger_count_plus_one = 1,
+            ),
+            routesById = routesById,
+            routesByPathAttr = routesByPath,
+        )
+        assertEquals(5001, comfortableEmptyBus.stopId)
+        assertEquals(BusStopPresence.AT_STOP, comfortableEmptyBus.stopPresence)
+        assertEquals(BusOccupancyLevel.COMFORTABLE, comfortableEmptyBus.occupancyLevel)
+        assertEquals(0, comfortableEmptyBus.passengerCount)
+
+        val normalBus = ProtoMappers.toBusInfo(
+            record = BusRecord(
+                bus_id = "NORM-25",
+                main_route_id = 101,
+                path_attribute_id = 1010,
+                lat_e6 = CoordPacker.toE6(25.0462),
+                lon_e6 = CoordPacker.toE6(121.5175),
+                stop_id = 5002,
+                car_on_stop = 1,
+                occupancy_level = 2,
+                passenger_count_plus_one = 26,
+            ),
+            routesById = routesById,
+            routesByPathAttr = routesByPath,
+        )
+        assertEquals(5002, normalBus.stopId)
+        assertEquals(BusStopPresence.DEPARTED, normalBus.stopPresence)
+        assertEquals(BusOccupancyLevel.NORMAL, normalBus.occupancyLevel)
+        assertEquals(25, normalBus.passengerCount)
+
+        val crowdedBus = ProtoMappers.toBusInfo(
+            record = BusRecord(
+                bus_id = "CROWD-NULL",
+                main_route_id = 101,
+                path_attribute_id = 1010,
+                lat_e6 = CoordPacker.toE6(25.0462),
+                lon_e6 = CoordPacker.toE6(121.5175),
+                stop_id = 5003,
+                car_on_stop = 2,
+                occupancy_level = 3,
+                passenger_count_plus_one = 0,
+            ),
+            routesById = routesById,
+            routesByPathAttr = routesByPath,
+        )
+        assertEquals(5003, crowdedBus.stopId)
+        assertEquals(BusStopPresence.AT_STOP, crowdedBus.stopPresence)
+        assertEquals(BusOccupancyLevel.CROWDED, crowdedBus.occupancyLevel)
+        assertNull(crowdedBus.passengerCount)
+    }
+
+    @Test
+    fun computeRouteStopBusPositions_mapsAtStopBetweenStopsMultipleBusesAndGpsFallback() {
+        val stops = listOf(
+            BusStop(
+                id = 10,
+                routeId = 101,
+                nameZh = "起點站",
+                nameEn = "Start",
+                seqNo = 1,
+                goBack = "0",
+                longitude = 121.5000,
+                latitude = 25.0000,
+                address = "",
+            ),
+            BusStop(
+                id = 20,
+                routeId = 101,
+                nameZh = "中繼站",
+                nameEn = "Mid",
+                seqNo = 2,
+                goBack = "0",
+                longitude = 121.5040,
+                latitude = 25.0000,
+                address = "",
+            ),
+            BusStop(
+                id = 30,
+                routeId = 101,
+                nameZh = "終點站",
+                nameEn = "End",
+                seqNo = 3,
+                goBack = "0",
+                longitude = 121.5080,
+                latitude = 25.0000,
+                address = "",
+            ),
+        )
+
+        fun bus(
+            id: String,
+            lat: Double,
+            lon: Double,
+            goBack: String = "0",
+            stopId: Int? = null,
+            presence: BusStopPresence? = null,
+            occupancy: BusOccupancyLevel? = null,
+            dutyStatus: String = "1",
+        ) = BusInfo(
+            busId = id,
+            routeId = "101",
+            mainRouteId = 101,
+            pathAttributeId = 101,
+            routeName = "307",
+            subRouteName = "307",
+            departureZh = "起點站",
+            destinationZh = "終點站",
+            providerName = "臺北客運",
+            goBack = goBack,
+            longitude = lon,
+            latitude = lat,
+            speed = 20,
+            azimuth = 90f,
+            carType = "1",
+            dutyStatus = dutyStatus,
+            busStatus = "0",
+            dataTime = "2026-12-11 11:30:00",
+            stopId = stopId,
+            stopPresence = presence,
+            occupancyLevel = occupancy,
+        )
+
+        val buses = listOf(
+            // Primary event: two buses at stop 1 (highlighted BUS-Z must sort first)
+            bus(
+                "BUS-A",
+                25.0000,
+                121.5000,
+                stopId = 20,
+                presence = BusStopPresence.AT_STOP,
+                occupancy = BusOccupancyLevel.COMFORTABLE
+            ),
+            bus(
+                "BUS-Z",
+                25.0000,
+                121.5000,
+                stopId = 20,
+                presence = BusStopPresence.AT_STOP,
+                occupancy = BusOccupancyLevel.CROWDED
+            ),
+            // Primary event: departed from stop 0 -> between stops 0 and 1
+            bus(
+                "BUS-MID-EVT",
+                25.0000,
+                121.5020,
+                stopId = 10,
+                presence = BusStopPresence.DEPARTED,
+                occupancy = BusOccupancyLevel.NORMAL
+            ),
+            // Primary event: departed past last stop -> omitted
+            bus(
+                "BUS-PAST-END",
+                25.0000,
+                121.5080,
+                stopId = 30,
+                presence = BusStopPresence.DEPARTED
+            ),
+            // GPS fallback: very close to stop 0 -> atStop[0]
+            bus("BUS-GPS-AT", 25.0001, 121.5000),
+            // GPS fallback: midpoint between stop 1 and 2 -> betweenStops[1]
+            bus("BUS-GPS-BET", 25.0000, 121.5060),
+            // GPS fallback: >500m away -> ignored
+            bus("BUS-FAR", 25.0200, 121.5040),
+            // Filtered out: opposite direction & ended duty
+            bus(
+                "BUS-OPP",
+                25.0000,
+                121.5040,
+                goBack = "1",
+                stopId = 20,
+                presence = BusStopPresence.AT_STOP
+            ),
+            bus(
+                "BUS-OFF",
+                25.0000,
+                121.5040,
+                dutyStatus = "2",
+                stopId = 20,
+                presence = BusStopPresence.AT_STOP
+            ),
+        )
+
+        val positions = computeRouteStopBusPositions(
+            stops = stops,
+            routeBuses = buses,
+            lineKey = "101",
+            goBack = "0",
+            highlightedBusId = "BUS-Z",
+        )
+
+        assertTrue(positions.hasAnyBus)
+        assertEquals(listOf("BUS-GPS-AT"), positions.atStop[0]?.map { it.busId })
+        assertEquals(listOf("BUS-Z", "BUS-A"), positions.atStop[1]?.map { it.busId })
+        assertNull(positions.atStop[2])
+        assertEquals(listOf("BUS-MID-EVT"), positions.betweenStops[0]?.map { it.busId })
+        assertEquals(listOf("BUS-GPS-BET"), positions.betweenStops[1]?.map { it.busId })
+        assertNull(positions.betweenStops[2])
+    }
+
+    @Test
+    fun busSearchEngine_matchesTaipeiTrunkRoutesByOldNumbers() {
+        fun meta(id: Int, name: String) = BusRouteMeta(
+            id = id,
+            pathAttributeId = id * 10,
+            nameZh = name,
+            nameEn = name,
+            pathAttributeName = name,
+            departureZh = "起點",
+            destinationZh = "終點",
+            providerName = "客運",
+        )
+
+        val routes = listOf(
+            meta(10932, "仁愛幹線"),
+            meta(10293, "民生幹線"),
+            meta(10416, "232"),
+            meta(10417, "忠孝幹線"),
+            meta(10251, "南京幹線"),
+            meta(10231, "民權幹線"),
+            meta(15708, "信義幹線"),
+            meta(15334, "北環幹線"),
+            meta(10142, "南環幹線"),
+            meta(17555, "東環幹線"),
+        )
+
+        val res263 = BusSearchEngine.search(
+            query = "263",
+            tab = SearchFilterTab.ROUTES,
+            liveBuses = emptyList(),
+            allRoutes = routes,
+            pinnedBusIds = emptySet(),
+        )
+        assertEquals("仁愛幹線", res263.lines.first().routeName)
+        assertEquals("263", res263.lines.first().formerRouteNumber)
+
+        val res232 = BusSearchEngine.search(
+            query = "232",
+            tab = SearchFilterTab.ROUTES,
+            liveBuses = emptyList(),
+            allRoutes = routes,
+            pinnedBusIds = emptySet(),
+        )
+        assertEquals(listOf("232", "忠孝幹線"), res232.lines.map { it.routeName })
+        assertEquals("232副", res232.lines[1].formerRouteNumber)
+
+        val queries = mapOf(
+            "518" to "民生幹線",
+            "棕9" to "南京幹線",
+            "br9" to "南京幹線",
+            "紅32" to "民權幹線",
+            "620" to "北環幹線",
+            "綠1" to "南環幹線",
+            "綠16" to "東環幹線",
+            "588" to "信義幹線",
+            "信義新幹線" to "信義幹線",
+        )
+        for ((q, expectedName) in queries) {
+            val res = BusSearchEngine.search(
+                query = q,
+                tab = SearchFilterTab.ROUTES,
+                liveBuses = emptyList(),
+                allRoutes = routes,
+                pinnedBusIds = emptySet(),
+            )
+            assertEquals(
+                "Query '$q' should rank $expectedName first",
+                expectedName,
+                res.lines.first().routeName
+            )
+        }
+    }
+
+    @Test
+    fun favoriteGroupsCodec_roundTripsAndComputesBatchPinState() {
+        val groups = listOf(
+            FavoriteGroup(
+                id = "commute",
+                name = "上班 \"通勤\" \\ 路線",
+                items = listOf(
+                    FavoriteItem(
+                        type = FavoriteItemType.LINE,
+                        key = "10932",
+                        label = "仁愛幹線",
+                        subtitle = "五福新村 ↔ 南港",
+                    ),
+                    FavoriteItem(
+                        type = FavoriteItemType.BUS,
+                        key = "EAA-105",
+                        label = "EAA-105",
+                        subtitle = "307",
+                    ),
+                    FavoriteItem(
+                        type = FavoriteItemType.STOP,
+                        key = "臺北車站",
+                        label = "臺北車站",
+                        subtitle = "往忠孝東路",
+                        stopId = 5001,
+                        clusterCode = "A",
+                        latitude = 25.0462,
+                        longitude = 121.5175,
+                    ),
+                ),
+            ),
+        )
+
+        val encoded = FavoriteGroupsCodec.encode(groups)
+        val decoded = FavoriteGroupsCodec.decode(encoded)
+        assertEquals(groups, decoded)
+
+        val g = decoded.single()
+        assertEquals(2, g.pinnableCount)
+        assertFalse(g.isFullyPinned(pinnedLineKeys = setOf("10932"), pinnedBusIds = emptySet()))
+        assertTrue(
+            g.isFullyPinned(
+                pinnedLineKeys = setOf("10932"),
+                pinnedBusIds = setOf("EAA-105")
+            )
+        )
+    }
+
+    @Test
+    fun geoJsonSerializer_buildAllBusStopsGeoJsonForViewport_respectsMinZoomClusterLabelsAndExclusion() {
+        val clusters = listOf(
+            MapBusStopCluster(
+                stopNameZh = "臺北車站",
+                clusterCode = "A",
+                hasMultipleClusters = true,
+                representativeStopId = 1001,
+                latitude = 25.0462,
+                longitude = 121.5175,
+            ),
+            MapBusStopCluster(
+                stopNameZh = "臺北車站",
+                clusterCode = "B",
+                hasMultipleClusters = true,
+                representativeStopId = 1002,
+                latitude = 25.0458,
+                longitude = 121.5180,
+            ),
+            MapBusStopCluster(
+                stopNameZh = "館前路",
+                clusterCode = "A",
+                hasMultipleClusters = false,
+                representativeStopId = 2001,
+                latitude = 25.0450,
+                longitude = 121.5150,
+            ),
+        )
+
+        val lowZoomVp = CameraViewport(25.03, 25.06, 121.50, 121.54, zoom = 14.2)
+        assertEquals(
+            GeoJsonSerializer.EMPTY_FEATURE_COLLECTION_JSON,
+            GeoJsonSerializer.buildAllBusStopsGeoJsonForViewport(clusters, null, lowZoomVp),
+        )
+
+        val highZoomVp = CameraViewport(25.04, 25.05, 121.51, 121.525, zoom = 15.5)
+        val fcAll = FeatureCollection.fromJson(
+            GeoJsonSerializer.buildAllBusStopsGeoJsonForViewport(clusters, null, highZoomVp),
+        )
+        assertEquals(3, fcAll.features()?.size)
+        val labels =
+            fcAll.features()!!.map { it.getStringProperty(GeoJsonSerializer.PROP_STOP_LABEL) }
+        assertTrue(labels.contains("A · 臺北車站"))
+        assertTrue(labels.contains("B · 臺北車站"))
+        assertTrue(labels.contains("館前路"))
+
+        val fcExcluded = FeatureCollection.fromJson(
+            GeoJsonSerializer.buildAllBusStopsGeoJsonForViewport(clusters, "臺北車站", highZoomVp),
+        )
+        assertEquals(1, fcExcluded.features()?.size)
+        assertEquals(
+            "館前路",
+            fcExcluded.features()!!.single().getStringProperty(GeoJsonSerializer.PROP_STOP_NAME),
+        )
+    }
+
+    @Test
+    fun protoMappers_decodesNonTaipeiYouBikeAreasAndCityNames() {
+        val taichung = ProtoMappers.toYouBikeStation(
+            YouBikeRecord(
+                station_no = "500601001",
+                area_code_num = 1,
+                name_tw = "臺中車站",
+                district_tw = "中區",
+                address_tw = "臺灣大道一段",
+                status = 1,
+                total_spaces = 20,
+                available_bikes = 10,
+                ordinary_bikes = 8,
+                electric_bikes = 2,
+                empty_spaces = 10,
+                forbidden_spaces = 0,
+                lat_e6 = CoordPacker.toE6(24.13785),
+                lon_e6 = CoordPacker.toE6(120.68337),
+                updated_at = "2026-11-02 21:49:32",
+            ),
+        )
+        assertEquals("01", taichung.areaCode)
+        assertEquals("臺中市", taichung.cityNameTwNonComposable())
+
+        val kaohsiung = ProtoMappers.toYouBikeStation(
+            YouBikeRecord(
+                station_no = "501202001",
+                area_code_num = 18,
+                name_tw = "捷運美麗島站",
+                district_tw = "新興區",
+                address_tw = "中山一路",
+                status = 1,
+                total_spaces = 40,
+                available_bikes = 15,
+                ordinary_bikes = 10,
+                electric_bikes = 5,
+                empty_spaces = 25,
+                forbidden_spaces = 0,
+                lat_e6 = CoordPacker.toE6(22.63139),
+                lon_e6 = CoordPacker.toE6(120.30195),
+                updated_at = "2026-11-02 21:49:36",
+            ),
+        )
+        assertEquals("12", kaohsiung.areaCode)
+        assertEquals("高雄市", kaohsiung.cityNameTwNonComposable())
+    }
+
+    @Test
+    fun mapTileNetworkConfig_enforcesTaiwanTileBoundsAndRewritesTileJson() {
+        val (tpX, tpY) = TaiwanMapBounds.lonLatToTileXY(121.5175, 25.0462, 13)
+        val (khX, khY) = TaiwanMapBounds.lonLatToTileXY(120.3014, 22.6273, 13)
+        val (tkX, tkY) = TaiwanMapBounds.lonLatToTileXY(139.6503, 35.6762, 13)
+
+        assertTrue(MapTileNetworkConfig.isAllowedMapTileUrl("https://tiles.openfreemap.org/planet/20261227/13/$tpX/$tpY.pbf"))
+        assertTrue(MapTileNetworkConfig.isAllowedMapTileUrl("https://tiles.openfreemap.org/planet/20261227/13/$khX/$khY.pbf"))
+        assertFalse(MapTileNetworkConfig.isAllowedMapTileUrl("https://tiles.openfreemap.org/planet/20261227/13/$tkX/$tkY.pbf"))
+        assertTrue(MapTileNetworkConfig.isAllowedMapTileUrl("https://tiles.openfreemap.org/fonts/Noto%20Sans%20Regular/0-255.pbf"))
+        assertTrue(MapTileNetworkConfig.isAllowedMapTileUrl("https://tiles.openfreemap.org/planet"))
+
+        val rewritten = MapTileNetworkConfig.rewriteTileJsonBoundsToTaiwan(
+            """{"tilejson":"3.0.0","bounds":[-180,-85,180,85],"tiles":["https://tiles.openfreemap.org/planet/v1/{z}/{x}/{y}.pbf"]}""",
+        )
+        assertTrue(rewritten.contains("\"bounds\":[118.15,21.8,122.15,26.45]"))
+    }
+
+    @Test
+    fun appUpdateHelpers_compareVersionsExtractShaAndParseReleaseJson() {
+        assertTrue(AppVersionComparator.isNewerVersion("1.0.15", "v1.0.16"))
+        assertTrue(AppVersionComparator.isNewerVersion("1.0", "1.0.1"))
+        assertFalse(AppVersionComparator.isNewerVersion("1.0.15", "v1.0.15"))
+        assertFalse(AppVersionComparator.isNewerVersion("1.1.0", "v1.0.99"))
+        assertFalse(AppVersionComparator.isNewerVersion("Web", "v1.0.15"))
+
+        val sampleSha = "cffd3e98f1598ddef3a36de0baa7fab3db7098777ccfc696d857dac52d307263"
+        val body = """
+            ## Build Info
+            - **SHA-256:** `$sampleSha`
+        """.trimIndent()
+        assertEquals(sampleSha, ReleaseSha256Parser.extractSha256(body))
+
+        val releaseJson = """
+            {
+              "tag_name": "v1.0.20",
+              "name": "TaipeiBus v1.0.20",
+              "html_url": "https://github.com/CoinVeil4065852/TaipeiBus/releases/tag/v1.0.20",
+              "body": "## Build Info\n- **SHA-256:** `$sampleSha`",
+              "assets": [
+                {
+                  "name": "TaipeiBus-v1.0.20-x86_64.apk",
+                  "size": 1000,
+                  "browser_download_url": "https://example.com/x86_64.apk"
+                },
+                {
+                  "name": "TaipeiBus-v1.0.20-arm64-v8a.apk",
+                  "size": 48972590,
+                  "browser_download_url": "https://example.com/arm64.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val update = AndroidPlatformAppUpdater.parseGitHubReleaseJson(
+            json = releaseJson,
+            currentVersionName = "1.0.15",
+            supportedAbis = listOf("arm64-v8a", "armeabi-v7a"),
+        )
+        assertTrue(update is AppUpdateCheckResult.UpdateAvailable)
+        val info = (update as AppUpdateCheckResult.UpdateAvailable).info
+        assertEquals("v1.0.20", info.tagName)
+        assertEquals("1.0.20", info.versionName)
+        assertEquals("TaipeiBus-v1.0.20-arm64-v8a.apk", info.apkAssetName)
+        assertEquals("https://example.com/arm64.apk", info.apkDownloadUrl)
+        assertEquals(48972590L, info.apkSizeBytes)
+        assertEquals(sampleSha, info.expectedSha256)
+
+        val upToDate = AndroidPlatformAppUpdater.parseGitHubReleaseJson(
+            json = releaseJson,
+            currentVersionName = "1.0.20",
+            supportedAbis = listOf("arm64-v8a"),
+        )
+        assertTrue(upToDate is AppUpdateCheckResult.UpToDate)
     }
 }

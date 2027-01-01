@@ -23,6 +23,7 @@ class AppSettingsRepository(context: Context) : PlatformSettingsStore {
 
         val themeMode = ThemeMode.fromStorageKey(prefs.getString(KEY_THEME_MODE, null))
         val busEnabled = prefs.getBoolean(KEY_BUS_ENABLED, true)
+        val allBusStopsEnabled = prefs.getBoolean(KEY_ALL_BUS_STOPS_ENABLED, false)
         val youBikeEnabled = prefs.getBoolean(KEY_YOUBIKE_ENABLED, true)
         val metroEnabled = prefs.getBoolean(KEY_METRO_ENABLED, true)
         val buildings3dEnabled = prefs.getBoolean(KEY_3D_BUILDINGS_ENABLED, true)
@@ -42,6 +43,7 @@ class AppSettingsRepository(context: Context) : PlatformSettingsStore {
         return AppSettings(
             userLocationUpdateIntervalSeconds = userLocInterval,
             isBusEnabled = busEnabled,
+            isAllBusStopsEnabled = allBusStopsEnabled,
             isYouBikeEnabled = youBikeEnabled,
             isMetroEnabled = metroEnabled,
             is3dBuildingsEnabled = buildings3dEnabled,
@@ -67,6 +69,11 @@ class AppSettingsRepository(context: Context) : PlatformSettingsStore {
     override fun setBusEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_BUS_ENABLED, enabled).apply()
         _settings.update { it.copy(isBusEnabled = enabled) }
+    }
+
+    override fun setAllBusStopsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ALL_BUS_STOPS_ENABLED, enabled).apply()
+        _settings.update { it.copy(isAllBusStopsEnabled = enabled) }
     }
 
     override fun setYouBikeEnabled(enabled: Boolean) {
@@ -121,6 +128,14 @@ class AppSettingsRepository(context: Context) : PlatformSettingsStore {
         prefs.edit().putString(KEY_PINNED_LINE_KEYS, serialized).apply()
     }
 
+    override fun getFavoriteGroupsJson(): String {
+        return prefs.getString(KEY_FAVORITE_GROUPS_JSON, null).orEmpty()
+    }
+
+    override fun setFavoriteGroupsJson(json: String) {
+        prefs.edit().putString(KEY_FAVORITE_GROUPS_JSON, json).apply()
+    }
+
     override fun set3dBuildingsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_3D_BUILDINGS_ENABLED, enabled).apply()
         _settings.update { it.copy(is3dBuildingsEnabled = enabled) }
@@ -169,10 +184,12 @@ class AppSettingsRepository(context: Context) : PlatformSettingsStore {
         private const val KEY_USER_LOC_UPDATE_INTERVAL_SEC = "user_loc_update_interval_sec"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_BUS_ENABLED = "bus_enabled"
+        private const val KEY_ALL_BUS_STOPS_ENABLED = "all_bus_stops_enabled"
         private const val KEY_YOUBIKE_ENABLED = "youbike_enabled"
         private const val KEY_METRO_ENABLED = "metro_enabled"
         private const val KEY_PINNED_BUS_IDS = "pinned_bus_ids_ordered"
         private const val KEY_PINNED_LINE_KEYS = "pinned_line_keys_ordered"
+        private const val KEY_FAVORITE_GROUPS_JSON = "favorite_groups_json_v1"
         private const val KEY_3D_BUILDINGS_ENABLED = "buildings_3d_enabled"
         private const val KEY_3D_BUILDING_OPACITY_PCT = "building_3d_opacity_pct"
         private const val KEY_3D_BUILDING_HEIGHT_SCALE_PCT = "building_3d_height_scale_pct"

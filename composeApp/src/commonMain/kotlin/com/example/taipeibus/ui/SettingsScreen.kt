@@ -51,12 +51,15 @@ import androidx.compose.ui.unit.dp
 import com.example.taipeibus.data.AppSettings
 import com.example.taipeibus.data.ThemeMode
 import com.example.taipeibus.data.YouBikeColorTier
+import com.example.taipeibus.map.OfflineMapTier
 import com.example.taipeibus.map.TileBundleStatus
 import com.example.taipeibus.platform.PlatformBackHandler
 import com.example.taipeibus.platform.WebFullscreenOverlayGuard
 import com.example.taipeibus.platform.formatEpochTaipeiSlash
 import com.example.taipeibus.platform.formatOneDecimal
 import com.example.taipeibus.ui.components.LocalIsDesktopLayout
+import com.example.taipeibus.update.AppUpdateState
+import com.example.taipeibus.update.AppUpdateStatus
 import org.jetbrains.compose.resources.stringResource
 import taipeibus.composeapp.generated.resources.Res
 import taipeibus.composeapp.generated.resources.cd_back_to_map
@@ -68,6 +71,8 @@ import taipeibus.composeapp.generated.resources.settings_about_open_attributions
 import taipeibus.composeapp.generated.resources.settings_about_subtitle
 import taipeibus.composeapp.generated.resources.settings_about_title
 import taipeibus.composeapp.generated.resources.settings_about_version_format
+import taipeibus.composeapp.generated.resources.settings_all_stops_subtitle
+import taipeibus.composeapp.generated.resources.settings_all_stops_title
 import taipeibus.composeapp.generated.resources.settings_bus_subtitle
 import taipeibus.composeapp.generated.resources.settings_bus_title
 import taipeibus.composeapp.generated.resources.settings_interval_option
@@ -81,28 +86,40 @@ import taipeibus.composeapp.generated.resources.settings_percent_standard
 import taipeibus.composeapp.generated.resources.settings_percent_value
 import taipeibus.composeapp.generated.resources.settings_theme_subtitle
 import taipeibus.composeapp.generated.resources.settings_theme_title
+import taipeibus.composeapp.generated.resources.settings_tiles_cache_size_format
 import taipeibus.composeapp.generated.resources.settings_tiles_cancel_update
+import taipeibus.composeapp.generated.resources.settings_tiles_clear_cache
 import taipeibus.composeapp.generated.resources.settings_tiles_connecting
+import taipeibus.composeapp.generated.resources.settings_tiles_delete_offline
 import taipeibus.composeapp.generated.resources.settings_tiles_downloading_format
 import taipeibus.composeapp.generated.resources.settings_tiles_last_updated_format
-import taipeibus.composeapp.generated.resources.settings_tiles_restore_bundled
+import taipeibus.composeapp.generated.resources.settings_tiles_mode_offline_format
+import taipeibus.composeapp.generated.resources.settings_tiles_mode_streaming
 import taipeibus.composeapp.generated.resources.settings_tiles_size_calculating
-import taipeibus.composeapp.generated.resources.settings_tiles_source_bundled
-import taipeibus.composeapp.generated.resources.settings_tiles_source_custom
+import taipeibus.composeapp.generated.resources.settings_tiles_start_download
 import taipeibus.composeapp.generated.resources.settings_tiles_start_update
-import taipeibus.composeapp.generated.resources.settings_tiles_status_format
 import taipeibus.composeapp.generated.resources.settings_tiles_subtitle
+import taipeibus.composeapp.generated.resources.settings_tiles_tier_full_3d
+import taipeibus.composeapp.generated.resources.settings_tiles_tier_standard
 import taipeibus.composeapp.generated.resources.settings_tiles_title
-import taipeibus.composeapp.generated.resources.settings_tiles_updated_bundled_default
 import taipeibus.composeapp.generated.resources.settings_title
 import taipeibus.composeapp.generated.resources.settings_youbike_subtitle
 import taipeibus.composeapp.generated.resources.settings_youbike_title
+import taipeibus.composeapp.generated.resources.update_action_install
+import taipeibus.composeapp.generated.resources.update_action_view_format
+import taipeibus.composeapp.generated.resources.update_available_format
+import taipeibus.composeapp.generated.resources.update_check_button
+import taipeibus.composeapp.generated.resources.update_checking
+import taipeibus.composeapp.generated.resources.update_downloading_progress_format
+import taipeibus.composeapp.generated.resources.update_status_error_format
+import taipeibus.composeapp.generated.resources.update_up_to_date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     currentThemeMode: ThemeMode,
     isBusEnabled: Boolean,
+    isAllBusStopsEnabled: Boolean,
     isMetroEnabled: Boolean,
     isYouBikeEnabled: Boolean,
     is3dBuildingsEnabled: Boolean,
@@ -113,17 +130,23 @@ fun SettingsScreen(
     tileUpdateProgress: TileUpdateProgressState,
     appVersionName: String,
     supportsOfflineTileManagement: Boolean,
+    supportsInAppUpdate: Boolean = false,
+    appUpdateState: AppUpdateState = AppUpdateState(),
     onSelectThemeMode: (ThemeMode) -> Unit,
     onToggleBus: (Boolean) -> Unit,
+    onToggleAllBusStops: (Boolean) -> Unit,
     onToggleMetro: (Boolean) -> Unit,
     onToggleYouBike: (Boolean) -> Unit,
     onToggle3dBuildings: (Boolean) -> Unit,
     onSelectBuildingOpacityPercent: (Int) -> Unit,
     onSelectBuildingHeightScalePercent: (Int) -> Unit,
     onSelectUserLocationIntervalSeconds: (Int) -> Unit,
-    onStartManualTileUpdate: () -> Unit,
+    onStartManualTileUpdate: (OfflineMapTier) -> Unit,
     onCancelTileUpdate: () -> Unit,
-    onRestoreBundledTiles: () -> Unit,
+    onDeleteOfflineMap: () -> Unit,
+    onClearStreamedTileCache: () -> Unit = {},
+    onCheckForUpdate: () -> Unit = {},
+    onOpenUpdateDialog: () -> Unit = {},
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -132,6 +155,9 @@ fun SettingsScreen(
 
     val isDesktop = LocalIsDesktopLayout.current
     var showAttributionDialog by remember { mutableStateOf(false) }
+    var selectedOfflineTier by remember(tileStatus?.offlineTier) {
+        mutableStateOf(tileStatus?.offlineTier ?: OfflineMapTier.TAIWAN_STANDARD)
+    }
 
     val content: @Composable () -> Unit = {
         Scaffold(
@@ -270,6 +296,46 @@ fun SettingsScreen(
                             Switch(
                                 checked = isBusEnabled,
                                 onCheckedChange = onToggleBus,
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.LocationOn,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = stringResource(Res.string.settings_all_stops_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = stringResource(Res.string.settings_all_stops_subtitle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = isAllBusStopsEnabled,
+                                onCheckedChange = onToggleAllBusStops,
                             )
                         }
 
@@ -609,7 +675,9 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.height(12.dp))
 
                             val calculatingStr = stringResource(Res.string.settings_tiles_size_calculating)
-                            val sizeMb = remember(tileStatus?.fileSizeBytes, calculatingStr) {
+                            val hasOfflineMap = tileStatus?.hasOfflineMap == true
+                            val offlineSizeMb =
+                                remember(tileStatus?.fileSizeBytes, calculatingStr) {
                                 val bytes = tileStatus?.fileSizeBytes ?: 0L
                                 if (bytes > 0L) {
                                     "${formatOneDecimal(bytes / (1024.0 * 1024.0))} MB"
@@ -617,35 +685,80 @@ fun SettingsScreen(
                                     calculatingStr
                                 }
                             }
-                            val sourceLabel = if (tileStatus?.isCustomUpdated == true) {
-                                stringResource(Res.string.settings_tiles_source_custom)
-                            } else {
-                                stringResource(Res.string.settings_tiles_source_bundled)
+                            val cacheBytes = tileStatus?.streamedCacheBytes ?: 0L
+                            val cacheSizeMb = remember(cacheBytes) {
+                                "${formatOneDecimal(cacheBytes / (1024.0 * 1024.0))} MB"
                             }
-                            val updatedDateText =
-                                if ((tileStatus?.isCustomUpdated == true) && (tileStatus.lastUpdatedMillis > 0L)) {
-                                    formatEpochTaipeiSlash(tileStatus.lastUpdatedMillis)
-                                } else {
-                                    stringResource(Res.string.settings_tiles_updated_bundled_default)
-                                }
 
-                            Text(
-                                text = stringResource(
-                                    Res.string.settings_tiles_status_format,
-                                    sourceLabel,
-                                    sizeMb,
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = stringResource(
-                                    Res.string.settings_tiles_last_updated_format,
-                                    updatedDateText,
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            if (hasOfflineMap) {
+                                val tierLabel = when (tileStatus.offlineTier) {
+                                    OfflineMapTier.TAIWAN_FULL_3D ->
+                                        stringResource(Res.string.settings_tiles_tier_full_3d)
+
+                                    else -> stringResource(Res.string.settings_tiles_tier_standard)
+                                }
+                                Text(
+                                    text = stringResource(
+                                        Res.string.settings_tiles_mode_offline_format,
+                                        tierLabel,
+                                        offlineSizeMb,
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                if (tileStatus.lastUpdatedMillis > 0L) {
+                                    Text(
+                                        text = stringResource(
+                                            Res.string.settings_tiles_last_updated_format,
+                                            formatEpochTaipeiSlash(tileStatus.lastUpdatedMillis),
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = stringResource(Res.string.settings_tiles_mode_streaming),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = stringResource(
+                                        Res.string.settings_tiles_cache_size_format,
+                                        cacheSizeMb,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            if (!tileUpdateProgress.isUpdating) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    OfflineMapTier.entries.forEach { tier ->
+                                        val selected = selectedOfflineTier == tier
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = { selectedOfflineTier = tier },
+                                            label = {
+                                                Text(
+                                                    text = when (tier) {
+                                                        OfflineMapTier.TAIWAN_STANDARD ->
+                                                            stringResource(Res.string.settings_tiles_tier_standard)
+
+                                                        OfflineMapTier.TAIWAN_FULL_3D ->
+                                                            stringResource(Res.string.settings_tiles_tier_full_3d)
+                                                    },
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            }
 
                             if (tileUpdateProgress.isUpdating) {
                                 Spacer(modifier = Modifier.height(14.dp))
@@ -698,9 +811,9 @@ fun SettingsScreen(
 
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            Row(
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 if (tileUpdateProgress.isUpdating) {
                                     OutlinedButton(onClick = onCancelTileUpdate) {
@@ -713,19 +826,31 @@ fun SettingsScreen(
                                         Text(stringResource(Res.string.settings_tiles_cancel_update))
                                     }
                                 } else {
-                                    Button(onClick = onStartManualTileUpdate) {
+                                    Button(onClick = { onStartManualTileUpdate(selectedOfflineTier) }) {
                                         Icon(
                                             imageVector = AppIcons.CloudDownload,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text(stringResource(Res.string.settings_tiles_start_update))
+                                        Text(
+                                            stringResource(
+                                                if (hasOfflineMap) {
+                                                    Res.string.settings_tiles_start_update
+                                                } else {
+                                                    Res.string.settings_tiles_start_download
+                                                },
+                                            ),
+                                        )
                                     }
 
-                                    if (tileStatus?.isCustomUpdated == true) {
-                                        OutlinedButton(onClick = onRestoreBundledTiles) {
-                                            Text(stringResource(Res.string.settings_tiles_restore_bundled))
+                                    if (hasOfflineMap) {
+                                        OutlinedButton(onClick = onDeleteOfflineMap) {
+                                            Text(stringResource(Res.string.settings_tiles_delete_offline))
+                                        }
+                                    } else if (cacheBytes > 0L) {
+                                        OutlinedButton(onClick = onClearStreamedTileCache) {
+                                            Text(stringResource(Res.string.settings_tiles_clear_cache))
                                         }
                                     }
                                 }
@@ -763,9 +888,121 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                         )
+                        if (supportsInAppUpdate) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            when (val upd = appUpdateState.status) {
+                                AppUpdateStatus.Idle -> Unit
+                                AppUpdateStatus.Checking -> {
+                                    Text(
+                                        text = stringResource(Res.string.update_checking),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+
+                                is AppUpdateStatus.UpToDate -> {
+                                    Text(
+                                        text = stringResource(Res.string.update_up_to_date),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+
+                                is AppUpdateStatus.UpdateAvailable -> {
+                                    Text(
+                                        text = stringResource(
+                                            Res.string.update_available_format,
+                                            upd.info.tagName,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+
+                                is AppUpdateStatus.Downloading -> {
+                                    val total = upd.totalBytes.coerceAtLeast(upd.info.apkSizeBytes)
+                                    val pct = if (total > 0L) {
+                                        ((upd.bytesDownloaded * 100L) / total).toInt()
+                                            .coerceIn(0, 100)
+                                    } else {
+                                        0
+                                    }
+                                    Text(
+                                        text = stringResource(
+                                            Res.string.update_downloading_progress_format,
+                                            "${formatOneDecimal(upd.bytesDownloaded / (1024.0 * 1024.0))} MB",
+                                            "${formatOneDecimal(total / (1024.0 * 1024.0))} MB",
+                                            pct,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+
+                                is AppUpdateStatus.NeedsInstallPermission,
+                                is AppUpdateStatus.ReadyToInstall,
+                                    -> {
+                                    Text(
+                                        text = stringResource(Res.string.update_action_install),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+
+                                is AppUpdateStatus.Error -> {
+                                    Text(
+                                        text = stringResource(
+                                            Res.string.update_status_error_format,
+                                            upd.message,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
                         Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedButton(onClick = { showAttributionDialog = true }) {
-                            Text(stringResource(Res.string.settings_about_open_attributions))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (supportsInAppUpdate) {
+                                when (val upd = appUpdateState.status) {
+                                    is AppUpdateStatus.UpdateAvailable -> {
+                                        Button(onClick = onOpenUpdateDialog) {
+                                            Text(
+                                                stringResource(
+                                                    Res.string.update_action_view_format,
+                                                    upd.info.tagName,
+                                                ),
+                                            )
+                                        }
+                                    }
+
+                                    is AppUpdateStatus.Downloading,
+                                    is AppUpdateStatus.NeedsInstallPermission,
+                                    is AppUpdateStatus.ReadyToInstall,
+                                        -> {
+                                        Button(onClick = onOpenUpdateDialog) {
+                                            Text(stringResource(Res.string.update_action_install))
+                                        }
+                                    }
+
+                                    else -> {
+                                        Button(
+                                            onClick = onCheckForUpdate,
+                                            enabled = appUpdateState.status !is AppUpdateStatus.Checking,
+                                        ) {
+                                            Text(stringResource(Res.string.update_check_button))
+                                        }
+                                    }
+                                }
+                            }
+                            OutlinedButton(onClick = { showAttributionDialog = true }) {
+                                Text(stringResource(Res.string.settings_about_open_attributions))
+                            }
                         }
                     }
                 }

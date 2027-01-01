@@ -59,6 +59,14 @@ message BusRecord {
   uint32 duty_status = 11;
   uint32 bus_status = 12;
   int64 data_time_epoch_ms = 13;
+  // Optional latest stop event & occupancy metadata (+1 encoding so 0 means unknown/unavailable).
+  int32 stop_id = 14;
+  // 0 = unknown, 1 = departed (API CarOnStop="0"), 2 = at stop (API CarOnStop="1").
+  uint32 car_on_stop = 15;
+  // 0 = unknown, 1 = comfortable (API Level=0), 2 = normal (API Level=1), 3 = crowded (API Level=2).
+  uint32 occupancy_level = 16;
+  // 0 = unknown, >= 1 = passenger count on board + 1 (API RemainingNum per Taipei V6.3 spec p.15).
+  uint32 passenger_count_plus_one = 17;
 }
 
 message RouteActiveCount {

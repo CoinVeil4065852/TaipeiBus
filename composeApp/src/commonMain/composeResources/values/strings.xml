@@ -69,8 +69,8 @@
     <string name="cd_show_metro_layer">顯示捷運路線與站體</string>
     <string name="cd_stop_follow_my_location">停止跟隨我的位置</string>
     <string name="cd_follow_my_location">定位並跟隨我的位置</string>
-    <string name="cd_hide_youbike_stations">隱藏雙北 YouBike 站點</string>
-    <string name="cd_show_youbike_stations">顯示雙北 YouBike 站點</string>
+    <string name="cd_hide_youbike_stations">隱藏全臺 YouBike 站點</string>
+    <string name="cd_show_youbike_stations">顯示全臺 YouBike 站點</string>
     <string name="cd_switch_2d">切換 2D 視角</string>
     <string name="cd_switch_3d">切換 3D 視角</string>
     <string name="cd_refresh_now">立即更新動態</string>
@@ -161,8 +161,8 @@
     <string name="settings_bus_subtitle">於地圖顯示所有營運中公車位置、行駛方向與路線站牌（亦可從地圖右上角快速切換）。</string>
     <string name="settings_metro_title">雙北捷運路線、站體與出口</string>
     <string name="settings_metro_subtitle">於所有縮放層級直接顯示捷運各線代表色路線，放大時顯示站點、站體輪廓與連通道及各編號出口（亦可從地圖右上角快速切換）。</string>
-    <string name="settings_youbike_title">雙北 YouBike 2.0 / 2.0E 站點</string>
-    <string name="settings_youbike_subtitle">放大地圖時顯示雙北 YouBike 站點：主圓顯示一般車數、右下小圓顯示可還空位數、上方閃電顯示電輔車數，並依一般車與空位數量自動變色。</string>
+    <string name="settings_youbike_title">全臺 YouBike 2.0 / 2.0E 站點</string>
+    <string name="settings_youbike_subtitle">放大地圖時顯示全臺 YouBike 站點：主圓顯示一般車數、右下小圓顯示可還空位數、上方閃電顯示電輔車數，並依一般車與空位數量自動變色。</string>
     <string name="settings_3d_buildings_title">3D 立體建築物設定</string>
     <string name="settings_3d_buildings_subtitle">自訂地圖放大時 (Zoom ≥ 13.5) 的 3D 建築物顯示、不透明度與立體高度比例。</string>
     <string name="settings_3d_opacity_label">建築物不透明度</string>
@@ -174,19 +174,22 @@
     <string name="settings_intervals_subtitle">公車即時動態、預估到站與 YouBike 站點資訊由伺服器自動即時推播；此設定僅調整裝置 GPS 藍點與跟隨定位鏡頭之感測週期。</string>
     <string name="settings_interval_option_default">每 %1$d 秒 (預設)</string>
     <string name="settings_interval_option">每 %1$d 秒</string>
-    <string name="settings_tiles_title">離線地圖圖磚管理 (OpenStreetMap 3D)</string>
-    <string name="settings_tiles_subtitle">手動從 OpenFreeMap 重新下載並更新大台北地區最新 OpenStreetMap 向量圖磚與 3D 建築物資料。</string>
+    <string name="settings_tiles_title">地圖快取與離線地圖管理 (全臺灣)</string>
+    <string name="settings_tiles_subtitle">預設採用線上串流並自動快取圖磚（範圍限定於臺灣）。亦可下載全臺離線地圖以提升流暢度與離線可用性。</string>
     <string name="settings_tiles_size_calculating">計算中</string>
-    <string name="settings_tiles_source_custom">已手動更新之最新圖磚</string>
-    <string name="settings_tiles_source_bundled">應用程式內建離線圖磚</string>
-    <string name="settings_tiles_updated_bundled_default">內建預設版本</string>
-    <string name="settings_tiles_status_format">目前狀態：%1$s (%2$s)</string>
-    <string name="settings_tiles_last_updated_format">上次手動更新：%1$s</string>
-    <string name="settings_tiles_downloading_format">正在下載大台北 3D 圖磚：%1$d / %2$d (%3$d%)</string>
+    <string name="settings_tiles_mode_streaming">目前模式：線上串流（全臺灣，已自動快取）</string>
+    <string name="settings_tiles_mode_offline_format">目前模式：已下載全臺離線地圖（%1$s · %2$s）</string>
+    <string name="settings_tiles_cache_size_format">線上串流快取：%1$s</string>
+    <string name="settings_tiles_tier_standard">標準版 (z0–13)</string>
+    <string name="settings_tiles_tier_full_3d">完整 3D 版 (z0–14，含 3D 建築)</string>
+    <string name="settings_tiles_last_updated_format">上次下載：%1$s</string>
+    <string name="settings_tiles_downloading_format">正在下載全臺離線圖磚：%1$d / %2$d (%3$d%)</string>
     <string name="settings_tiles_connecting">正在連線圖磚伺服器…</string>
-    <string name="settings_tiles_cancel_update">取消更新</string>
-    <string name="settings_tiles_start_update">手動更新地圖圖磚</string>
-    <string name="settings_tiles_restore_bundled">還原內建圖磚</string>
+    <string name="settings_tiles_cancel_update">取消下載</string>
+    <string name="settings_tiles_start_download">下載離線地圖</string>
+    <string name="settings_tiles_start_update">重新下載更新</string>
+    <string name="settings_tiles_delete_offline">刪除離線地圖</string>
+    <string name="settings_tiles_clear_cache">清除線上快取</string>
 
     <!-- ViewModel Status & Errors -->
     <string name="error_offline_map_load_failed">離線地圖載入失敗: %1$s</string>
@@ -217,11 +220,117 @@
     <string name="attribution_taipei_bus_desc">公車路線、站牌、即時車輛位置與預估到站時間資料來源為臺北市政府交通局（臺北市政府資料大平臺），依「政府資料開放授權條款－第 1 版」授權使用。</string>
     <string name="attribution_new_taipei_bus_title">新北市即時公車動態（新北市政府交通局）</string>
     <string name="attribution_new_taipei_bus_desc">新北市公車路線、站牌、即時車輛位置與預估到站時間資料來源為新北市政府交通局（透過臺北市政府資料大平臺提供），依「政府資料開放授權條款－第 1 版」授權使用。</string>
-    <string name="attribution_youbike_title">雙北 YouBike 2.0 / 2.0E 站點資訊</string>
-    <string name="attribution_youbike_desc">顯示臺北市與新北市公共自行車站點可借車輛與空位參考資訊。「YouBike」為微笑單車股份有限公司之註冊商標。</string>
+    <string name="attribution_youbike_title">全臺 YouBike 2.0 / 2.0E 站點資訊</string>
+    <string name="attribution_youbike_desc">顯示全臺灣公共自行車站點可借車輛與空位參考資訊。「YouBike」為微笑單車股份有限公司之註冊商標。</string>
     <string name="attribution_metro_title">大台北捷運系統（臺北捷運／新北捷運／桃園機場捷運）</string>
     <string name="attribution_metro_desc">各路線名稱、編號與代表色僅作交通識別參考，相關名稱與標誌權屬各捷運營運機構所有。</string>
     <string name="attribution_section_oss">開放原始碼軟體授權</string>
     <string name="attribution_app_license_desc">Copyright © 2026 TaipeiBus Contributors。原始碼依 Apache License 2.0 授權釋出。</string>
     <string name="attribution_dialog_close">關閉</string>
+    <!-- Bus Occupancy & Route Stop Indicators -->
+    <string name="bus_occupancy_comfortable">舒適</string>
+    <string name="bus_occupancy_normal">一般</string>
+    <string name="bus_occupancy_crowded">擁擠</string>
+    <string name="bus_occupancy_unknown">無擁擠資訊</string>
+    <string name="bus_occupancy_with_count_format">%1$s · 約 %2$d 人</string>
+    <string name="route_bus_more_count">+%1$d</string>
+    <string name="route_buses_popup_at_stop_title">%1$s 站內公車（%2$d 輛）</string>
+    <string name="route_buses_popup_between_stops_title">%1$s → %2$s 途中公車（%3$d 輛）</string>
+    <string name="route_buses_popup_close">關閉</string>
+    <string name="cd_bus_occupancy">車內擁擠度</string>
+    <string name="cd_expand_buses_at_position">檢視此位置的所有公車</string>
+
+    <!-- Trunk Route Former Numbers -->
+    <string name="search_line_former_number_format">原 %1$s</string>
+
+    <!-- Map Layers Menu & All Bus Stops -->
+    <string name="cd_map_layers">地圖圖層</string>
+    <string name="cd_open_collections">釘選與我的最愛</string>
+    <string name="map_layers_title">地圖圖層</string>
+    <string name="map_layers_refresh">立即更新</string>
+    <string name="map_layer_buses">即時公車</string>
+    <string name="map_layer_all_stops">全部站牌</string>
+    <string name="map_layer_all_stops_hint">放大後顯示</string>
+    <string name="map_layer_metro">捷運路網</string>
+    <string name="map_layer_youbike">YouBike</string>
+    <string name="settings_all_stops_title">顯示全部公車站牌</string>
+    <string name="settings_all_stops_subtitle">在地圖放大至街道層級時顯示所有公車站牌，同名站牌會以 A、B、C、D 標示。</string>
+
+    <!-- Pinned & Favorites Collections -->
+    <string name="cd_favorite_line">加入最愛路線</string>
+    <string name="cd_unfavorite_line">管理路線最愛</string>
+    <string name="cd_favorite_bus">加入最愛公車</string>
+    <string name="cd_unfavorite_bus">管理公車最愛</string>
+    <string name="cd_favorite_stop">加入最愛站牌</string>
+    <string name="cd_unfavorite_stop">管理站牌最愛</string>
+    <string name="collections_title">釘選與我的最愛</string>
+    <string name="collections_tab_pinned">已釘選 (%1$d)</string>
+    <string name="collections_tab_favorites">我的最愛 (%1$d)</string>
+    <string name="collections_clear_all_pinned">清除全部</string>
+    <string name="collections_pinned_lines_section">已釘選路線 (%1$d)</string>
+    <string name="collections_pinned_buses_section">已釘選公車 (%1$d)</string>
+    <string name="collections_pinned_empty_title">目前沒有釘選項目</string>
+    <string name="collections_pinned_empty_subtitle">可在路線、公車資訊頁或「我的最愛」群組中一鍵釘選。</string>
+    <string name="collections_add_group">新增群組</string>
+    <string name="collections_group_pin_all">全部釘選</string>
+    <string name="collections_group_unpin_all">取消釘選</string>
+    <string name="collections_group_item_count">%1$d 項</string>
+    <string name="collections_group_empty">群組尚無項目，可於路線、公車或站牌資訊頁點選星號加入。</string>
+    <string name="collections_favorites_empty_title">尚無收藏群組</string>
+    <string name="collections_favorites_empty_subtitle">建立群組以分類常搭路線、特定公車與站牌，並一鍵批次釘選。</string>
+    <string name="collections_item_type_line">路線</string>
+    <string name="collections_item_type_bus">公車</string>
+    <string name="collections_item_type_stop">站牌</string>
+    <string name="collections_bus_offline">目前未行駛</string>
+    <string name="collections_group_create_title">新增收藏群組</string>
+    <string name="collections_group_rename_title">重新命名群組</string>
+    <string name="collections_group_name_placeholder">輸入群組名稱（例如：上班通勤）</string>
+    <string name="collections_group_delete_title">刪除群組</string>
+    <string name="collections_group_delete_confirm_body">確定要刪除「%1$s」嗎？群組內的收藏項目將一併移除。</string>
+    <string name="collections_action_confirm">確定</string>
+    <string name="collections_action_cancel">取消</string>
+    <string name="collections_action_delete">刪除</string>
+    <string name="collections_action_rename">重新命名</string>
+    <string name="collections_action_remove_item">移除</string>
+    <string name="collections_action_done">完成</string>
+    <string name="favorite_picker_title">加入收藏群組</string>
+    <string name="favorite_picker_new_group_placeholder">輸入新群組名稱</string>
+    <string name="favorite_picker_create_and_add">建立並加入</string>
+    <string name="cd_remove_favorite_item">從群組移除</string>
+    <string name="cd_pin_favorite_item">釘選此項目</string>
+    <string name="cd_unpin_favorite_item">取消釘選此項目</string>
+
+    <!-- Add-to-Group Mode -->
+    <string name="search_add_to_group_banner">加入至「%1$s」（%2$d 項）</string>
+    <string name="search_add_to_group_placeholder">搜尋要加入群組的路線、站牌或車牌…</string>
+    <string name="search_group_action_add">加入</string>
+    <string name="search_group_action_added">已加入</string>
+    <string name="collections_group_add_items">新增項目</string>
+    <string name="collections_group_add_items_button">新增路線、公車或站牌</string>
+
+    <!-- In-App Update -->
+    <string name="update_check_button">檢查更新</string>
+    <string name="update_checking">正在檢查更新…</string>
+    <string name="update_up_to_date">目前已是最新版本</string>
+    <string name="update_available_format">發現新版本 %1$s</string>
+    <string name="update_action_now">立即更新</string>
+    <string name="update_action_later">稍後再說</string>
+    <string name="update_action_cancel">取消下載</string>
+    <string name="update_action_install">安裝更新</string>
+    <string name="update_action_open_settings">前往開啟權限</string>
+    <string name="update_action_open_github">前往 GitHub</string>
+    <string name="update_action_retry">重試下載</string>
+    <string name="update_dialog_title">發現新版本 %1$s</string>
+    <string name="update_dialog_current_version_format">目前版本：%1$s · APK 大小：%2$s</string>
+    <string name="update_dialog_notes_label">更新內容</string>
+    <string name="update_dialog_notes_empty">無詳細更新說明。</string>
+    <string name="update_downloading_title">正在下載更新 %1$s</string>
+    <string name="update_downloading_progress_format">%1$s / %2$s (%3$d%)</string>
+    <string name="update_permission_title">需要安裝未知應用程式權限</string>
+    <string name="update_permission_body">更新檔已下載完成。請在系統設定中允許 TaipeiBus 安裝更新，返回後將自動開啟安裝程式。</string>
+    <string name="update_ready_title">準備好安裝更新</string>
+    <string name="update_ready_body">若系統未自動跳出安裝畫面，請點選下方「安裝更新」按鈕繼續。</string>
+    <string name="update_error_title">更新失敗</string>
+    <string name="update_status_error_format">檢查或下載失敗：%1$s</string>
+    <string name="update_action_view_format">查看 %1$s 更新</string>
 </resources>

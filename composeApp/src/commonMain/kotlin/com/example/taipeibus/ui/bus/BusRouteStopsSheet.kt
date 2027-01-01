@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,8 +23,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -31,26 +36,34 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.BusStop
 import com.example.taipeibus.data.EtaStatusCategory
 import com.example.taipeibus.data.SelectedBusRouteOverlay
 import com.example.taipeibus.data.StopEtaInfo
+import com.example.taipeibus.platform.WebFullscreenOverlayGuard
 import com.example.taipeibus.ui.AppIcons
 import com.example.taipeibus.ui.components.BaseMapBottomDrawer
 import com.example.taipeibus.ui.components.MapBottomDrawerDetent
@@ -71,6 +84,7 @@ import com.example.taipeibus.ui.theme.PinnedPurple
 import com.example.taipeibus.ui.theme.isAppInDarkTheme
 import com.example.taipeibus.ui.util.displayText
 import com.example.taipeibus.ui.util.endpointsLabel
+import com.example.taipeibus.ui.util.label
 import kotlinx.coroutines.flow.distinctUntilChanged
 import org.jetbrains.compose.resources.stringResource
 import taipeibus.composeapp.generated.resources.Res
@@ -78,12 +92,17 @@ import taipeibus.composeapp.generated.resources.bus_default_route_title
 import taipeibus.composeapp.generated.resources.bus_direction_inbound
 import taipeibus.composeapp.generated.resources.bus_direction_outbound
 import taipeibus.composeapp.generated.resources.bus_direction_to
-import taipeibus.composeapp.generated.resources.cd_disable_filter_line_only
-import taipeibus.composeapp.generated.resources.cd_enable_filter_line_only
+import taipeibus.composeapp.generated.resources.cd_expand_buses_at_position
+import taipeibus.composeapp.generated.resources.cd_favorite_line
 import taipeibus.composeapp.generated.resources.cd_fit_entire_route
 import taipeibus.composeapp.generated.resources.cd_pin_line
+import taipeibus.composeapp.generated.resources.cd_unfavorite_line
 import taipeibus.composeapp.generated.resources.cd_unpin_line
 import taipeibus.composeapp.generated.resources.loading_short
+import taipeibus.composeapp.generated.resources.route_bus_more_count
+import taipeibus.composeapp.generated.resources.route_buses_popup_at_stop_title
+import taipeibus.composeapp.generated.resources.route_buses_popup_between_stops_title
+import taipeibus.composeapp.generated.resources.route_buses_popup_close
 import taipeibus.composeapp.generated.resources.route_stops_empty
 import taipeibus.composeapp.generated.resources.route_stops_header_count
 import taipeibus.composeapp.generated.resources.route_stops_loading
@@ -94,18 +113,21 @@ fun BusLineDrawer(
     routeSelection: SelectedBusRouteOverlay,
     allRoutes: List<BusRouteMeta>,
     sameLineBusCount: Int,
-    isFilteringSelectedLineOnly: Boolean,
     isLinePinned: Boolean,
+    isLineFavorited: Boolean,
     stopEtas: Map<Int, StopEtaInfo>,
     selectedStopId: Int?,
     isRouteLoading: Boolean,
-    onToggleFilterSelectedLineOnly: () -> Unit,
+    onToggleFavoriteLine: () -> Unit,
     onTogglePinLine: () -> Unit,
     onSelectDirection: (String, BusStop?) -> Unit,
     onSelectStop: (BusStop) -> Unit,
     onViewedStopChanged: (BusStop?) -> Unit = {},
     onFitRoute: () -> Unit,
     onDismiss: () -> Unit,
+    routeBuses: List<BusInfo> = emptyList(),
+    highlightedBusId: String? = null,
+    onSelectBus: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val stopsListState = rememberLazyListState()
@@ -216,15 +238,15 @@ fun BusLineDrawer(
         },
         trailingActions = {
             FilledIconButton(
-                onClick = onToggleFilterSelectedLineOnly,
+                onClick = onToggleFavoriteLine,
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (isFilteringSelectedLineOnly) {
-                        BusFilterOrange
+                    containerColor = if (isLineFavorited) {
+                        PinnedAccentYellow.copy(alpha = 0.25f)
                     } else {
                         MaterialTheme.colorScheme.surfaceVariant
                     },
-                    contentColor = if (isFilteringSelectedLineOnly) {
-                        Color.White
+                    contentColor = if (isLineFavorited) {
+                        PinnedAccentYellow
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -232,15 +254,11 @@ fun BusLineDrawer(
                 modifier = Modifier.size(34.dp),
             ) {
                 Icon(
-                    imageVector = AppIcons.FilterAlt,
+                    imageVector = if (isLineFavorited) AppIcons.Star else AppIcons.StarBorder,
                     contentDescription = stringResource(
-                        if (isFilteringSelectedLineOnly) {
-                            Res.string.cd_disable_filter_line_only
-                        } else {
-                            Res.string.cd_enable_filter_line_only
-                        },
+                        if (isLineFavorited) Res.string.cd_unfavorite_line else Res.string.cd_favorite_line,
                     ),
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
 
@@ -294,6 +312,11 @@ fun BusLineDrawer(
                 onSelectStop = onSelectStop,
                 onViewedStopChanged = onViewedStopChanged,
                 initialScrollStopId = routeSelection.initialScrollStopId,
+                routeBuses = routeBuses,
+                lineKey = routeSelection.bus.lineKey,
+                goBack = routeSelection.bus.goBack,
+                highlightedBusId = highlightedBusId,
+                onSelectBus = onSelectBus,
                 modifier = sectionModifier,
             )
         },
@@ -425,6 +448,17 @@ fun RouteDirectionTabs(
     }
 }
 
+private data class RouteBusPopupTarget(
+    val stopIndex: Int,
+    val isBetween: Boolean,
+)
+
+private val STOP_BAND_HEIGHT = 34.dp
+private val INTER_STOP_BAND_HEIGHT = 22.dp
+private val BUS_INDICATOR_WIDTH = 108.dp
+private val BUS_INDICATOR_HEIGHT = 20.dp
+private val ETA_BADGE_COLUMN_WIDTH = 68.dp
+
 @Composable
 fun ExpandableRouteStopsListSection(
     stops: List<BusStop>,
@@ -435,6 +469,11 @@ fun ExpandableRouteStopsListSection(
     onSelectStop: (BusStop) -> Unit,
     onViewedStopChanged: (BusStop?) -> Unit = {},
     initialScrollStopId: Int? = null,
+    routeBuses: List<BusInfo> = emptyList(),
+    lineKey: String = "",
+    goBack: String = "",
+    highlightedBusId: String? = null,
+    onSelectBus: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val currentOnViewedStopChanged by rememberUpdatedState(onViewedStopChanged)
@@ -451,6 +490,52 @@ fun ExpandableRouteStopsListSection(
             .collect { stop ->
                 currentOnViewedStopChanged(stop)
             }
+    }
+
+    val busPositions = remember(stops, routeBuses, lineKey, goBack, highlightedBusId) {
+        computeRouteStopBusPositions(
+            stops = stops,
+            routeBuses = routeBuses,
+            lineKey = lineKey,
+            goBack = goBack,
+            highlightedBusId = highlightedBusId,
+        )
+    }
+
+    var popupTarget by remember(lineKey, goBack) { mutableStateOf<RouteBusPopupTarget?>(null) }
+    val activePopupTarget = popupTarget
+    val popupBuses = remember(activePopupTarget, busPositions) {
+        when {
+            activePopupTarget == null -> emptyList()
+            activePopupTarget.isBetween -> busPositions.betweenStops[activePopupTarget.stopIndex].orEmpty()
+            else -> busPositions.atStop[activePopupTarget.stopIndex].orEmpty()
+        }
+    }
+    LaunchedEffect(activePopupTarget, popupBuses) {
+        if (activePopupTarget != null && popupBuses.isEmpty()) {
+            popupTarget = null
+        }
+    }
+
+    if (activePopupTarget != null && popupBuses.isNotEmpty()) {
+        val fromStopName = stops.getOrNull(activePopupTarget.stopIndex)?.nameZh.orEmpty()
+        val toStopName = if (activePopupTarget.isBetween) {
+            stops.getOrNull(activePopupTarget.stopIndex + 1)?.nameZh.orEmpty()
+        } else {
+            ""
+        }
+        RoutePositionBusesDialog(
+            isBetween = activePopupTarget.isBetween,
+            fromStopName = fromStopName,
+            toStopName = toStopName,
+            buses = popupBuses,
+            highlightedBusId = highlightedBusId,
+            onSelectBus = { busId ->
+                popupTarget = null
+                onSelectBus(busId)
+            },
+            onDismiss = { popupTarget = null },
+        )
     }
 
     Column(modifier = modifier) {
@@ -523,6 +608,17 @@ fun ExpandableRouteStopsListSection(
                         isSelected = stop.id == selectedStopId,
                         isFirst = index == 0,
                         isLast = index == stops.lastIndex,
+                        showBusColumn = busPositions.hasAnyBus,
+                        atStopBuses = busPositions.atStop[index].orEmpty(),
+                        betweenBuses = busPositions.betweenStops[index].orEmpty(),
+                        highlightedBusId = highlightedBusId,
+                        onSelectBus = onSelectBus,
+                        onExpandAtStop = {
+                            popupTarget = RouteBusPopupTarget(stopIndex = index, isBetween = false)
+                        },
+                        onExpandBetween = {
+                            popupTarget = RouteBusPopupTarget(stopIndex = index, isBetween = true)
+                        },
                         onClick = { onSelectStop(stop) },
                     )
                 }
@@ -557,7 +653,7 @@ private fun DirectionTabButton(
         } else {
             BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         },
-        modifier = modifier.height(38.dp),
+        modifier = modifier.height(34.dp),
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -566,7 +662,7 @@ private fun DirectionTabButton(
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -581,6 +677,13 @@ private fun StopVerticalTimelineItem(
     isSelected: Boolean,
     isFirst: Boolean,
     isLast: Boolean,
+    showBusColumn: Boolean,
+    atStopBuses: List<BusInfo>,
+    betweenBuses: List<BusInfo>,
+    highlightedBusId: String?,
+    onSelectBus: (String) -> Unit,
+    onExpandAtStop: () -> Unit,
+    onExpandBetween: () -> Unit,
     onClick: () -> Unit,
 ) {
     val isArriving = etaInfo?.category == EtaStatusCategory.ARRIVING
@@ -594,98 +697,375 @@ private fun StopVerticalTimelineItem(
         else -> MaterialTheme.colorScheme.outline
     }
 
-    Surface(
-        onClick = onClick,
-        color = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-        } else {
-            Color.Transparent
-        },
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.fillMaxWidth(),
+    val totalHeight = if (isLast) STOP_BAND_HEIGHT else STOP_BAND_HEIGHT + INTER_STOP_BAND_HEIGHT
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(totalHeight),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Surface(
+            onClick = onClick,
+            color = if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            } else {
+                Color.Transparent
+            },
+            shape = RoundedCornerShape(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 4.dp, horizontal = 4.dp),
+                .height(STOP_BAND_HEIGHT),
         ) {
-            Box(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .width(28.dp)
-                    .height(44.dp),
-                contentAlignment = Alignment.Center,
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp),
             ) {
-                if (!isFirst) {
-                    Box(
-                        modifier = Modifier
-                            .width(2.dp)
-                            .height(22.dp)
-                            .align(Alignment.TopCenter)
-                            .background(lineColor),
-                    )
-                }
-                if (!isLast) {
-                    Box(
-                        modifier = Modifier
-                            .width(2.dp)
-                            .height(22.dp)
-                            .align(Alignment.BottomCenter)
-                            .background(lineColor),
-                    )
-                }
                 Box(
                     modifier = Modifier
-                        .size(if (isSelected || isArriving) 14.dp else 10.dp)
-                        .background(nodeColor, CircleShape)
-                        .then(
-                            if (isSelected) {
-                                Modifier.border(
-                                    2.dp,
-                                    MaterialTheme.colorScheme.surface,
-                                    CircleShape,
-                                )
-                            } else {
-                                Modifier
-                            },
-                        ),
+                        .width(28.dp)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!isFirst) {
+                        Box(
+                            modifier = Modifier
+                                .width(2.dp)
+                                .height(STOP_BAND_HEIGHT / 2)
+                                .align(Alignment.TopCenter)
+                                .background(lineColor),
+                        )
+                    }
+                    if (!isLast) {
+                        Box(
+                            modifier = Modifier
+                                .width(2.dp)
+                                .height(STOP_BAND_HEIGHT / 2)
+                                .align(Alignment.BottomCenter)
+                                .background(lineColor),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(if (isSelected || isArriving) 14.dp else 10.dp)
+                            .background(nodeColor, CircleShape)
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(
+                                        2.dp,
+                                        MaterialTheme.colorScheme.surface,
+                                        CircleShape,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                Text(
+                    text = "${stop.seqNo}.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.widthIn(min = 22.dp),
+                )
+
+                Text(
+                    text = stop.nameZh,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+
+                if (showBusColumn) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    RouteStopBusPositionIndicator(
+                        buses = atStopBuses,
+                        highlightedBusId = highlightedBusId,
+                        onSelectBus = onSelectBus,
+                        onExpandBuses = onExpandAtStop,
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                StopEtaBadge(
+                    etaInfo = etaInfo,
+                    modifier = Modifier.width(ETA_BADGE_COLUMN_WIDTH),
                 )
             }
+        }
 
-            Spacer(modifier = Modifier.width(6.dp))
+        if (!isLast) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(INTER_STOP_BAND_HEIGHT)
+                    .padding(horizontal = 4.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(28.dp)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(2.dp)
+                            .fillMaxHeight()
+                            .background(lineColor),
+                    )
+                }
 
-            Text(
-                text = "${stop.seqNo}.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.widthIn(min = 22.dp),
-            )
+                Spacer(modifier = Modifier.weight(1f))
 
-            Text(
-                text = stop.nameZh,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
-                color = if (isSelected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            StopEtaBadge(etaInfo = etaInfo)
+                if (showBusColumn) {
+                    RouteStopBusPositionIndicator(
+                        buses = betweenBuses,
+                        highlightedBusId = highlightedBusId,
+                        onSelectBus = onSelectBus,
+                        onExpandBuses = onExpandBetween,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp + ETA_BADGE_COLUMN_WIDTH))
+                }
+            }
         }
     }
 }
 
 @Composable
+private fun RouteStopBusPositionIndicator(
+    buses: List<BusInfo>,
+    highlightedBusId: String?,
+    onSelectBus: (String) -> Unit,
+    onExpandBuses: () -> Unit,
+) {
+    Box(
+        contentAlignment = Alignment.CenterEnd,
+        modifier = Modifier
+            .width(BUS_INDICATOR_WIDTH)
+            .height(BUS_INDICATOR_HEIGHT),
+    ) {
+        if (buses.isEmpty()) return@Box
+
+        val primaryBus = buses[0]
+        val isHighlighted = buses.any { it.busId == highlightedBusId }
+        val (bgColor, textColor) = occupancyBadgeColors(primaryBus.occupancyLevel)
+        val borderColor = if (isHighlighted) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            textColor.copy(alpha = 0.35f)
+        }
+        val borderWidth = if (isHighlighted) 1.dp else 0.5.dp
+
+        if (buses.size == 1) {
+            Surface(
+                onClick = { onSelectBus(primaryBus.busId) },
+                shape = RoundedCornerShape(6.dp),
+                color = bgColor,
+                border = BorderStroke(borderWidth, borderColor),
+                modifier = Modifier
+                    .height(BUS_INDICATOR_HEIGHT)
+                    .widthIn(max = BUS_INDICATOR_WIDTH),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                ) {
+                    Text(
+                        text = primaryBus.busId,
+                        color = textColor,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        lineHeight = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    val occupancyLevel = primaryBus.occupancyLevel
+                    if (occupancyLevel != null) {
+                        Text(
+                            text = occupancyLevel.label(),
+                            color = textColor,
+                            fontSize = 9.sp,
+                            lineHeight = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        } else {
+            val expandCd = stringResource(Res.string.cd_expand_buses_at_position)
+            val dotColor = occupancyDotColor(primaryBus.occupancyLevel)
+            val moreBg = if (isHighlighted) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            }
+            val moreText = if (isHighlighted) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
+
+            Surface(
+                onClick = onExpandBuses,
+                shape = RoundedCornerShape(6.dp),
+                color = moreBg,
+                border = BorderStroke(borderWidth, borderColor),
+                modifier = Modifier
+                    .height(BUS_INDICATOR_HEIGHT)
+                    .widthIn(max = BUS_INDICATOR_WIDTH)
+                    .semantics { contentDescription = expandCd },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(dotColor, CircleShape),
+                    )
+                    Text(
+                        text = primaryBus.busId,
+                        color = moreText,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        lineHeight = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Text(
+                        text = stringResource(Res.string.route_bus_more_count, buses.size - 1),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 9.sp,
+                        lineHeight = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutePositionBusesDialog(
+    isBetween: Boolean,
+    fromStopName: String,
+    toStopName: String,
+    buses: List<BusInfo>,
+    highlightedBusId: String?,
+    onSelectBus: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    WebFullscreenOverlayGuard(active = true)
+
+    val title = if (isBetween) {
+        stringResource(
+            Res.string.route_buses_popup_between_stops_title,
+            fromStopName,
+            toStopName,
+            buses.size,
+        )
+    } else {
+        stringResource(
+            Res.string.route_buses_popup_at_stop_title,
+            fromStopName,
+            buses.size,
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                for (bus in buses) {
+                    val isHighlighted = bus.busId == highlightedBusId
+                    Surface(
+                        onClick = { onSelectBus(bus.busId) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isHighlighted) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        },
+                        border = if (isHighlighted) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            BorderStroke(
+                                0.5.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            TaiwanBusLicensePlateBadge(plateNumber = bus.busId)
+                            BusOccupancyPill(
+                                occupancyLevel = bus.occupancyLevel,
+                                passengerCount = null,
+                                showPassengerCount = false,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(Res.string.route_buses_popup_close))
+            }
+        },
+    )
+}
+
+@Composable
 internal fun StopEtaBadge(
     etaInfo: StopEtaInfo?,
+    modifier: Modifier = Modifier.widthIn(min = 60.dp),
 ) {
     val etaText = etaInfo?.displayText() ?: stringResource(Res.string.loading_short)
     val category = etaInfo?.category
@@ -709,7 +1089,7 @@ internal fun StopEtaBadge(
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = bgColor,
-        modifier = Modifier.widthIn(min = 60.dp),
+        modifier = modifier,
     ) {
         Text(
             text = etaText,
@@ -717,7 +1097,10 @@ internal fun StopEtaBadge(
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
         )
     }
 }

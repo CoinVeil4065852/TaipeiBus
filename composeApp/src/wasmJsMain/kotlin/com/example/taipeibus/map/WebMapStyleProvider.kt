@@ -20,7 +20,8 @@ class WebMapStyleProvider : PlatformMapStyleProvider {
         return json to null
     }
 
-    override suspend fun downloadLatestTaipeiTiles(
+    override suspend fun downloadOfflineTaiwanTiles(
+        tier: OfflineMapTier,
         onProgress: (completed: Int, total: Int) -> Unit,
     ): String {
         throw UnsupportedOperationException("Offline vector tile downloads are only supported on Android.")

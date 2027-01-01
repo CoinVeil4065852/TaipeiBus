@@ -40,7 +40,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +59,7 @@ import com.example.taipeibus.ui.theme.BusSameLineAmberBg
 import com.example.taipeibus.ui.theme.BusSameLineAmberDarkText
 import com.example.taipeibus.ui.theme.DirectionTabInactiveDark
 import com.example.taipeibus.ui.theme.DirectionTabInactiveLight
+import com.example.taipeibus.ui.theme.PinnedAccentYellow
 import com.example.taipeibus.ui.theme.PinnedPurple
 import com.example.taipeibus.ui.theme.isAppInDarkTheme
 import org.jetbrains.compose.resources.stringResource
@@ -68,10 +68,10 @@ import taipeibus.composeapp.generated.resources.bus_direction_inbound
 import taipeibus.composeapp.generated.resources.bus_direction_outbound
 import taipeibus.composeapp.generated.resources.bus_direction_to
 import taipeibus.composeapp.generated.resources.cd_clear_passing_stop_filter
-import taipeibus.composeapp.generated.resources.cd_disable_filter_line_only
 import taipeibus.composeapp.generated.resources.cd_disable_sort_by_eta
-import taipeibus.composeapp.generated.resources.cd_enable_filter_line_only
 import taipeibus.composeapp.generated.resources.cd_enable_sort_by_eta
+import taipeibus.composeapp.generated.resources.cd_favorite_stop
+import taipeibus.composeapp.generated.resources.cd_unfavorite_stop
 import taipeibus.composeapp.generated.resources.route_stops_loading
 import taipeibus.composeapp.generated.resources.search_line_active_count
 import taipeibus.composeapp.generated.resources.stop_filter_passing_active_label
@@ -96,11 +96,11 @@ fun BusStopInfoSheet(
     activeBusCountsByLineDirection: Map<Pair<String, String>, Int>,
     totalServingActiveBusCount: Int,
     pinnedLineKeys: Set<String>,
-    isFilteringSelectedLineOnly: Boolean,
+    isStopFavorited: Boolean,
     isLoading: Boolean,
     onSelectCluster: (String) -> Unit,
     onSelectRouteFromStop: (StopRouteEntry) -> Unit,
-    onToggleFilterSelectedLineOnly: () -> Unit,
+    onToggleFavoriteStop: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     passingStopFilter: String? = null,
@@ -252,15 +252,15 @@ fun BusStopInfoSheet(
         },
         trailingActions = {
             FilledIconButton(
-                onClick = onToggleFilterSelectedLineOnly,
+                onClick = onToggleFavoriteStop,
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (isFilteringSelectedLineOnly) {
-                        BusFilterOrange
+                    containerColor = if (isStopFavorited) {
+                        PinnedAccentYellow.copy(alpha = 0.25f)
                     } else {
                         MaterialTheme.colorScheme.surfaceVariant
                     },
-                    contentColor = if (isFilteringSelectedLineOnly) {
-                        Color.White
+                    contentColor = if (isStopFavorited) {
+                        PinnedAccentYellow
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -268,15 +268,11 @@ fun BusStopInfoSheet(
                 modifier = Modifier.size(34.dp),
             ) {
                 Icon(
-                    imageVector = AppIcons.FilterAlt,
+                    imageVector = if (isStopFavorited) AppIcons.Star else AppIcons.StarBorder,
                     contentDescription = stringResource(
-                        if (isFilteringSelectedLineOnly) {
-                            Res.string.cd_disable_filter_line_only
-                        } else {
-                            Res.string.cd_enable_filter_line_only
-                        },
+                        if (isStopFavorited) Res.string.cd_unfavorite_stop else Res.string.cd_favorite_stop,
                     ),
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         },

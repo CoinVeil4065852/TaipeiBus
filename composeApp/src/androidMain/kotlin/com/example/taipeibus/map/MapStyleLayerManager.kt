@@ -27,6 +27,7 @@ object MapStyleLayerManager {
     const val SOURCE_OPPOSITE_ROUTE_STOPS = "taipei-opposite-route-stops-source"
     const val SOURCE_ROUTE_LINE = "taipei-selected-route-line-source"
     const val SOURCE_ROUTE_STOPS = "taipei-selected-route-stops-source"
+    const val SOURCE_ALL_BUS_STOPS = "taipei-all-bus-stops-source"
     const val SOURCE_YOUBIKE = "taipei-youbike-source"
 
     const val LAYER_BUILDING_3D = "building-3d"
@@ -44,6 +45,10 @@ object MapStyleLayerManager {
     // Background layer: other buses
     const val LAYER_OTHER_BUSES_ICON = "taipei-other-buses-icon-layer"
     const val LAYER_OTHER_BUSES_LABEL = "taipei-other-buses-label-layer"
+
+    // All bus stops layer (visible when toggled on and zoomed in >= 15.0)
+    const val LAYER_ALL_BUS_STOPS_ICON = "taipei-all-bus-stops-icon-layer"
+    const val LAYER_ALL_BUS_STOPS_LABEL = "taipei-all-bus-stops-label-layer"
 
     // YouBike layers (visible when zoomed in >= 13.8, overlap allowed).
     // Badge backgrounds use 50 pre-registered static template sprites; dynamic counts render
@@ -129,6 +134,12 @@ object MapStyleLayerManager {
         val vis = if (isBusEnabled) Property.VISIBLE else Property.NONE
         style.getLayer(LAYER_OTHER_BUSES_ICON)?.setProperties(PropertyFactory.visibility(vis))
         style.getLayer(LAYER_OTHER_BUSES_LABEL)?.setProperties(PropertyFactory.visibility(vis))
+    }
+
+    fun updateAllBusStopsLayersVisibility(style: Style, isAllBusStopsEnabled: Boolean) {
+        val vis = if (isAllBusStopsEnabled) Property.VISIBLE else Property.NONE
+        style.getLayer(LAYER_ALL_BUS_STOPS_ICON)?.setProperties(PropertyFactory.visibility(vis))
+        style.getLayer(LAYER_ALL_BUS_STOPS_LABEL)?.setProperties(PropertyFactory.visibility(vis))
     }
 
     fun updateYouBikeLayersVisibility(style: Style, isYouBikeEnabled: Boolean) {
@@ -282,6 +293,7 @@ object MapStyleLayerManager {
         style: Style,
         isDarkTheme: Boolean,
         isBusEnabled: Boolean,
+        isAllBusStopsEnabled: Boolean,
         isYouBikeEnabled: Boolean,
         isMetroEnabled: Boolean,
         is3dBuildingsEnabled: Boolean,
@@ -348,7 +360,7 @@ object MapStyleLayerManager {
             for (n in 1..12) add("K$n")
         }
         ensureMetroExitBadgeImages(context, style, commonExitBadges)
-        for (ch in 'A'..'H') {
+        for (ch in 'A'..'Z') {
             val code = ch.toString()
             style.addImage(
                 BusMarkerBitmaps.stopClusterImageId(code, selected = false),
@@ -412,6 +424,9 @@ object MapStyleLayerManager {
         }
         if (style.getSource(SOURCE_ROUTE_STOPS) == null) {
             style.addSource(GeoJsonSource(SOURCE_ROUTE_STOPS, stationSourceOptions))
+        }
+        if (style.getSource(SOURCE_ALL_BUS_STOPS) == null) {
+            style.addSource(GeoJsonSource(SOURCE_ALL_BUS_STOPS, stationSourceOptions))
         }
         if (style.getSource(SOURCE_YOUBIKE) == null) {
             style.addSource(GeoJsonSource(SOURCE_YOUBIKE, youBikeSourceOptions))
@@ -479,6 +494,45 @@ object MapStyleLayerManager {
             )
             otherLabelLayer.minZoom = 14.4f
             style.addLayer(otherLabelLayer)
+        }
+
+        // 1b. All Bus Stops Layer (visible only when toggled on and zoomed in >= 15.0)
+        val allBusStopsVis = if (isAllBusStopsEnabled) Property.VISIBLE else Property.NONE
+        if (style.getLayer(LAYER_ALL_BUS_STOPS_ICON) == null) {
+            val allStopsIconLayer = SymbolLayer(LAYER_ALL_BUS_STOPS_ICON, SOURCE_ALL_BUS_STOPS)
+                .withProperties(
+                    PropertyFactory.visibility(allBusStopsVis),
+                    PropertyFactory.iconImage(Expression.get(GeoJsonSerializer.PROP_STOP_ICON)),
+                    PropertyFactory.iconSize(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(15.0f, 0.70f),
+                            Expression.stop(17.0f, 0.96f),
+                        ),
+                    ),
+                    PropertyFactory.iconAllowOverlap(true),
+                    PropertyFactory.iconIgnorePlacement(true),
+                )
+            allStopsIconLayer.minZoom = 15.0f
+            style.addLayer(allStopsIconLayer)
+        }
+        if (style.getLayer(LAYER_ALL_BUS_STOPS_LABEL) == null) {
+            val allStopsLabelLayer = SymbolLayer(LAYER_ALL_BUS_STOPS_LABEL, SOURCE_ALL_BUS_STOPS)
+                .withProperties(
+                    PropertyFactory.visibility(allBusStopsVis),
+                    PropertyFactory.textField(Expression.get(GeoJsonSerializer.PROP_STOP_LABEL)),
+                    PropertyFactory.textFont(arrayOf("Noto Sans Regular")),
+                    PropertyFactory.textSize(10.5f),
+                    PropertyFactory.textOffset(arrayOf(0f, 1.15f)),
+                    PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                    PropertyFactory.textColor(stopLabelColor),
+                    PropertyFactory.textHaloColor(labelHaloColor),
+                    PropertyFactory.textHaloWidth(1.5f),
+                    PropertyFactory.textOptional(true),
+                )
+            allStopsLabelLayer.minZoom = 15.4f
+            style.addLayer(allStopsLabelLayer)
         }
 
         // 2. YouBike 2.0 / 2.0E Stations Layers (static template sprites + native SDF count text).

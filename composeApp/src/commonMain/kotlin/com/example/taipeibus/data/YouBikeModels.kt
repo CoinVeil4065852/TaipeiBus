@@ -1,5 +1,6 @@
 package com.example.taipeibus.data
 
+import com.example.taipeibus.shared.TaiwanYouBikeAreas
 import org.jetbrains.compose.resources.StringResource
 import taipeibus.composeapp.generated.resources.Res
 import taipeibus.composeapp.generated.resources.youbike_tier_low_bikes
@@ -178,6 +179,10 @@ data class YouBikeStation(
 
         fun isTaipeiOrNewTaipei(areaCode: String?): Boolean {
             return areaCode == AREA_CODE_TAIPEI || areaCode == AREA_CODE_NEW_TAIPEI
+        }
+
+        fun isSupportedArea(areaCode: String?): Boolean {
+            return areaCode != null && TaiwanYouBikeAreas.encodeAreaCode(areaCode) != null
         }
     }
 }

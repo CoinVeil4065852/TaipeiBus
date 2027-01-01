@@ -741,6 +741,236 @@ object AppIcons {
         }
     }
 
+    val Groups: ImageVector by lazy {
+        materialIcon("Groups") {
+            moveTo(16f, 11f)
+            curveTo(17.66f, 11f, 18.99f, 9.66f, 18.99f, 8f)
+            curveTo(18.99f, 6.34f, 17.66f, 5f, 16f, 5f)
+            curveTo(14.34f, 5f, 13f, 6.34f, 13f, 8f)
+            curveTo(13f, 9.66f, 14.34f, 11f, 16f, 11f)
+            close()
+            moveTo(8f, 11f)
+            curveTo(9.66f, 11f, 10.99f, 9.66f, 10.99f, 8f)
+            curveTo(10.99f, 6.34f, 9.66f, 5f, 8f, 5f)
+            curveTo(6.34f, 5f, 5f, 6.34f, 5f, 8f)
+            curveTo(5f, 9.66f, 6.34f, 11f, 8f, 11f)
+            close()
+            moveTo(8f, 13f)
+            curveTo(5.67f, 13f, 1f, 14.17f, 1f, 16.5f)
+            verticalLineTo(19f)
+            horizontalLineTo(15f)
+            verticalLineTo(16.5f)
+            curveTo(15f, 14.17f, 10.33f, 13f, 8f, 13f)
+            close()
+            moveTo(16f, 13f)
+            curveTo(15.71f, 13f, 15.38f, 13.02f, 15.03f, 13.05f)
+            curveTo(16.19f, 13.89f, 17f, 15.02f, 17f, 16.5f)
+            verticalLineTo(19f)
+            horizontalLineTo(23f)
+            verticalLineTo(16.5f)
+            curveTo(23f, 14.17f, 18.33f, 13f, 16f, 13f)
+            close()
+        }
+    }
+
+    val Layers: ImageVector by lazy {
+        materialIcon("Layers") {
+            moveTo(11.99f, 18.54f)
+            lineTo(4.62f, 12.81f)
+            lineTo(3f, 14.07f)
+            lineTo(12f, 21.07f)
+            lineTo(21f, 14.07f)
+            lineTo(19.37f, 12.8f)
+            lineTo(11.99f, 18.54f)
+            close()
+            moveTo(12f, 16f)
+            lineTo(19.36f, 10.27f)
+            lineTo(21f, 9f)
+            lineTo(12f, 2f)
+            lineTo(3f, 9f)
+            lineTo(4.63f, 10.27f)
+            lineTo(12f, 16f)
+            close()
+        }
+    }
+
+    val Star: ImageVector by lazy {
+        materialIcon("Star") {
+            moveTo(12f, 17.27f)
+            lineTo(18.18f, 21f)
+            lineTo(16.54f, 13.97f)
+            lineTo(22f, 9.24f)
+            lineTo(14.81f, 8.63f)
+            lineTo(12f, 2f)
+            lineTo(9.19f, 8.63f)
+            lineTo(2f, 9.24f)
+            lineTo(7.46f, 13.97f)
+            lineTo(5.82f, 21f)
+            close()
+        }
+    }
+
+    val StarBorder: ImageVector by lazy {
+        materialIcon("StarBorder") {
+            moveTo(22f, 9.24f)
+            lineTo(14.81f, 8.62f)
+            lineTo(12f, 2f)
+            lineTo(9.19f, 8.63f)
+            lineTo(2f, 9.24f)
+            lineTo(7.46f, 13.97f)
+            lineTo(5.82f, 21f)
+            lineTo(12f, 17.27f)
+            lineTo(18.18f, 21f)
+            lineTo(16.55f, 13.97f)
+            lineTo(22f, 9.24f)
+            close()
+            moveTo(12f, 15.4f)
+            lineTo(8.24f, 17.67f)
+            lineTo(9.24f, 13.39f)
+            lineTo(5.92f, 10.51f)
+            lineTo(10.3f, 10.13f)
+            lineTo(12f, 6.1f)
+            lineTo(13.71f, 10.14f)
+            lineTo(18.09f, 10.52f)
+            lineTo(14.77f, 13.4f)
+            lineTo(15.77f, 17.68f)
+            lineTo(12f, 15.4f)
+            close()
+        }
+    }
+
+    val Bookmarks: ImageVector by lazy {
+        materialIcon("Bookmarks") {
+            moveTo(19f, 18f)
+            lineTo(21f, 19f)
+            verticalLineTo(3f)
+            curveTo(21f, 1.9f, 20.1f, 1f, 19f, 1f)
+            horizontalLineTo(8.99f)
+            curveTo(7.89f, 1f, 7f, 1.9f, 7f, 3f)
+            horizontalLineTo(17f)
+            curveTo(18.1f, 3f, 19f, 3.9f, 19f, 5f)
+            verticalLineTo(18f)
+            close()
+            moveTo(15f, 5f)
+            horizontalLineTo(5f)
+            curveTo(3.9f, 5f, 3f, 5.9f, 3f, 7f)
+            verticalLineTo(23f)
+            lineTo(10f, 20f)
+            lineTo(17f, 23f)
+            verticalLineTo(7f)
+            curveTo(17f, 5.9f, 16.1f, 5f, 15f, 5f)
+            close()
+        }
+    }
+
+    val LocationOn: ImageVector by lazy {
+        materialIcon("LocationOn") {
+            moveTo(12f, 2f)
+            curveTo(8.13f, 2f, 5f, 5.13f, 5f, 9f)
+            curveTo(5f, 14.25f, 12f, 22f, 12f, 22f)
+            reflectiveCurveTo(19f, 14.25f, 19f, 9f)
+            curveTo(19f, 5.13f, 15.87f, 2f, 12f, 2f)
+            close()
+            moveTo(12f, 11.5f)
+            curveTo(10.62f, 11.5f, 9.5f, 10.38f, 9.5f, 9f)
+            reflectiveCurveTo(10.62f, 6.5f, 12f, 6.5f)
+            reflectiveCurveTo(14.5f, 7.62f, 14.5f, 9f)
+            reflectiveCurveTo(13.38f, 11.5f, 12f, 11.5f)
+            close()
+        }
+    }
+
+    val Add: ImageVector by lazy {
+        materialIcon("Add") {
+            moveTo(19f, 13f)
+            horizontalLineTo(13f)
+            verticalLineTo(19f)
+            horizontalLineTo(11f)
+            verticalLineTo(13f)
+            horizontalLineTo(5f)
+            verticalLineTo(11f)
+            horizontalLineTo(11f)
+            verticalLineTo(5f)
+            horizontalLineTo(13f)
+            verticalLineTo(11f)
+            horizontalLineTo(19f)
+            verticalLineTo(13f)
+            close()
+        }
+    }
+
+    val Edit: ImageVector by lazy {
+        materialIcon("Edit") {
+            moveTo(3f, 17.25f)
+            verticalLineTo(21f)
+            horizontalLineTo(6.75f)
+            lineTo(17.81f, 9.94f)
+            lineTo(14.06f, 6.19f)
+            lineTo(3f, 17.25f)
+            close()
+            moveTo(20.71f, 7.04f)
+            curveTo(21.1f, 6.65f, 21.1f, 6.02f, 20.71f, 5.63f)
+            lineTo(18.37f, 3.29f)
+            curveTo(17.98f, 2.9f, 17.35f, 2.9f, 16.96f, 3.29f)
+            lineTo(15.13f, 5.12f)
+            lineTo(18.88f, 8.87f)
+            lineTo(20.71f, 7.04f)
+            close()
+        }
+    }
+
+    val Delete: ImageVector by lazy {
+        materialIcon("Delete") {
+            moveTo(6f, 19f)
+            curveTo(6f, 20.1f, 6.9f, 21f, 8f, 21f)
+            horizontalLineTo(16f)
+            curveTo(17.1f, 21f, 18f, 20.1f, 18f, 19f)
+            verticalLineTo(7f)
+            horizontalLineTo(6f)
+            verticalLineTo(19f)
+            close()
+            moveTo(19f, 4f)
+            horizontalLineTo(15.5f)
+            lineTo(14.5f, 3f)
+            horizontalLineTo(9.5f)
+            lineTo(8.5f, 4f)
+            horizontalLineTo(5f)
+            verticalLineTo(6f)
+            horizontalLineTo(19f)
+            verticalLineTo(4f)
+            close()
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        materialIcon("Check") {
+            moveTo(9f, 16.17f)
+            lineTo(4.83f, 12f)
+            lineTo(3.41f, 13.41f)
+            lineTo(9f, 19f)
+            lineTo(21f, 7f)
+            lineTo(19.59f, 5.59f)
+            close()
+        }
+    }
+
+    val Folder: ImageVector by lazy {
+        materialIcon("Folder") {
+            moveTo(10f, 4f)
+            horizontalLineTo(4f)
+            curveTo(2.9f, 4f, 2.01f, 4.9f, 2.01f, 6f)
+            lineTo(2f, 18f)
+            curveTo(2f, 19.1f, 2.9f, 20f, 4f, 20f)
+            horizontalLineTo(20f)
+            curveTo(21.1f, 20f, 22f, 19.1f, 22f, 18f)
+            verticalLineTo(8f)
+            curveTo(22f, 6.9f, 21.1f, 6f, 20f, 6f)
+            horizontalLineTo(12f)
+            lineTo(10f, 4f)
+            close()
+        }
+    }
+
     private inline fun materialIcon(
         name: String,
         pathBlock: androidx.compose.ui.graphics.vector.PathBuilder.() -> Unit,

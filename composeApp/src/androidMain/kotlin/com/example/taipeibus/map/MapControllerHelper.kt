@@ -9,6 +9,7 @@ import android.os.Looper
 import android.view.MotionEvent
 import androidx.core.content.ContextCompat
 import com.example.taipeibus.data.SelectedBusRouteOverlay
+import com.example.taipeibus.shared.TaiwanMapBounds
 import com.example.taipeibus.ui.BusMapViewModel
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -97,9 +98,8 @@ object MapControllerHelper {
             .attributionEnabled(false)
             .rotateGesturesEnabled(true)
             .tiltGesturesEnabled(true)
-            // Local offline .mbtiles loads synchronously from disk; skip default prefetchZoomDelta=4
-            // parent-tile prefetching that wastes Worker/zlib CPU during rapid zoom gestures.
-            .setPrefetchZoomDelta(0)
+            // Keep shallow parent-tile prefetching for smooth online streaming without excessive bandwidth.
+            .setPrefetchZoomDelta(1)
             // Transit overlay symbols already declare explicit overlap/placement rules; disabling
             // cross-source collision sweeps eliminates multi-source placement stalls during zoom/pan.
             .crossSourceCollisions(false)
@@ -148,6 +148,16 @@ object MapControllerHelper {
         return fine || coarse
     }
 
+    fun applyTaiwanCameraConstraints(map: MapLibreMap) {
+        val taiwanBounds = LatLngBounds.Builder()
+            .include(LatLng(TaiwanMapBounds.MIN_LAT, TaiwanMapBounds.MIN_LON))
+            .include(LatLng(TaiwanMapBounds.MAX_LAT, TaiwanMapBounds.MAX_LON))
+            .build()
+        map.setLatLngBoundsForCameraTarget(taiwanBounds)
+        map.setMinZoomPreference(TaiwanMapBounds.MIN_ZOOM)
+        map.setMaxZoomPreference(TaiwanMapBounds.MAX_ZOOM)
+    }
+
     fun syncCameraViewportToViewModel(
         map: MapLibreMap,
         viewModel: BusMapViewModel,
@@ -158,7 +168,7 @@ object MapControllerHelper {
             val zoom = pos.zoom
             val bounds = map.projection.visibleRegion.latLngBounds
 
-            val scale = 2.0.pow(14.5 - zoom.coerceIn(10.0, 18.0))
+            val scale = 2.0.pow(14.5 - zoom.coerceIn(TaiwanMapBounds.MIN_ZOOM, 18.0))
             val maxHalfSpan = (0.036 * scale).coerceIn(0.005, 0.35)
 
             val minLat = bounds.latitudeSouth.coerceAtLeast(target.latitude - maxHalfSpan)

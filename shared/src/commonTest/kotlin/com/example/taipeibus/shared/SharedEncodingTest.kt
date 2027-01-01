@@ -8,7 +8,10 @@ import com.example.taipeibus.proto.v1.ServerMessage
 import com.example.taipeibus.proto.v1.SubscribeFilter
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class SharedEncodingTest {
 
@@ -89,5 +92,109 @@ class SharedEncodingTest {
         val serverBytes = ServerMessage.ADAPTER.encode(serverMsg)
         val decodedServer = ServerMessage.ADAPTER.decode(serverBytes)
         assertEquals(serverMsg, decodedServer)
+    }
+
+    @Test
+    fun taipeiTrunkRouteAliases_coverAll19OfficialRoutesAndScores() {
+        val expected = mapOf(
+            "仁愛幹線" to "263",
+            "民生幹線" to "518",
+            "松江新生幹線" to "642",
+            "敦化幹線" to "285",
+            "內湖幹線" to "287",
+            "忠孝幹線" to "232副",
+            "信義幹線" to "588",
+            "和平幹線" to "15",
+            "南京幹線" to "棕9",
+            "民權幹線" to "紅32",
+            "中山幹線" to "220",
+            "羅斯福路幹線" to "236",
+            "基隆路幹線" to "650",
+            "重慶幹線" to "601",
+            "復興幹線" to "74",
+            "承德幹線" to "266",
+            "北環幹線" to "620",
+            "南環幹線" to "綠1",
+            "東環幹線" to "綠16",
+        )
+        assertEquals(19, expected.size)
+        for ((routeName, oldNum) in expected) {
+            assertEquals(oldNum, TaipeiTrunkRouteAliases.displayFormerRouteLabel(routeName))
+            assertEquals(960, TaipeiTrunkRouteAliases.bestAliasMatchScore(routeName, oldNum))
+            assertEquals(true, TaipeiTrunkRouteAliases.matchesExactRouteOrAlias(routeName, oldNum))
+        }
+        // Secondary alias for 忠孝幹線 ("232") scores below exact primary (960)
+        assertEquals(920, TaipeiTrunkRouteAliases.bestAliasMatchScore("忠孝幹線", "232"))
+        assertEquals(true, TaipeiTrunkRouteAliases.matchesExactRouteOrAlias("忠孝幹線", "232"))
+        // Prefix & alternate romanizations
+        assertEquals(960, TaipeiTrunkRouteAliases.bestAliasMatchScore("南京幹線", "br9"))
+        assertEquals(960, TaipeiTrunkRouteAliases.bestAliasMatchScore("民權幹線", "r32"))
+        assertEquals(960, TaipeiTrunkRouteAliases.bestAliasMatchScore("信義幹線", "信義新幹線"))
+        assertEquals(780, TaipeiTrunkRouteAliases.bestAliasMatchScore("仁愛幹線", "26"))
+        assertEquals(0, TaipeiTrunkRouteAliases.bestAliasMatchScore("仁愛幹線", "2"))
+        assertEquals(null, TaipeiTrunkRouteAliases.displayFormerRouteLabel("982"))
+        assertEquals(true, TaipeiTrunkRouteAliases.matchesExactRouteOrAlias("982", "環狀線先導"))
+    }
+
+    @Test
+    fun taiwanMapBounds_containsTaiwanAndExcludesOutsidePointsAndTiles() {
+        // Inside Taiwan (main island + offshore islands)
+        assertTrue(TaiwanMapBounds.contains(25.0462, 121.5175)) // Taipei
+        assertTrue(TaiwanMapBounds.contains(22.6273, 120.3014)) // Kaohsiung
+        assertTrue(TaiwanMapBounds.contains(23.5712, 119.5793)) // Penghu
+        assertTrue(TaiwanMapBounds.contains(24.4493, 118.3767)) // Kinmen
+        assertTrue(TaiwanMapBounds.contains(26.1604, 119.9513)) // Matsu
+
+        // Outside Taiwan
+        assertFalse(TaiwanMapBounds.contains(35.6762, 139.6503)) // Tokyo
+        assertFalse(TaiwanMapBounds.contains(31.2304, 121.4737)) // Shanghai
+        assertFalse(TaiwanMapBounds.contains(14.5995, 120.9842)) // Manila
+
+        // Tile bounds checks
+        val (tpX, tpY) = TaiwanMapBounds.lonLatToTileXY(121.5175, 25.0462, 13)
+        assertTrue(TaiwanMapBounds.isTileWithinTaiwan(13, tpX, tpY))
+        val (tkX, tkY) = TaiwanMapBounds.lonLatToTileXY(139.6503, 35.6762, 13)
+        assertFalse(TaiwanMapBounds.isTileWithinTaiwan(13, tkX, tkY))
+        val (ldX, ldY) = TaiwanMapBounds.lonLatToTileXY(-0.1276, 51.5072, 10)
+        assertFalse(TaiwanMapBounds.isTileWithinTaiwan(10, ldX, ldY))
+
+        // Every land sub-box stays strictly inside TaiwanMapBounds
+        for (box in TaiwanMapBounds.LAND_SUB_BOXES) {
+            assertTrue(box.minLon >= TaiwanMapBounds.MIN_LON)
+            assertTrue(box.maxLon <= TaiwanMapBounds.MAX_LON)
+            assertTrue(box.minLat >= TaiwanMapBounds.MIN_LAT)
+            assertTrue(box.maxLat <= TaiwanMapBounds.MAX_LAT)
+        }
+    }
+
+    @Test
+    fun taiwanYouBikeAreas_roundTripsAll14ActiveHexCodesAndCityNames() {
+        val expected = mapOf(
+            "00" to (0 to "臺北市"),
+            "01" to (1 to "臺中市"),
+            "05" to (5 to "新北市"),
+            "07" to (7 to "桃園市"),
+            "08" to (8 to "嘉義市"),
+            "09" to (9 to "新竹市"),
+            "0A" to (10 to "苗栗縣"),
+            "0B" to (11 to "新竹縣"),
+            "10" to (16 to "新竹科學園區"),
+            "11" to (17 to "嘉義縣"),
+            "12" to (18 to "高雄市"),
+            "13" to (19 to "臺南市"),
+            "14" to (20 to "屏東縣"),
+            "15" to (21 to "臺東縣"),
+        )
+        assertEquals(14, expected.size)
+        for ((code, numAndCity) in expected) {
+            val (num, city) = numAndCity
+            assertEquals(num, TaiwanYouBikeAreas.encodeAreaCode(code))
+            assertEquals(num, TaiwanYouBikeAreas.encodeAreaCode(code.lowercase()))
+            assertEquals(code, TaiwanYouBikeAreas.decodeAreaCode(num))
+            assertEquals(city, TaiwanYouBikeAreas.cityNameTw(code))
+        }
+        assertNull(TaiwanYouBikeAreas.encodeAreaCode(""))
+        assertNull(TaiwanYouBikeAreas.encodeAreaCode("ZZ"))
+        assertNull(TaiwanYouBikeAreas.encodeAreaCode("1FF"))
     }
 }

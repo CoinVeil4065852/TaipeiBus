@@ -8,11 +8,15 @@ import com.example.taipeibus.shared.TaipeiTimeUtils
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.slf4j.LoggerFactory
 import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.InputStream
@@ -25,14 +29,46 @@ import kotlin.math.roundToInt
 class BusUpstreamClient(
     private val httpClient: OkHttpClient,
     private val baseUrl: String = DEFAULT_BASE_URL,
+    private val eventFeedFileName: String? = defaultEventFeedForBaseUrl(baseUrl),
+    private val fallbackEventFeedFileName: String? =
+        if (eventFeedFileName == BUS_SEAT_EVENT_FEED) GET_BUS_EVENT_FEED else null,
 ) : BusUpstreamSource {
+
+    private val logger = LoggerFactory.getLogger(BusUpstreamClient::class.java)
 
     private data class ConditionalHeaders(
         val etag: String?,
         val lastModified: String?,
     )
 
+    private data class RawBusEvent(
+        val busId: String,
+        val routeIdInt: Int?,
+        val goBack: Int?,
+        val stopId: Int,
+        val carOnStop: Int?,
+        val occupancyLevel: Int?,
+        val passengerCount: Int?,
+        val dataTimeEpochMs: Long,
+    )
+
+    private sealed interface EventFetchResult {
+        data class Updated(val events: Map<String, RawBusEvent>) : EventFetchResult
+        data object NotModified : EventFetchResult
+        data object NotFound : EventFetchResult
+        data object Failed : EventFetchResult
+    }
+
     private val conditionalCache = ConcurrentHashMap<String, ConditionalHeaders>()
+
+    @Volatile
+    private var activeEventFeed: String? = eventFeedFileName
+
+    @Volatile
+    private var lastRawBusBatch: LiveBusBatch? = null
+
+    @Volatile
+    private var lastEventsByBusId: Map<String, RawBusEvent> = emptyMap()
 
     override suspend fun fetchRoutes(): RouteCatalogData = withContext(Dispatchers.IO) {
         streamGzJson("GetRoute.gz") { reader ->
@@ -129,43 +165,309 @@ class BusUpstreamClient(
     }
 
     override suspend fun fetchLiveBuses(routeCatalog: RouteCatalogData): LiveBusBatch? =
-        withContext(Dispatchers.IO) {
-            streamGzJsonConditional("GetBusData.gz") { reader ->
-                var updateTime = ""
-                val buses = HashMap<String, BusRecord>(2500)
+        coroutineScope {
+            val busDeferred = async(Dispatchers.IO) { fetchRawLiveBuses(routeCatalog) }
+            val eventDeferred = async(Dispatchers.IO) { fetchBusEventsConditional() }
+            val rawBusBatch = busDeferred.await()
+            val eventsUpdate = eventDeferred.await()
 
-                reader.beginObject()
-                while (reader.hasNext()) {
-                    when (reader.nextName()) {
-                        "EssentialInfo" -> {
-                            reader.beginObject()
-                            while (reader.hasNext()) {
-                                when (reader.nextName()) {
-                                    "UpdateTime" -> updateTime = reader.nextStringSafe()
-                                    else -> reader.skipValue()
-                                }
-                            }
-                            reader.endObject()
-                        }
-                        "BusInfo" -> {
-                            reader.beginArray()
-                            while (reader.hasNext()) {
-                                val bus = readLiveBus(reader, routeCatalog) ?: continue
-                                buses[bus.bus_id] = bus
-                            }
-                            reader.endArray()
-                        }
-                        else -> reader.skipValue()
-                    }
+            if (rawBusBatch == null && eventsUpdate == null) {
+                return@coroutineScope null
+            }
+
+            val effectiveBatch = rawBusBatch ?: lastRawBusBatch ?: return@coroutineScope null
+            if (rawBusBatch != null) {
+                lastRawBusBatch = rawBusBatch
+            }
+
+            val effectiveEvents = if (eventsUpdate != null) {
+                lastEventsByBusId = eventsUpdate
+                eventsUpdate
+            } else {
+                lastEventsByBusId
+            }
+
+            if (effectiveEvents.isEmpty()) {
+                return@coroutineScope effectiveBatch
+            }
+
+            val mergedBuses = HashMap<String, BusRecord>(effectiveBatch.buses.size)
+            for ((busId, bus) in effectiveBatch.buses) {
+                val evt = effectiveEvents[busId]
+                mergedBuses[busId] = if (evt != null) {
+                    mergeEventIntoBus(bus, evt, routeCatalog)
+                } else {
+                    bus
                 }
-                reader.endObject()
+            }
 
-                LiveBusBatch(
-                    updateTime = updateTime,
-                    buses = buses,
-                )
+            LiveBusBatch(
+                updateTime = effectiveBatch.updateTime,
+                buses = mergedBuses,
+            )
+        }
+
+    private fun fetchRawLiveBuses(routeCatalog: RouteCatalogData): LiveBusBatch? {
+        return streamGzJsonConditional("GetBusData.gz") { reader ->
+            var updateTime = ""
+            val buses = HashMap<String, BusRecord>(2500)
+
+            reader.beginObject()
+            while (reader.hasNext()) {
+                when (reader.nextName()) {
+                    "EssentialInfo" -> {
+                        reader.beginObject()
+                        while (reader.hasNext()) {
+                            when (reader.nextName()) {
+                                "UpdateTime" -> updateTime = reader.nextStringSafe()
+                                else -> reader.skipValue()
+                            }
+                        }
+                        reader.endObject()
+                    }
+
+                    "BusInfo" -> {
+                        reader.beginArray()
+                        while (reader.hasNext()) {
+                            val bus = readLiveBus(reader, routeCatalog) ?: continue
+                            buses[bus.bus_id] = bus
+                        }
+                        reader.endArray()
+                    }
+
+                    else -> reader.skipValue()
+                }
+            }
+            reader.endObject()
+
+            LiveBusBatch(
+                updateTime = updateTime,
+                buses = buses,
+            )
+        }
+    }
+
+    private fun fetchBusEventsConditional(): Map<String, RawBusEvent>? {
+        val currentFeed = activeEventFeed ?: return null
+        return when (val result = fetchEventFeedOnce(currentFeed)) {
+            is EventFetchResult.Updated -> result.events
+            EventFetchResult.NotModified, EventFetchResult.Failed -> null
+            EventFetchResult.NotFound -> {
+                val fallback = fallbackEventFeedFileName
+                if (fallback != null && fallback != currentFeed) {
+                    activeEventFeed = fallback
+                    logger.info(
+                        "Upstream event feed '{}' returned 404 for {}; falling back to '{}'",
+                        currentFeed,
+                        baseUrl,
+                        fallback,
+                    )
+                    when (val fallbackResult = fetchEventFeedOnce(fallback)) {
+                        is EventFetchResult.Updated -> fallbackResult.events
+                        EventFetchResult.NotModified, EventFetchResult.NotFound, EventFetchResult.Failed -> null
+                    }
+                } else {
+                    null
+                }
             }
         }
+    }
+
+    private fun fetchEventFeedOnce(fileName: String): EventFetchResult {
+        return try {
+            val url = feedUrl(fileName)
+            val cached = conditionalCache[fileName]
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .header(
+                    "User-Agent",
+                    "TaipeiBusBackend/1.0 (+https://github.com/CoinVeil4065852/TaipeiBus)"
+                )
+                .cacheControl(CacheControl.FORCE_NETWORK)
+            cached?.etag?.takeIf { it.isNotBlank() }?.let {
+                reqBuilder.header("If-None-Match", it)
+            }
+            cached?.lastModified?.takeIf { it.isNotBlank() }?.let {
+                reqBuilder.header("If-Modified-Since", it)
+            }
+
+            httpClient.newCall(reqBuilder.build()).execute().use { response ->
+                when {
+                    response.code == 304 -> EventFetchResult.NotModified
+                    response.code == 404 -> EventFetchResult.NotFound
+                    !response.isSuccessful -> {
+                        logger.warn("Upstream {} failed: HTTP {}", url, response.code)
+                        EventFetchResult.Failed
+                    }
+
+                    else -> {
+                        val parsed =
+                            openJsonReaderFromGz(response.body.byteStream()).use { reader ->
+                                parseBusEvents(reader)
+                            }
+                        val nextEtag = response.header("ETag")?.takeIf { it.isNotBlank() }
+                        val nextLastMod =
+                            response.header("Last-Modified")?.takeIf { it.isNotBlank() }
+                        if (nextEtag != null || nextLastMod != null) {
+                            conditionalCache[fileName] = ConditionalHeaders(nextEtag, nextLastMod)
+                        }
+                        EventFetchResult.Updated(parsed)
+                    }
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            logger.warn(
+                "Upstream event feed '{}' poll failed for {}: {}",
+                fileName,
+                baseUrl,
+                e.message
+            )
+            EventFetchResult.Failed
+        }
+    }
+
+    private fun parseBusEvents(reader: JsonReader): Map<String, RawBusEvent> {
+        val events = HashMap<String, RawBusEvent>(1024)
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "BusInfo" -> {
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        val evt = readBusEvent(reader) ?: continue
+                        events[evt.busId] = evt
+                    }
+                    reader.endArray()
+                }
+
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        return events
+    }
+
+    private fun readBusEvent(reader: JsonReader): RawBusEvent? {
+        var busId = ""
+        var routeIdStr: String? = null
+        var goBack: Int? = null
+        var stopId = 0
+        var carOnStop: Int? = null
+        var occupancyLevel: Int? = null
+        var passengerCount: Int? = null
+        var dataTime = ""
+
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "BusID" -> busId = reader.nextStringSafe().trim()
+                "RouteID" -> {
+                    val raw = reader.nextStringSafe().trim()
+                    routeIdStr = raw.ifBlank { null }
+                }
+
+                "GoBack" -> {
+                    val raw = reader.nextStringSafe().trim()
+                    goBack = raw.toIntOrNull()
+                }
+
+                "StopID" -> stopId = reader.nextIntSafe(0)
+                "CarOnStop" -> carOnStop = reader.nextOptionalInt()
+                "Level" -> occupancyLevel = reader.nextOptionalInt()
+                "RemainingNum" -> passengerCount = reader.nextOptionalInt()
+                "DataTime" -> dataTime = reader.nextStringSafe()
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+
+        if (busId.isBlank()) return null
+        val epochMs = TaipeiTimeUtils.parseTaipeiDataTimeMillis(dataTime) ?: 0L
+        return RawBusEvent(
+            busId = busId,
+            routeIdInt = routeIdStr?.toIntOrNull(),
+            goBack = goBack,
+            stopId = stopId.coerceAtLeast(0),
+            carOnStop = carOnStop?.takeIf { it in 0..1 },
+            occupancyLevel = occupancyLevel?.takeIf { it in 0..2 },
+            passengerCount = passengerCount?.takeIf { it >= 0 },
+            dataTimeEpochMs = epochMs,
+        )
+    }
+
+    private fun JsonReader.nextOptionalInt(): Int? {
+        return when (peek()) {
+            JsonToken.NULL -> {
+                nextNull()
+                null
+            }
+
+            JsonToken.NUMBER, JsonToken.STRING -> {
+                val raw = nextString().trim()
+                if (raw.isEmpty()) null else raw.toIntOrNull() ?: raw.toDoubleOrNull()?.toInt()
+            }
+
+            else -> {
+                skipValue()
+                null
+            }
+        }
+    }
+
+    private fun mergeEventIntoBus(
+        bus: BusRecord,
+        evt: RawBusEvent,
+        routeCatalog: RouteCatalogData,
+    ): BusRecord {
+        val eventMainRouteId = evt.routeIdInt?.let {
+            routeCatalog.pathAttrToMainId[it] ?: if (routeCatalog.byId.containsKey(it)) it else null
+        } ?: 0
+        val routeMatches = when {
+            evt.routeIdInt != null && evt.routeIdInt > 0 && bus.path_attribute_id > 0 &&
+                    evt.routeIdInt == bus.path_attribute_id -> true
+
+            eventMainRouteId > 0 && bus.main_route_id > 0 && eventMainRouteId == bus.main_route_id -> true
+            evt.routeIdInt == null || evt.routeIdInt <= 0 -> true
+            else -> false
+        }
+        if (!routeMatches) return bus
+
+        if (evt.goBack != null && evt.goBack in 0..1 && bus.go_back in 0..1 && evt.goBack != bus.go_back) {
+            return bus
+        }
+
+        if (bus.data_time_epoch_ms > 0L && evt.dataTimeEpochMs > 0L &&
+            (bus.data_time_epoch_ms - evt.dataTimeEpochMs) > EVENT_MAX_AGE_MS
+        ) {
+            return bus
+        }
+
+        val stopId = evt.stopId.coerceAtLeast(0)
+        val carOnStopEncoded = when (evt.carOnStop) {
+            0 -> 1
+            1 -> 2
+            else -> 0
+        }
+        val occupancyEncoded = when (evt.occupancyLevel) {
+            0 -> 1
+            1 -> 2
+            2 -> 3
+            else -> 0
+        }
+        val passengerEncoded = evt.passengerCount?.takeIf { it >= 0 }?.plus(1) ?: 0
+
+        if (stopId == 0 && carOnStopEncoded == 0 && occupancyEncoded == 0 && passengerEncoded == 0) {
+            return bus
+        }
+        return bus.copy(
+            stop_id = stopId,
+            car_on_stop = carOnStopEncoded,
+            occupancy_level = occupancyEncoded,
+            passenger_count_plus_one = passengerEncoded,
+        )
+    }
 
     override suspend fun fetchEstimates(): Map<Int, List<EstimateRecord>>? =
         withContext(Dispatchers.IO) {
@@ -486,6 +788,18 @@ class BusUpstreamClient(
         const val TAIPEI_BASE_URL = "https://tcgbusfs.blob.core.windows.net/blobbus"
         const val NEW_TAIPEI_BASE_URL = "https://tcgbusfs.blob.core.windows.net/ntpcbus"
         const val DEFAULT_BASE_URL = TAIPEI_BASE_URL
+
+        const val BUS_SEAT_EVENT_FEED = "BusSeatEvent.gz"
+        const val GET_BUS_EVENT_FEED = "GetBusEvent.gz"
+        private const val EVENT_MAX_AGE_MS = 600_000L
+
+        internal fun defaultEventFeedForBaseUrl(baseUrl: String): String {
+            return if (baseUrl.trimEnd('/').endsWith("/ntpcbus", ignoreCase = true)) {
+                GET_BUS_EVENT_FEED
+            } else {
+                BUS_SEAT_EVENT_FEED
+            }
+        }
 
         internal fun routeMainScore(meta: RouteMetaRecord): Int {
             var score = 0

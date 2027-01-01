@@ -2,6 +2,8 @@ package com.example.taipeibus.backend.upstream
 
 import com.example.taipeibus.proto.v1.YouBikeRecord
 import com.example.taipeibus.shared.CoordPacker
+import com.example.taipeibus.shared.TaiwanMapBounds
+import com.example.taipeibus.shared.TaiwanYouBikeAreas
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import kotlinx.coroutines.Dispatchers
@@ -50,15 +52,13 @@ class YouBikeUpstreamClient(
 
     companion object {
         const val DEFAULT_YOUBIKE_URL = "https://apis.youbike.com.tw/json/station-yb2.json"
-        private const val AREA_TAIPEI = "00"
-        private const val AREA_NEW_TAIPEI = "05"
 
         fun parseStationsFromJsonString(json: String): Map<String, YouBikeRecord> {
             return JsonReader(StringReader(json)).use { parseStationsFromReader(it) }
         }
 
         fun parseStationsFromReader(reader: JsonReader): Map<String, YouBikeRecord> {
-            val stations = LinkedHashMap<String, YouBikeRecord>(3600)
+            val stations = LinkedHashMap<String, YouBikeRecord>(12000)
             if (reader.peek() != JsonToken.BEGIN_ARRAY) {
                 reader.skipValue()
                 return emptyMap()
@@ -105,7 +105,7 @@ class YouBikeUpstreamClient(
                 when (key) {
                     "area_code" -> {
                         areaCode = reader.nextStringSafe()
-                        if (areaCode != AREA_TAIPEI && areaCode != AREA_NEW_TAIPEI) {
+                        if (TaiwanYouBikeAreas.encodeAreaCode(areaCode) == null) {
                             rejectedByArea = true
                         }
                     }
@@ -143,9 +143,11 @@ class YouBikeUpstreamClient(
             }
             reader.endObject()
 
-            if (rejectedByArea || (areaCode != AREA_TAIPEI && areaCode != AREA_NEW_TAIPEI)) return null
+            val areaCodeNum =
+                if (rejectedByArea) null else TaiwanYouBikeAreas.encodeAreaCode(areaCode)
+            if (areaCodeNum == null) return null
             if (stationNo.isBlank() || lat.isNaN() || lng.isNaN()) return null
-            if (lat !in 24.5..25.5 || lng !in 121.0..122.2) return null
+            if (!TaiwanMapBounds.contains(lat, lng)) return null
 
             val resolvedOrdinary = if (yb2Ordinary >= 0) {
                 yb2Ordinary.coerceAtLeast(0)
@@ -157,7 +159,7 @@ class YouBikeUpstreamClient(
 
             return YouBikeRecord(
                 station_no = stationNo,
-                area_code_num = if (areaCode == AREA_NEW_TAIPEI) 5 else 0,
+                area_code_num = areaCodeNum,
                 name_tw = nameTw.ifBlank { stationNo },
                 district_tw = districtTw,
                 address_tw = addressTw,

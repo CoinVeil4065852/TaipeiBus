@@ -7,16 +7,20 @@ Bundled geographic datasets, map styles, icons, live transit feeds, and third-pa
 
 ## 1. Map Data, Styles & Bundled Assets
 
-| Asset / Resource | Source | License | Attribution / Link |
-| :--- | :--- | :--- | :--- |
-| `app/src/main/assets/taipei.mbtiles` | OpenStreetMap via OpenFreeMap & OpenMapTiles | **ODbL 1.0** (data), **CC-BY 4.0 / BSD-3-Clause** (OpenMapTiles schema), **MIT** (OpenFreeMap) | © OpenStreetMap contributors, © OpenMapTiles, OpenFreeMap — [openstreetmap.org/copyright](https://www.openstreetmap.org/copyright), [openfreemap.org](https://openfreemap.org/) |
-| `app/src/main/assets/taipei_metro.json` | OpenStreetMap (Greater Taipei Metro lines, stations & exits) | **ODbL 1.0** | © OpenStreetMap contributors — [openstreetmap.org/copyright](https://www.openstreetmap.org/copyright) |
-| `app/src/main/assets/taipei_3d_style.json` | Derived from OSM Liberty / OpenFreeMap Liberty | **BSD-3-Clause** (code) & **CC-BY 4.0** (style design) | [github.com/maputnik/osm-liberty](https://github.com/maputnik/osm-liberty) |
-| `app/src/main/assets/sprites/liberty.*` | OSM Liberty & Maki Icons (Mapbox) | **BSD-3-Clause / CC-BY 4.0** & **CC0 1.0** | [github.com/mapbox/maki](https://github.com/mapbox/maki) |
-| Runtime Map Font Glyphs (`Noto Sans`) | OpenFreeMap glyph CDN (`tiles.openfreemap.org/fonts/`) | **SIL Open Font License 1.1** | Google Noto Fonts via OpenFreeMap |
-| `app/src/main/java/.../ui/AppIcons.kt` | Google Material Icons / Symbols | **Apache License 2.0** | [fonts.google.com/icons](https://fonts.google.com/icons) |
+| Asset / Resource                                | Source                                                       | License                                                                                        | Attribution / Link                                                                                                                                                              |
+|:------------------------------------------------|:-------------------------------------------------------------|:-----------------------------------------------------------------------------------------------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Streamed / Optional Offline Taiwan Vector Tiles | OpenStreetMap via OpenFreeMap & OpenMapTiles                 | **ODbL 1.0** (data), **CC-BY 4.0 / BSD-3-Clause** (OpenMapTiles schema), **MIT** (OpenFreeMap) | © OpenStreetMap contributors, © OpenMapTiles, OpenFreeMap — [openstreetmap.org/copyright](https://www.openstreetmap.org/copyright), [openfreemap.org](https://openfreemap.org/) |
+| `app/src/main/assets/taipei_metro.json`         | OpenStreetMap (Greater Taipei Metro lines, stations & exits) | **ODbL 1.0**                                                                                   | © OpenStreetMap contributors — [openstreetmap.org/copyright](https://www.openstreetmap.org/copyright)                                                                           |
+| `app/src/main/assets/taipei_3d_style.json`      | Derived from OSM Liberty / OpenFreeMap Liberty               | **BSD-3-Clause** (code) & **CC-BY 4.0** (style design)                                         | [github.com/maputnik/osm-liberty](https://github.com/maputnik/osm-liberty)                                                                                                      |
+| `app/src/main/assets/sprites/liberty.*`         | OSM Liberty & Maki Icons (Mapbox)                            | **BSD-3-Clause / CC-BY 4.0** & **CC0 1.0**                                                     | [github.com/mapbox/maki](https://github.com/mapbox/maki)                                                                                                                        |
+| Runtime Map Font Glyphs (`Noto Sans`)           | OpenFreeMap glyph CDN (`tiles.openfreemap.org/fonts/`)       | **SIL Open Font License 1.1**                                                                  | Google Noto Fonts via OpenFreeMap                                                                                                                                               |
+| `app/src/main/java/.../ui/AppIcons.kt`          | Google Material Icons / Symbols                              | **Apache License 2.0**                                                                         | [fonts.google.com/icons](https://fonts.google.com/icons)                                                                                                                        |
 
-> **ODbL 1.0 Notice:** Geographic data in `taipei.mbtiles` and `taipei_metro.json` is made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Any rights in individual contents of the database are licensed under the [Database Contents License (DbCL) 1.0](https://opendatacommons.org/licenses/dbcl/1-0/).
+> **ODbL 1.0 Notice:** Geographic data in streamed/offline Taiwan vector tiles and
+> `taipei_metro.json` is made available under
+> the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Any rights
+> in individual contents of the database are licensed under
+> the [Database Contents License (DbCL) 1.0](https://opendatacommons.org/licenses/dbcl/1-0/).
 
 ---
 
@@ -33,7 +37,9 @@ Bundled geographic datasets, map styles, icons, live transit feeds, and third-pa
 - **License:** Taiwan Open Government Data License, version 1.0 (政府資料開放授權條款-第1版) — [data.gov.tw/license](https://data.gov.tw/license)
 
 ### YouBike 2.0 / 2.0E Station Availability
-- **Scope:** Taipei City (`area_code = "00"`) and New Taipei City (`area_code = "05"`) public bicycle stations.
+
+- **Scope:** Whole-Taiwan public bicycle stations (14 active `area_code` regions including Taipei,
+  New Taipei, Taoyuan, Hsinchu, Miaoli, Taichung, Chiayi, Tainan, Kaohsiung, Pingtung, and Taitung).
 - **Notice:** "YouBike" is a registered trademark of YouBike Co., Ltd. (微笑單車股份有限公司). TaipeiBus displays station availability for informational convenience only and is not affiliated with or endorsed by YouBike Co., Ltd., Taipei City Government, or New Taipei City Government.
 
 ### Greater Taipei Metro (臺北捷運 / 新北捷運 / 桃園機場捷運)

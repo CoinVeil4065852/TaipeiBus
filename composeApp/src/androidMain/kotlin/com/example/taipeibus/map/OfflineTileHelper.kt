@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import com.example.taipeibus.data.AppSettings
 import com.example.taipeibus.data.NetworkClient
+import com.example.taipeibus.shared.TaiwanMapBounds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -11,7 +12,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
@@ -28,32 +31,27 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPOutputStream
-import kotlin.math.asinh
-import kotlin.math.tan
 
 object OfflineTileHelper {
 
     const val TAIPEI_MAIN_STATION_LAT = MapDefaults.TAIPEI_MAIN_STATION_LAT
     const val TAIPEI_MAIN_STATION_LON = MapDefaults.TAIPEI_MAIN_STATION_LON
 
-    private const val ASSET_MBTILES = "taipei.mbtiles"
+    private const val OPENFREEMAP_PLANET_URL = "https://tiles.openfreemap.org/planet"
     private const val ASSET_STYLE_JSON = "taipei_3d_style.json"
-    private const val DARK_STYLE_CACHE_FILE_NAME = "dark_style_template_v1.bin"
-    private const val DARK_STYLE_CACHE_MAGIC = 0x444B5354594C5631L // "DKSTYLV1"
-    private const val BUNDLED_LOCAL_MBTILES_NAME = "taipei_osm_3d_v1.mbtiles"
-    private const val CUSTOM_PREFIX = "taipei_osm_3d_updated_"
-
-    // Greater Taipei metropolitan bounding box (matches bundled coverage)
-    private const val MIN_LON = 121.36
-    private const val MIN_LAT = 24.94
-    private const val MAX_LON = 121.67
-    private const val MAX_LAT = 25.21
+    private const val DARK_STYLE_CACHE_FILE_NAME = "dark_style_template_v3.bin"
+    private const val DARK_STYLE_CACHE_MAGIC = 0x444B5354594C5633L // "DKSTYLV3"
+    private const val LEGACY_DARK_STYLE_CACHE_FILE_NAME = "dark_style_template_v2.bin"
+    private const val LEGACY_BUNDLED_LOCAL_MBTILES_NAME = "taipei_osm_3d_v1.mbtiles"
+    private const val LEGACY_CUSTOM_PREFIX = "taipei_osm_3d_updated_"
+    private const val OFFLINE_PREFIX = "taiwan_osm_3d_offline_"
     private const val MIN_ZOOM = 0
-    private const val MAX_ZOOM = 14
+    private const val LAND_HIGH_ZOOM_START = 11
+    private const val SQLITE_BATCH_SIZE = 64
 
     /**
      * Explicit CacheControl for bulk `.pbf` tile downloads so they bypass and never thrash
-     * the shared 20MB disk HTTP cache.
+     * the shared HTTP cache.
      */
     private val TILE_BULK_CACHE_CONTROL: CacheControl = CacheControl.Builder()
         .noCache()
@@ -75,21 +73,21 @@ object OfflineTileHelper {
     @Volatile
     private var cachedDarkStyleTemplate: String? = null
 
+    @Volatile
+    private var legacyCleanupDone: Boolean = false
+
     suspend fun prepare3dStyleJson(
         context: Context,
         settings: AppSettings,
         isDarkTheme: Boolean = false,
     ): Pair<String, TileBundleStatus> = withContext(Dispatchers.IO) {
+        cleanupLegacyTaipeiAssetsOnce(context)
+
         val customName = settings.customMbtilesFileName
+            ?.takeIf { it.startsWith(OFFLINE_PREFIX) }
         val customFile = customName?.let { File(context.filesDir, it) }
+        val hasOfflineMap = customFile != null && customFile.exists() && customFile.length() > 1024L
 
-        val activeMbtilesFile = if ((customFile != null) && customFile.exists() && (customFile.length() > 1024L)) {
-            customFile
-        } else {
-            ensureBundledMbtilesCopied(context)
-        }
-
-        val isCustom = activeMbtilesFile == customFile
         val activeTemplate = if (isDarkTheme) {
             cachedDarkStyleTemplate ?: synchronized(this@OfflineTileHelper) {
                 cachedDarkStyleTemplate ?: loadOrBuildDarkStyleTemplate(context).also {
@@ -99,13 +97,57 @@ object OfflineTileHelper {
         } else {
             loadLightStyleTemplate(context)
         }
-        val resolvedStyle = activeTemplate.replace("__MBTILES_PATH__", activeMbtilesFile.absolutePath)
+
+        val resolvedStyle = if (hasOfflineMap) {
+            activeTemplate.replace("__MBTILES_PATH__", customFile.absolutePath)
+        } else {
+            activeTemplate
+                .replace("mbtiles://__MBTILES_PATH__", OPENFREEMAP_PLANET_URL)
+                .replace(
+                    "mbtiles:\\/\\/__MBTILES_PATH__",
+                    OPENFREEMAP_PLANET_URL.replace("/", "\\/")
+                )
+        }
+
+        val tier = if (hasOfflineMap) {
+            if (customFile.name.contains("_${OfflineMapTier.TAIWAN_FULL_3D.fileTag}_")) {
+                OfflineMapTier.TAIWAN_FULL_3D
+            } else {
+                OfflineMapTier.TAIWAN_STANDARD
+            }
+        } else {
+            null
+        }
+
         val status = TileBundleStatus(
-            isCustomUpdated = isCustom,
-            fileSizeBytes = activeMbtilesFile.length(),
-            lastUpdatedMillis = if (isCustom) settings.lastTileUpdateEpochMillis else 0L,
+            hasOfflineMap = hasOfflineMap,
+            offlineTier = tier,
+            fileSizeBytes = if (hasOfflineMap) customFile.length() else 0L,
+            streamedCacheBytes = MapTileNetworkConfig.getStreamedCacheSizeBytes(context),
+            lastUpdatedMillis = if (hasOfflineMap) settings.lastTileUpdateEpochMillis else 0L,
         )
         resolvedStyle to status
+    }
+
+    private fun cleanupLegacyTaipeiAssetsOnce(context: Context) {
+        if (legacyCleanupDone) return
+        synchronized(this) {
+            if (legacyCleanupDone) return
+            runCatching { File(context.filesDir, LEGACY_BUNDLED_LOCAL_MBTILES_NAME).delete() }
+            runCatching {
+                File(
+                    context.filesDir,
+                    "$LEGACY_BUNDLED_LOCAL_MBTILES_NAME.tmp"
+                ).delete()
+            }
+            runCatching { File(context.cacheDir, LEGACY_DARK_STYLE_CACHE_FILE_NAME).delete() }
+            context.filesDir.listFiles()?.forEach { f ->
+                if (f.name.startsWith(LEGACY_CUSTOM_PREFIX)) {
+                    runCatching { f.delete() }
+                }
+            }
+            legacyCleanupDone = true
+        }
     }
 
     private fun loadLightStyleTemplate(context: Context): String {
@@ -309,49 +351,21 @@ object OfflineTileHelper {
         return root.toString()
     }
 
-    private fun ensureBundledMbtilesCopied(context: Context): File {
-        val mbtilesFile = File(context.filesDir, BUNDLED_LOCAL_MBTILES_NAME)
-
-        val expectedSize = try {
-            context.assets.openFd(ASSET_MBTILES).use { it.length }
-        } catch (_: Exception) {
-            -1L
-        }
-
-        val needsCopy = !mbtilesFile.exists() ||
-            mbtilesFile.length() == 0L ||
-            (expectedSize > 0L && mbtilesFile.length() != expectedSize)
-
-        if (needsCopy) {
-            val tmpFile = File(context.filesDir, "$BUNDLED_LOCAL_MBTILES_NAME.tmp")
-            context.assets.open(ASSET_MBTILES).use { input ->
-                tmpFile.outputStream().buffered(64 * 1024).use { output ->
-                    input.copyTo(output, bufferSize = 64 * 1024)
-                }
-            }
-            if (mbtilesFile.exists()) {
-                mbtilesFile.delete()
-            }
-            if (!tmpFile.renameTo(mbtilesFile)) {
-                tmpFile.copyTo(mbtilesFile, overwrite = true)
-                tmpFile.delete()
-            }
-        }
-        return mbtilesFile
-    }
-
     /**
-     * Manually downloads the latest Greater Taipei OpenStreetMap 3D vector tiles from OpenFreeMap,
-     * builds a brand-new versioned MBTiles SQLite archive (avoiding file lock conflicts with MapLibre's
-     * open SQLite reader), and deletes superseded custom MBTiles files.
+     * Downloads Whole-Taiwan OpenStreetMap vector tiles within [TaiwanMapBounds] from OpenFreeMap,
+     * streaming downloaded blobs into SQLite in small batches to avoid OOM.
+     * - z0..10: all tiles intersecting [TaiwanMapBounds].
+     * - z11..[tier].maxZoom: land-focused sub-boxes in [TaiwanMapBounds.LAND_SUB_BOXES], with pure-ocean
+     *   tiles filled from a single fetched ocean sample tile so zoomed-out views stay gap-free.
      */
-    suspend fun downloadLatestTaipeiTiles(
+    suspend fun downloadTaiwanOfflineTiles(
         context: Context,
+        tier: OfflineMapTier,
         onProgress: (completed: Int, total: Int) -> Unit,
     ): String = withContext(Dispatchers.IO) {
         val httpClient = NetworkClient.getClient(context)
         val tileJsonReq = Request.Builder()
-            .url("https://tiles.openfreemap.org/planet")
+            .url(OPENFREEMAP_PLANET_URL)
             .cacheControl(CacheControl.FORCE_NETWORK)
             .header("User-Agent", "TaipeiBusAndroid/1.0 (+https://github.com/CoinVeil4065852/TaipeiBus)")
             .build()
@@ -372,40 +386,13 @@ object OfflineTileHelper {
             }
         }.toString()
 
-        val coords = enumerateGreaterTaipeiTiles()
-        val total = coords.size
+        val downloadCoords = enumerateTaiwanDownloadTiles(tier.maxZoom)
+        val landSet = downloadCoords.toHashSet()
+        val total = downloadCoords.size
         onProgress(0, total)
 
-        val completedCounter = AtomicInteger(0)
-        val lastProgressEmitMs = AtomicLong(0L)
-        val semaphore = Semaphore(8)
-
-        val downloadedTiles: List<DownloadedTile> = coroutineScope {
-            coords.map { coord ->
-                async {
-                    semaphore.withPermit {
-                        ensureActive()
-                        val blob = fetchSingleTileGzipped(httpClient, tileTemplate, coord)
-                        val done = completedCounter.incrementAndGet()
-                        val now = System.currentTimeMillis()
-                        val prev = lastProgressEmitMs.get()
-                        if (done == total || done == 1 || (now - prev >= 60L && lastProgressEmitMs.compareAndSet(
-                                prev,
-                                now
-                            ))
-                        ) {
-                            onProgress(done, total)
-                        }
-                        if (blob != null) DownloadedTile(coord.z, coord.x, coord.y, blob) else null
-                    }
-                }
-            }.awaitAll().filterNotNull()
-        }
-
-        ensureActive()
-
         val timestamp = System.currentTimeMillis()
-        val newFileName = "$CUSTOM_PREFIX$timestamp.mbtiles"
+        val newFileName = "${OFFLINE_PREFIX}${tier.fileTag}_$timestamp.mbtiles"
         val tmpDbFile = File(context.filesDir, "$newFileName.tmp")
         if (tmpDbFile.exists()) tmpDbFile.delete()
 
@@ -413,29 +400,141 @@ object OfflineTileHelper {
         try {
             db = SQLiteDatabase.openOrCreateDatabase(tmpDbFile, null)
             db.disableWriteAheadLogging()
-            db.rawQuery("PRAGMA journal_mode=DELETE;", null).close()
+            db.rawQuery("PRAGMA journal_mode=OFF;", null).close()
+            db.execSQL("PRAGMA synchronous=OFF;")
 
             db.execSQL("CREATE TABLE metadata (name text, value text);")
             db.execSQL(
                 "CREATE TABLE tiles (zoom_level integer, tile_column integer, tile_row integer, tile_data blob);",
             )
-            db.execSQL(
+
+            val tileStmt = db.compileStatement(
+                "INSERT OR REPLACE INTO tiles (zoom_level, tile_column, tile_row, tile_data) VALUES (?, ?, ?, ?);",
+            )
+            val dbMutex = Mutex()
+            val pendingBatch = ArrayList<DownloadedTile>(SQLITE_BATCH_SIZE)
+
+            fun flushBatchLocked(activeDb: SQLiteDatabase, force: Boolean) {
+                if (pendingBatch.isEmpty()) return
+                if (!force && pendingBatch.size < SQLITE_BATCH_SIZE) return
+                activeDb.beginTransaction()
+                try {
+                    for (tile in pendingBatch) {
+                        val tmsRow = (1 shl tile.z) - 1 - tile.y
+                        tileStmt.clearBindings()
+                        tileStmt.bindLong(1, tile.z.toLong())
+                        tileStmt.bindLong(2, tile.x.toLong())
+                        tileStmt.bindLong(3, tmsRow.toLong())
+                        tileStmt.bindBlob(4, tile.gzippedMvt)
+                        tileStmt.executeInsert()
+                    }
+                    activeDb.setTransactionSuccessful()
+                } finally {
+                    activeDb.endTransaction()
+                    pendingBatch.clear()
+                }
+            }
+
+            val oceanSampleCoord = TileCoord(
+                z = 13,
+                x = TaiwanMapBounds.lonLatToTileXY(122.05, 23.5, 13).first,
+                y = TaiwanMapBounds.lonLatToTileXY(122.05, 23.5, 13).second,
+            )
+            val oceanSampleBlob = runCatching {
+                fetchSingleTileGzipped(httpClient, tileTemplate, oceanSampleCoord)
+            }.getOrNull()
+
+            val completedCounter = AtomicInteger(0)
+            val lastProgressEmitMs = AtomicLong(0L)
+            val semaphore = Semaphore(12)
+            val activeDb = db
+
+            coroutineScope {
+                downloadCoords.map { coord ->
+                    async {
+                        semaphore.withPermit {
+                            ensureActive()
+                            val blob = fetchSingleTileGzipped(httpClient, tileTemplate, coord)
+                            if (blob != null) {
+                                dbMutex.withLock {
+                                    pendingBatch.add(
+                                        DownloadedTile(
+                                            coord.z,
+                                            coord.x,
+                                            coord.y,
+                                            blob
+                                        )
+                                    )
+                                    flushBatchLocked(activeDb, force = false)
+                                }
+                            }
+                            val done = completedCounter.incrementAndGet()
+                            val now = System.currentTimeMillis()
+                            val prev = lastProgressEmitMs.get()
+                            if (done == total || done == 1 || (now - prev >= 60L && lastProgressEmitMs.compareAndSet(
+                                    prev,
+                                    now,
+                                ))
+                            ) {
+                                onProgress(done, total)
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+
+            dbMutex.withLock {
+                flushBatchLocked(activeDb, force = true)
+            }
+
+            ensureActive()
+
+            if (oceanSampleBlob != null && oceanSampleBlob.isNotEmpty()) {
+                val oceanCoords = enumerateTaiwanOceanFillTiles(tier.maxZoom, landSet)
+                var idx = 0
+                while (idx < oceanCoords.size) {
+                    ensureActive()
+                    val end = (idx + 1000).coerceAtMost(oceanCoords.size)
+                    activeDb.beginTransaction()
+                    try {
+                        for (i in idx until end) {
+                            val c = oceanCoords[i]
+                            val tmsRow = (1 shl c.z) - 1 - c.y
+                            tileStmt.clearBindings()
+                            tileStmt.bindLong(1, c.z.toLong())
+                            tileStmt.bindLong(2, c.x.toLong())
+                            tileStmt.bindLong(3, tmsRow.toLong())
+                            tileStmt.bindBlob(4, oceanSampleBlob)
+                            tileStmt.executeInsert()
+                        }
+                        activeDb.setTransactionSuccessful()
+                    } finally {
+                        activeDb.endTransaction()
+                    }
+                    idx = end
+                }
+            }
+
+            tileStmt.close()
+
+            activeDb.execSQL(
                 "CREATE UNIQUE INDEX tile_index on tiles (zoom_level, tile_column, tile_row);",
             )
 
-            db.beginTransaction()
+            activeDb.beginTransaction()
             try {
-                val metaStmt = db.compileStatement("INSERT INTO metadata (name, value) VALUES (?, ?);")
+                val metaStmt =
+                    activeDb.compileStatement("INSERT INTO metadata (name, value) VALUES (?, ?);")
                 val metaEntries = listOf(
-                    "name" to "Taipei OpenStreetMap 3D Vector Tiles",
+                    "name" to "Taiwan OpenStreetMap 3D Vector Tiles (${tier.fileTag})",
                     "type" to "baselayer",
-                    "version" to "1.3",
-                    "description" to "Updated Greater Taipei OpenStreetMap vector tiles with 3D buildings",
+                    "version" to "2.0",
+                    "description" to "Taiwan OpenStreetMap vector tiles within Taiwan bounds (${tier.fileTag})",
                     "format" to "pbf",
                     "minzoom" to MIN_ZOOM.toString(),
-                    "maxzoom" to MAX_ZOOM.toString(),
-                    "bounds" to "$MIN_LON,$MIN_LAT,$MAX_LON,$MAX_LAT",
-                    "center" to "121.535,25.042,13",
+                    "maxzoom" to tier.maxZoom.toString(),
+                    "bounds" to TaiwanMapBounds.BOUNDS_CSV,
+                    "center" to "${TaiwanMapBounds.CENTER_LON},${TaiwanMapBounds.CENTER_LAT},8",
                     "attribution" to "© OpenStreetMap contributors, OpenMapTiles, OpenFreeMap",
                     "json" to vectorLayersJson,
                 )
@@ -445,23 +544,13 @@ object OfflineTileHelper {
                     metaStmt.bindString(2, v)
                     metaStmt.executeInsert()
                 }
-
-                val tileStmt = db.compileStatement(
-                    "INSERT OR REPLACE INTO tiles (zoom_level, tile_column, tile_row, tile_data) VALUES (?, ?, ?, ?);",
-                )
-                for (tile in downloadedTiles) {
-                    val tmsRow = (1 shl tile.z) - 1 - tile.y
-                    tileStmt.clearBindings()
-                    tileStmt.bindLong(1, tile.z.toLong())
-                    tileStmt.bindLong(2, tile.x.toLong())
-                    tileStmt.bindLong(3, tmsRow.toLong())
-                    tileStmt.bindBlob(4, tile.gzippedMvt)
-                    tileStmt.executeInsert()
-                }
-                db.setTransactionSuccessful()
+                metaStmt.close()
+                activeDb.setTransactionSuccessful()
             } finally {
-                db.endTransaction()
+                activeDb.endTransaction()
             }
+
+            activeDb.rawQuery("PRAGMA journal_mode=DELETE;", null).close()
         } catch (ce: CancellationException) {
             db?.close()
             db = null
@@ -486,7 +575,10 @@ object OfflineTileHelper {
         File(context.filesDir, "$newFileName.tmp-journal").delete()
 
         context.filesDir.listFiles()?.forEach { f ->
-            if (f.name.startsWith(CUSTOM_PREFIX) && f.name != newFileName) {
+            if ((f.name.startsWith(OFFLINE_PREFIX) && f.name != newFileName) ||
+                f.name.startsWith(LEGACY_CUSTOM_PREFIX) ||
+                f.name == LEGACY_BUNDLED_LOCAL_MBTILES_NAME
+            ) {
                 f.delete()
             }
         }
@@ -496,7 +588,10 @@ object OfflineTileHelper {
 
     suspend fun deleteCustomUpdatedTiles(context: Context) = withContext(Dispatchers.IO) {
         context.filesDir.listFiles()?.forEach { f ->
-            if (f.name.startsWith(CUSTOM_PREFIX)) {
+            if (f.name.startsWith(OFFLINE_PREFIX) ||
+                f.name.startsWith(LEGACY_CUSTOM_PREFIX) ||
+                f.name == LEGACY_BUNDLED_LOCAL_MBTILES_NAME
+            ) {
                 f.delete()
             }
         }
@@ -550,31 +645,69 @@ object OfflineTileHelper {
         throw lastError ?: IllegalStateException("下載圖磚失敗 (${coord.z}/${coord.x}/${coord.y})")
     }
 
-    private fun enumerateGreaterTaipeiTiles(): List<TileCoord> {
-        val list = ArrayList<TileCoord>(512)
-        for (z in MIN_ZOOM..MAX_ZOOM) {
-            val (xMin, yMin) = lonLatToTileXY(MIN_LON, MAX_LAT, z)
-            val (xMax, yMax) = lonLatToTileXY(MAX_LON, MIN_LAT, z)
-            val pad = if (z in 5..13) 1 else 0
-            val n = 1 shl z
-            val x0 = (xMin - pad).coerceAtLeast(0)
-            val x1 = (xMax + pad).coerceAtMost(n - 1)
-            val y0 = (yMin - pad).coerceAtLeast(0)
-            val y1 = (yMax + pad).coerceAtMost(n - 1)
-            for (x in x0..x1) {
-                for (y in y0..y1) {
-                    list.add(TileCoord(z, x, y))
+    private fun enumerateTaiwanDownloadTiles(maxZoom: Int): List<TileCoord> {
+        val result = LinkedHashSet<TileCoord>(2048)
+        for (z in MIN_ZOOM..maxZoom) {
+            if (z < LAND_HIGH_ZOOM_START) {
+                val (x0, y0) = TaiwanMapBounds.lonLatToTileXY(
+                    TaiwanMapBounds.MIN_LON,
+                    TaiwanMapBounds.MAX_LAT,
+                    z
+                )
+                val (x1, y1) = TaiwanMapBounds.lonLatToTileXY(
+                    TaiwanMapBounds.MAX_LON,
+                    TaiwanMapBounds.MIN_LAT,
+                    z
+                )
+                for (x in minOf(x0, x1)..maxOf(x0, x1)) {
+                    for (y in minOf(y0, y1)..maxOf(y0, y1)) {
+                        if (TaiwanMapBounds.isTileWithinTaiwan(z, x, y)) {
+                            result.add(TileCoord(z, x, y))
+                        }
+                    }
+                }
+            } else {
+                for (box in TaiwanMapBounds.LAND_SUB_BOXES) {
+                    val (x0, y0) = TaiwanMapBounds.lonLatToTileXY(box.minLon, box.maxLat, z)
+                    val (x1, y1) = TaiwanMapBounds.lonLatToTileXY(box.maxLon, box.minLat, z)
+                    for (x in minOf(x0, x1)..maxOf(x0, x1)) {
+                        for (y in minOf(y0, y1)..maxOf(y0, y1)) {
+                            if (TaiwanMapBounds.isTileWithinTaiwan(z, x, y)) {
+                                result.add(TileCoord(z, x, y))
+                            }
+                        }
+                    }
                 }
             }
         }
-        return list
+        return result.toList()
     }
 
-    private fun lonLatToTileXY(lon: Double, lat: Double, z: Int): Pair<Int, Int> {
-        val n = 1 shl z
-        val x = (((lon + 180.0) / 360.0) * n).toInt().coerceIn(0, n - 1)
-        val latRad = Math.toRadians(lat)
-        val y = (((1.0 - asinh(tan(latRad)) / Math.PI) / 2.0) * n).toInt().coerceIn(0, n - 1)
-        return x to y
+    private fun enumerateTaiwanOceanFillTiles(
+        maxZoom: Int,
+        landSet: Set<TileCoord>,
+    ): List<TileCoord> {
+        val out = ArrayList<TileCoord>(4096)
+        for (z in LAND_HIGH_ZOOM_START..maxZoom) {
+            val (x0, y0) = TaiwanMapBounds.lonLatToTileXY(
+                TaiwanMapBounds.MIN_LON,
+                TaiwanMapBounds.MAX_LAT,
+                z
+            )
+            val (x1, y1) = TaiwanMapBounds.lonLatToTileXY(
+                TaiwanMapBounds.MAX_LON,
+                TaiwanMapBounds.MIN_LAT,
+                z
+            )
+            for (x in minOf(x0, x1)..maxOf(x0, x1)) {
+                for (y in minOf(y0, y1)..maxOf(y0, y1)) {
+                    val coord = TileCoord(z, x, y)
+                    if (!landSet.contains(coord) && TaiwanMapBounds.isTileWithinTaiwan(z, x, y)) {
+                        out.add(coord)
+                    }
+                }
+            }
+        }
+        return out
     }
 }

@@ -5,6 +5,7 @@ import com.example.taipeibus.backend.state.DemandDrivenPoller
 import com.example.taipeibus.backend.state.LiveStateStore
 import com.example.taipeibus.backend.state.StaticDataStore
 import com.example.taipeibus.proto.v1.BusSearchResponse
+import com.example.taipeibus.shared.TaipeiTrunkRouteAliases
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -89,7 +90,10 @@ fun Route.staticRoutes(
                 val catalog = staticStore.getRouteCatalog()
                 val ids = HashSet<Int>(8)
                 for (meta in catalog.byId.values) {
-                    if (normalizeRouteQuery(meta.name_zh) == normRouteQ ||
+                    if (TaipeiTrunkRouteAliases.matchesExactRouteOrAlias(
+                            normalizeRouteQuery(meta.name_zh),
+                            normRouteQ,
+                        ) ||
                         (meta.path_attribute_name.isNotBlank() &&
                             normalizeRouteQuery(meta.path_attribute_name) == normRouteQ) ||
                         (meta.name_en.isNotBlank() &&

@@ -1,5 +1,6 @@
 package com.example.taipeibus.map
 
+import com.example.taipeibus.shared.TaiwanMapBounds
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -17,10 +18,10 @@ data class RenderedBusPose(
  * the visible region while keeping fast panning completely pop-in-free.
  */
 data class CameraViewport(
-    val minLat: Double = 24.4,
-    val maxLat: Double = 25.6,
-    val minLon: Double = 120.5,
-    val maxLon: Double = 122.3,
+    val minLat: Double = TaiwanMapBounds.MIN_LAT,
+    val maxLat: Double = TaiwanMapBounds.MAX_LAT,
+    val minLon: Double = TaiwanMapBounds.MIN_LON,
+    val maxLon: Double = TaiwanMapBounds.MAX_LON,
     val zoom: Double = 14.5,
 ) {
     val latSpan: Double = (maxLat - minLat).coerceAtLeast(0.002)
@@ -36,12 +37,22 @@ data class CameraViewport(
     val ybPaddedMinLon: Double = minLon - lonSpan * YOUBIKE_OVERSCAN_RATIO
     val ybPaddedMaxLon: Double = maxLon + lonSpan * YOUBIKE_OVERSCAN_RATIO
 
+    val busStopsPaddedMinLat: Double = minLat - latSpan * BUS_STOPS_OVERSCAN_RATIO
+    val busStopsPaddedMaxLat: Double = maxLat + latSpan * BUS_STOPS_OVERSCAN_RATIO
+    val busStopsPaddedMinLon: Double = minLon - lonSpan * BUS_STOPS_OVERSCAN_RATIO
+    val busStopsPaddedMaxLon: Double = maxLon + lonSpan * BUS_STOPS_OVERSCAN_RATIO
+
     fun containsWithOverscan(lat: Double, lon: Double): Boolean {
         return lat in paddedMinLat..paddedMaxLat && lon in paddedMinLon..paddedMaxLon
     }
 
     fun containsWithYouBikeOverscan(lat: Double, lon: Double): Boolean {
         return lat in ybPaddedMinLat..ybPaddedMaxLat && lon in ybPaddedMinLon..ybPaddedMaxLon
+    }
+
+    fun containsWithBusStopsOverscan(lat: Double, lon: Double): Boolean {
+        return lat in busStopsPaddedMinLat..busStopsPaddedMaxLat &&
+                lon in busStopsPaddedMinLon..busStopsPaddedMaxLon
     }
 
     fun isSpatiallyCoveredBy(built: CameraViewport): Boolean {
@@ -79,11 +90,33 @@ data class CameraViewport(
         return areaRatio <= 7.0
     }
 
+    fun isBusStopsSpatiallyCoveredBy(built: CameraViewport): Boolean {
+        val wasVisible = built.zoom >= BUS_STOPS_MIN_RENDER_ZOOM
+        val nowVisible = zoom >= BUS_STOPS_MIN_RENDER_ZOOM
+        if (wasVisible != nowVisible) return false
+        if (!nowVisible) return true
+        val marginLat = latSpan * 0.25
+        val marginLon = lonSpan * 0.25
+        return (minLat - marginLat) >= built.busStopsPaddedMinLat &&
+                (maxLat + marginLat) <= built.busStopsPaddedMaxLat &&
+                (minLon - marginLon) >= built.busStopsPaddedMinLon &&
+                (maxLon + marginLon) <= built.busStopsPaddedMaxLon
+    }
+
+    fun isBusStopsCoveredBy(built: CameraViewport): Boolean {
+        if (!isBusStopsSpatiallyCoveredBy(built)) return false
+        if (zoom < BUS_STOPS_MIN_RENDER_ZOOM) return true
+        val areaRatio = (built.latSpan * built.lonSpan) / (latSpan * lonSpan)
+        return areaRatio <= 7.0
+    }
+
     companion object {
         const val VIEWPORT_OVERSCAN_RATIO = 0.90
         const val SAFETY_MARGIN_RATIO = 0.30
         const val YOUBIKE_OVERSCAN_RATIO = 1.10
         const val YOUBIKE_MIN_RENDER_ZOOM = 13.6
+        const val BUS_STOPS_OVERSCAN_RATIO = 0.80
+        const val BUS_STOPS_MIN_RENDER_ZOOM = 15.0
     }
 }
 

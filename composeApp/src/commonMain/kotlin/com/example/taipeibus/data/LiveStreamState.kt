@@ -12,6 +12,7 @@ import com.example.taipeibus.proto.v1.ServerMessage
 import com.example.taipeibus.proto.v1.YouBikeAvailabilityRecord
 import com.example.taipeibus.proto.v1.YouBikeRecord
 import com.example.taipeibus.shared.CoordPacker
+import com.example.taipeibus.shared.TaiwanYouBikeAreas
 import com.example.taipeibus.shared.TaipeiTimeUtils
 import kotlin.math.abs
 
@@ -238,7 +239,41 @@ object ProtoMappers {
             busStatus = record.bus_status.toString(),
             dataTime = dataTime,
             dataTimeEpochMillis = epochMs,
+            stopId = record.stop_id.takeIf { it > 0 },
+            stopPresence = decodeStopPresence(record.car_on_stop),
+            occupancyLevel = decodeOccupancyLevel(record.occupancy_level),
+            passengerCount = if (record.passenger_count_plus_one > 0) {
+                record.passenger_count_plus_one - 1
+            } else {
+                null
+            },
         )
+    }
+
+    internal fun decodeStopPresence(code: Int): BusStopPresence? = when (code) {
+        1 -> BusStopPresence.DEPARTED
+        2 -> BusStopPresence.AT_STOP
+        else -> null
+    }
+
+    internal fun encodeStopPresence(presence: BusStopPresence?): Int = when (presence) {
+        BusStopPresence.DEPARTED -> 1
+        BusStopPresence.AT_STOP -> 2
+        null -> 0
+    }
+
+    internal fun decodeOccupancyLevel(code: Int): BusOccupancyLevel? = when (code) {
+        1 -> BusOccupancyLevel.COMFORTABLE
+        2 -> BusOccupancyLevel.NORMAL
+        3 -> BusOccupancyLevel.CROWDED
+        else -> null
+    }
+
+    internal fun encodeOccupancyLevel(level: BusOccupancyLevel?): Int = when (level) {
+        BusOccupancyLevel.COMFORTABLE -> 1
+        BusOccupancyLevel.NORMAL -> 2
+        BusOccupancyLevel.CROWDED -> 3
+        null -> 0
     }
 
     fun toRouteActiveCountInfo(record: RouteActiveCount): RouteActiveCountInfo {
@@ -251,11 +286,7 @@ object ProtoMappers {
     }
 
     fun toYouBikeStation(record: YouBikeRecord): YouBikeStation {
-        val areaCode = if (record.area_code_num == 5) {
-            YouBikeStation.AREA_CODE_NEW_TAIPEI
-        } else {
-            YouBikeStation.AREA_CODE_TAIPEI
-        }
+        val areaCode = TaiwanYouBikeAreas.decodeAreaCode(record.area_code_num)
         return YouBikeStation(
             stationNo = record.station_no,
             areaCode = areaCode,

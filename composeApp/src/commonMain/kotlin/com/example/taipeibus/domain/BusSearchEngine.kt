@@ -8,6 +8,7 @@ import com.example.taipeibus.data.BusStopSearchResult
 import com.example.taipeibus.data.PassingStopCandidate
 import com.example.taipeibus.data.RouteActiveCountInfo
 import com.example.taipeibus.data.SearchFilterTab
+import com.example.taipeibus.shared.TaipeiTrunkRouteAliases
 import kotlin.concurrent.Volatile
 
 object BusSearchEngine {
@@ -153,6 +154,9 @@ object BusSearchEngine {
                 sampleAnyBusId = sampleAnyBusId,
                 pinnedCount = pinnedCount,
                 isLinePinned = isLinePinned,
+                formerRouteNumber = TaipeiTrunkRouteAliases.displayFormerRouteLabel(
+                    normalizeRouteQuery(routeName),
+                ),
             )
         }
     }
@@ -511,7 +515,7 @@ object BusSearchEngine {
         val normName = meta.normalizedNameZh
         val normSub = meta.normalizedSubName
         val normEn = meta.normalizedNameEn
-        return when {
+        val directScore = when {
             normName == normRouteQ ||
                 (normSub.isNotEmpty() && normSub == normRouteQ) ||
                 (normEn.isNotEmpty() && normEn == normRouteQ) -> 1000
@@ -527,13 +531,14 @@ object BusSearchEngine {
             meta.normalizedEndpoints.contains(normRouteQ) -> 450
             else -> 0
         }
+        return maxOf(directScore, TaipeiTrunkRouteAliases.bestAliasMatchScore(normName, normRouteQ))
     }
 
     private fun scoreDynamicBusLine(bus: BusInfo, normRouteQ: String): Int {
         if (normRouteQ.isEmpty()) return 0
         val normName = bus.normalizedRouteName
         val normSub = normalizeRouteQuery(bus.subRouteName)
-        return when {
+        val directScore = when {
             normName == normRouteQ || (normSub.isNotEmpty() && normSub == normRouteQ) -> 1000
             normName.startsWith(normRouteQ) || (normSub.isNotEmpty() && normSub.startsWith(normRouteQ)) -> 850
             normName.contains(normRouteQ) || (normSub.isNotEmpty() && normSub.contains(normRouteQ)) -> 680
@@ -541,6 +546,7 @@ object BusSearchEngine {
                 .contains(normRouteQ) -> 450
             else -> 0
         }
+        return maxOf(directScore, TaipeiTrunkRouteAliases.bestAliasMatchScore(normName, normRouteQ))
     }
 
     private fun scoreStopResult(stop: BusStopSearchResult, normRouteQ: String): Int {
@@ -573,7 +579,9 @@ object BusSearchEngine {
                 bus.normalizedPlate.contains(normPlateQ) -> return 740
             }
         }
-        if (allowRouteMatch && normRouteQ.isNotEmpty() && bus.normalizedRouteName == normRouteQ) {
+        if (allowRouteMatch && normRouteQ.isNotEmpty() &&
+            TaipeiTrunkRouteAliases.matchesExactRouteOrAlias(bus.normalizedRouteName, normRouteQ)
+        ) {
             return 520
         }
         return 0

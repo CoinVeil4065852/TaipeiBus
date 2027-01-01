@@ -12,6 +12,7 @@ import com.example.taipeibus.platform.toByteArray
 import com.example.taipeibus.platform.toUint8Array
 import com.example.taipeibus.proto.v1.YouBikeStaticCatalog
 import com.example.taipeibus.shared.CoordPacker
+import com.example.taipeibus.shared.TaiwanYouBikeAreas
 import kotlinx.browser.window
 import kotlinx.coroutines.await
 import kotlin.js.JsArray
@@ -158,11 +159,7 @@ class WebIndexedDbCacheStore : PlatformLocalCacheStore {
             val prev = existingSnapshot[rec.station_no]
             val station = YouBikeStation(
                 stationNo = rec.station_no,
-                areaCode = if (rec.area_code_num == 5) {
-                    YouBikeStation.AREA_CODE_NEW_TAIPEI
-                } else {
-                    YouBikeStation.AREA_CODE_TAIPEI
-                },
+                areaCode = TaiwanYouBikeAreas.decodeAreaCode(rec.area_code_num),
                 nameTw = rec.name_tw,
                 districtTw = districtTw,
                 addressTw = rec.address_tw,

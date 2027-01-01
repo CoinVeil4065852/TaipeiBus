@@ -1,6 +1,7 @@
 package com.example.taipeibus.backend
 
 import com.example.taipeibus.backend.state.DemandDrivenPoller
+import com.example.taipeibus.backend.state.LiveStateSnapshot
 import com.example.taipeibus.backend.state.LiveStateStore
 import com.example.taipeibus.backend.state.PollerConfig
 import com.example.taipeibus.backend.state.StaticDataStore
@@ -252,7 +253,7 @@ class BackendTest {
     }
 
     @Test
-    fun youBikeUpstreamClient_filtersStrictlyTaipeiAndNewTaipei() {
+    fun youBikeUpstreamClient_acceptsWholeTaiwanAndRejectsOutsideBounds() {
         val sampleJson = """
             [
               {
@@ -302,17 +303,72 @@ class BackendTest {
                 "lat": "25.0145",
                 "lng": "121.4637",
                 "updated_at": "2026-11-02 21:49:34"
+              },
+              {
+                "area_code": "0A",
+                "status": 1,
+                "station_no": "501201001",
+                "name_tw": "三義火車站",
+                "district_tw": "三義鄉",
+                "address_tw": "中正路",
+                "parking_spaces": 20,
+                "available_spaces": 8,
+                "available_spaces_detail": {"yb2": 6, "eyb": 2},
+                "empty_spaces": 12,
+                "forbidden_spaces": 0,
+                "lat": "24.4201",
+                "lng": "120.7740",
+                "updated_at": "2026-11-02 21:49:35"
+              },
+              {
+                "area_code": "12",
+                "status": 1,
+                "station_no": "501202001",
+                "name_tw": "捷運美麗島站",
+                "district_tw": "新興區",
+                "address_tw": "中山一路",
+                "parking_spaces": 40,
+                "available_spaces": 15,
+                "available_spaces_detail": {"yb2": 10, "eyb": 5},
+                "empty_spaces": 25,
+                "forbidden_spaces": 0,
+                "lat": "22.63139",
+                "lng": "120.30195",
+                "updated_at": "2026-11-02 21:49:36"
+              },
+              {
+                "area_code": "99",
+                "status": 1,
+                "station_no": "999999999",
+                "name_tw": "Tokyo Outside",
+                "district_tw": "Shibuya",
+                "address_tw": "Outside Taiwan",
+                "parking_spaces": 10,
+                "available_spaces": 5,
+                "available_spaces_detail": {"yb2": 5, "eyb": 0},
+                "empty_spaces": 5,
+                "forbidden_spaces": 0,
+                "lat": "35.6762",
+                "lng": "139.6503",
+                "updated_at": "2026-11-02 21:49:37"
               }
             ]
         """.trimIndent()
 
         val parsed = YouBikeUpstreamClient.parseStationsFromJsonString(sampleJson)
-        assertEquals(2, parsed.size)
+        assertEquals(5, parsed.size)
         assertTrue(parsed.containsKey("500101001"))
+        assertTrue(parsed.containsKey("500601001"))
         assertTrue(parsed.containsKey("500201005"))
+        assertTrue(parsed.containsKey("501201001"))
+        assertTrue(parsed.containsKey("501202001"))
+        assertFalse(parsed.containsKey("999999999"))
         assertEquals("捷運科技大樓站", parsed["500101001"]!!.name_tw)
         assertEquals(0, parsed["500101001"]!!.area_code_num)
+        assertEquals(1, parsed["500601001"]!!.area_code_num)
         assertEquals(5, parsed["500201005"]!!.area_code_num)
+        assertEquals(10, parsed["501201001"]!!.area_code_num)
+        assertEquals(18, parsed["501202001"]!!.area_code_num)
     }
 
     @Test
@@ -1136,6 +1192,313 @@ class BackendTest {
     }
 
     @Test
+    fun busUpstreamClient_mergesBusSeatEventOccupancyAndStopPosition_andHandlesFallbackAnd304() =
+        runBlocking {
+            fun gzipUtf8(text: String): ByteArray {
+                val baos = ByteArrayOutputStream()
+                GZIPOutputStream(baos).use { it.write(text.toByteArray(StandardCharsets.UTF_8)) }
+                return baos.toByteArray()
+            }
+
+            val busPhase = AtomicInteger(0)
+            val seatPhase = AtomicInteger(0)
+            val seatHits = AtomicInteger(0)
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/") { ex ->
+                when (ex.requestURI.path) {
+                    "/GetRoute.gz" -> {
+                        val body = gzipUtf8(
+                            """{"BusInfo":[{"Id":101,"nameZh":"307","pathAttributeId":1010,"pathAttributeName":"307"},{"Id":202,"nameZh":"262","pathAttributeId":2020,"pathAttributeName":"262"}]}""",
+                        )
+                        ex.sendResponseHeaders(200, body.size.toLong())
+                        ex.responseBody.use { it.write(body) }
+                    }
+
+                    "/GetBusData.gz" -> {
+                        val phase = busPhase.incrementAndGet()
+                        val ifNoneMatch = ex.requestHeaders.getFirst("If-None-Match")
+                        if (phase > 1 && ifNoneMatch == "\"bus-1\"") {
+                            ex.sendResponseHeaders(304, -1)
+                            ex.responseBody.close()
+                        } else {
+                            val body = gzipUtf8(
+                                """{"EssentialInfo":{"UpdateTime":"2026/12/11 11:30:35"},"BusInfo":[""" +
+                                        """{"BusID":"BUS-0","DutyStatus":"1","BusStatus":"0","RouteID":"1010","GoBack":"0","Longitude":"121.5175","Latitude":"25.0462","Speed":"20","Azimuth":"90","DataTime":"2026-12-11 11:30:33"},""" +
+                                        """{"BusID":"BUS-1","DutyStatus":"1","BusStatus":"0","RouteID":"1010","GoBack":"0","Longitude":"121.5180","Latitude":"25.0462","Speed":"25","Azimuth":"90","DataTime":"2026-12-11 11:30:33"},""" +
+                                        """{"BusID":"BUS-2","DutyStatus":"1","BusStatus":"0","RouteID":"1010","GoBack":"0","Longitude":"121.5185","Latitude":"25.0462","Speed":"10","Azimuth":"90","DataTime":"2026-12-11 11:30:33"},""" +
+                                        """{"BusID":"BUS-NULL","DutyStatus":"1","BusStatus":"0","RouteID":"1010","GoBack":"0","Longitude":"121.5190","Latitude":"25.0462","Speed":"15","Azimuth":"90","DataTime":"2026-12-11 11:30:33"},""" +
+                                        """{"BusID":"BUS-STALE","DutyStatus":"1","BusStatus":"0","RouteID":"1010","GoBack":"0","Longitude":"121.5195","Latitude":"25.0462","Speed":"18","Azimuth":"90","DataTime":"2026-12-11 11:30:33"},""" +
+                                        """{"BusID":"BUS-WRONGROUTE","DutyStatus":"1","BusStatus":"0","RouteID":"1010","GoBack":"0","Longitude":"121.5200","Latitude":"25.0462","Speed":"12","Azimuth":"90","DataTime":"2026-12-11 11:30:33"}""" +
+                                        """]}""",
+                            )
+                            ex.responseHeaders.add("ETag", "\"bus-1\"")
+                            ex.sendResponseHeaders(200, body.size.toLong())
+                            ex.responseBody.use { it.write(body) }
+                        }
+                    }
+
+                    "/BusSeatEvent.gz" -> {
+                        val phase = seatPhase.incrementAndGet()
+                        val ifNoneMatch = ex.requestHeaders.getFirst("If-None-Match")
+                        if (phase == 2 && ifNoneMatch == "\"seat-1\"") {
+                            ex.sendResponseHeaders(304, -1)
+                            ex.responseBody.close()
+                        } else if (phase == 1) {
+                            val body = gzipUtf8(
+                                """{"BusInfo":[""" +
+                                        """{"BusID":"BUS-0","RouteID":"1010","GoBack":"0","StopID":"5001","CarOnStop":"1","Level":0,"RemainingNum":0,"DataTime":"2026-12-11 11:30:30"},""" +
+                                        """{"BusID":"BUS-1","RouteID":"1010","GoBack":"0","StopID":"5002","CarOnStop":"0","Level":1,"RemainingNum":35,"DataTime":"2026-12-11 11:30:30"},""" +
+                                        """{"BusID":"BUS-2","RouteID":"1010","GoBack":"0","StopID":"5003","CarOnStop":"1","Level":2,"RemainingNum":null,"DataTime":"2026-12-11 11:30:30"},""" +
+                                        """{"BusID":"BUS-NULL","RouteID":"1010","GoBack":"0","StopID":"5004","CarOnStop":"0","Level":null,"RemainingNum":null,"DataTime":"2026-12-11 11:30:30"},""" +
+                                        """{"BusID":"BUS-STALE","RouteID":"1010","GoBack":"0","StopID":"5005","CarOnStop":"1","Level":2,"RemainingNum":50,"DataTime":"2026-12-11 11:10:00"},""" +
+                                        """{"BusID":"BUS-WRONGROUTE","RouteID":"2020","GoBack":"0","StopID":"5006","CarOnStop":"1","Level":1,"RemainingNum":20,"DataTime":"2026-12-11 11:30:30"}""" +
+                                        """]}""",
+                            )
+                            ex.responseHeaders.add("ETag", "\"seat-1\"")
+                            ex.sendResponseHeaders(200, body.size.toLong())
+                            ex.responseBody.use { it.write(body) }
+                        } else {
+                            val body = gzipUtf8(
+                                """{"BusInfo":[""" +
+                                        """{"BusID":"BUS-0","RouteID":"1010","GoBack":"0","StopID":"5009","CarOnStop":"0","Level":2,"RemainingNum":48,"DataTime":"2026-12-11 11:30:40"}""" +
+                                        """]}""",
+                            )
+                            ex.responseHeaders.add("ETag", "\"seat-2\"")
+                            ex.sendResponseHeaders(200, body.size.toLong())
+                            ex.responseBody.use { it.write(body) }
+                        }
+                    }
+
+                    else -> {
+                        ex.sendResponseHeaders(404, -1)
+                        ex.responseBody.close()
+                    }
+                }
+            }
+            server.start()
+
+            val fallbackSeatHits = AtomicInteger(0)
+            val fallbackEventHits = AtomicInteger(0)
+            val fallbackServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            fallbackServer.createContext("/") { ex ->
+                when (ex.requestURI.path) {
+                    "/GetRoute.gz" -> {
+                        val body = gzipUtf8(
+                            """{"BusInfo":[{"Id":101,"nameZh":"307","pathAttributeId":1010,"pathAttributeName":"307"}]}""",
+                        )
+                        ex.sendResponseHeaders(200, body.size.toLong())
+                        ex.responseBody.use { it.write(body) }
+                    }
+
+                    "/GetBusData.gz" -> {
+                        val body = gzipUtf8(
+                            """{"EssentialInfo":{"UpdateTime":"2026/12/11 11:30:35"},"BusInfo":[{"BusID":"FB-1","DutyStatus":"1","BusStatus":"0","RouteID":"1010","GoBack":"0","Longitude":"121.5175","Latitude":"25.0462","Speed":"20","Azimuth":"90","DataTime":"2026-12-11 11:30:33"}]}""",
+                        )
+                        ex.sendResponseHeaders(200, body.size.toLong())
+                        ex.responseBody.use { it.write(body) }
+                    }
+
+                    "/BusSeatEvent.gz" -> {
+                        fallbackSeatHits.incrementAndGet()
+                        ex.sendResponseHeaders(404, -1)
+                        ex.responseBody.close()
+                    }
+
+                    "/GetBusEvent.gz" -> {
+                        fallbackEventHits.incrementAndGet()
+                        val body = gzipUtf8(
+                            """{"BusInfo":[{"BusID":"FB-1","RouteID":"1010","GoBack":"0","StopID":"7777","CarOnStop":"1","DataTime":"2026-12-11 11:30:30"}]}""",
+                        )
+                        ex.sendResponseHeaders(200, body.size.toLong())
+                        ex.responseBody.use { it.write(body) }
+                    }
+
+                    else -> {
+                        ex.sendResponseHeaders(404, -1)
+                        ex.responseBody.close()
+                    }
+                }
+            }
+            fallbackServer.start()
+
+            val httpClient = OkHttpClient()
+            try {
+                val client = BusUpstreamClient(
+                    httpClient,
+                    baseUrl = "http://127.0.0.1:${server.address.port}"
+                )
+                val catalog = client.fetchRoutes()
+
+                val firstBatch = client.fetchLiveBuses(catalog)!!
+                val b0 = firstBatch.buses["BUS-0"]!!
+                assertEquals(5001, b0.stop_id)
+                assertEquals(2, b0.car_on_stop)
+                assertEquals(1, b0.occupancy_level)
+                assertEquals(1, b0.passenger_count_plus_one)
+
+                val b1 = firstBatch.buses["BUS-1"]!!
+                assertEquals(5002, b1.stop_id)
+                assertEquals(1, b1.car_on_stop)
+                assertEquals(2, b1.occupancy_level)
+                assertEquals(36, b1.passenger_count_plus_one)
+
+                val b2 = firstBatch.buses["BUS-2"]!!
+                assertEquals(5003, b2.stop_id)
+                assertEquals(2, b2.car_on_stop)
+                assertEquals(3, b2.occupancy_level)
+                assertEquals(0, b2.passenger_count_plus_one)
+
+                val bNull = firstBatch.buses["BUS-NULL"]!!
+                assertEquals(5004, bNull.stop_id)
+                assertEquals(1, bNull.car_on_stop)
+                assertEquals(0, bNull.occupancy_level)
+                assertEquals(0, bNull.passenger_count_plus_one)
+
+                val bStale = firstBatch.buses["BUS-STALE"]!!
+                assertEquals(0, bStale.stop_id)
+                assertEquals(0, bStale.occupancy_level)
+
+                val bWrong = firstBatch.buses["BUS-WRONGROUTE"]!!
+                assertEquals(0, bWrong.stop_id)
+                assertEquals(0, bWrong.occupancy_level)
+
+                // Dual 304 -> null
+                assertNull(client.fetchLiveBuses(catalog))
+
+                // Bus 304 + event updated -> emits merged batch with updated BUS-0
+                val eventOnlyUpdate = client.fetchLiveBuses(catalog)!!
+                val updatedB0 = eventOnlyUpdate.buses["BUS-0"]!!
+                assertEquals(5009, updatedB0.stop_id)
+                assertEquals(1, updatedB0.car_on_stop)
+                assertEquals(3, updatedB0.occupancy_level)
+                assertEquals(49, updatedB0.passenger_count_plus_one)
+                assertEquals(0, seatHits.get())
+
+                // 404 fallback from BusSeatEvent.gz -> GetBusEvent.gz is remembered
+                val fbClient = BusUpstreamClient(
+                    httpClient,
+                    baseUrl = "http://127.0.0.1:${fallbackServer.address.port}"
+                )
+                val fbCatalog = fbClient.fetchRoutes()
+                val fbBatch1 = fbClient.fetchLiveBuses(fbCatalog)!!
+                val fbBus1 = fbBatch1.buses["FB-1"]!!
+                assertEquals(7777, fbBus1.stop_id)
+                assertEquals(2, fbBus1.car_on_stop)
+                assertEquals(0, fbBus1.occupancy_level)
+                assertEquals(1, fallbackSeatHits.get())
+                assertEquals(1, fallbackEventHits.get())
+
+                fbClient.fetchLiveBuses(fbCatalog)
+                assertEquals(1, fallbackSeatHits.get())
+                assertEquals(2, fallbackEventHits.get())
+            } finally {
+                server.stop(0)
+                fallbackServer.stop(0)
+                httpClient.dispatcher.executorService.shutdown()
+                httpClient.connectionPool.evictAll()
+            }
+        }
+
+    @Test
+    fun compositeBusUpstreamSource_pickFresherBusPreservesEventAndOccupancyMetadata() {
+        val baseTime = 1_760_000_000_000L
+        val taipei = BusRecord(
+            bus_id = "EAA-105",
+            main_route_id = 101,
+            path_attribute_id = 1010,
+            go_back = 0,
+            lat_e6 = CoordPacker.toE6(25.0462),
+            lon_e6 = CoordPacker.toE6(121.5175),
+            speed = 20,
+            data_time_epoch_ms = baseTime,
+            stop_id = 5001,
+            car_on_stop = 2,
+            occupancy_level = 1,
+            passenger_count_plus_one = 10,
+        )
+        val ntpcSlightlyNewer = BusRecord(
+            bus_id = "EAA-105",
+            main_route_id = 101,
+            path_attribute_id = 1010,
+            go_back = 0,
+            lat_e6 = CoordPacker.toE6(25.0470),
+            lon_e6 = CoordPacker.toE6(121.5180),
+            speed = 32,
+            data_time_epoch_ms = baseTime + 30_000L,
+        )
+
+        val merged = CompositeBusUpstreamSource.pickFresherBus(taipei, ntpcSlightlyNewer)
+        assertEquals(32, merged.speed)
+        assertEquals(baseTime + 30_000L, merged.data_time_epoch_ms)
+        assertEquals(5001, merged.stop_id)
+        assertEquals(2, merged.car_on_stop)
+        assertEquals(1, merged.occupancy_level)
+        assertEquals(10, merged.passenger_count_plus_one)
+
+        val ntpcMuchNewer = ntpcSlightlyNewer.copy(data_time_epoch_ms = baseTime + 180_000L)
+        val unmerged = CompositeBusUpstreamSource.pickFresherBus(taipei, ntpcMuchNewer)
+        assertEquals(0, unmerged.stop_id)
+        assertEquals(0, unmerged.occupancy_level)
+        assertEquals(0, unmerged.passenger_count_plus_one)
+    }
+
+    @Test
+    fun liveStreamSession_emitsDeltaWhenOnlyOccupancyOrStopChanges() {
+        val session = LiveStreamSession()
+        session.updateFilter(
+            SubscribeFilter(
+                bbox = BBox(
+                    min_lat_e6 = CoordPacker.toE6(25.00),
+                    min_lon_e6 = CoordPacker.toE6(121.45),
+                    max_lat_e6 = CoordPacker.toE6(25.10),
+                    max_lon_e6 = CoordPacker.toE6(121.60),
+                ),
+                zoom_level = 14f,
+                enable_buses = true,
+                include_all_buses = true,
+            ),
+        )
+
+        val initialBus = BusRecord(
+            bus_id = "EAA-105",
+            main_route_id = 101,
+            path_attribute_id = 1010,
+            go_back = 0,
+            lat_e6 = CoordPacker.toE6(25.0462),
+            lon_e6 = CoordPacker.toE6(121.5175),
+            speed = 25,
+            data_time_epoch_ms = 1_760_000_000_000L,
+            stop_id = 5001,
+            car_on_stop = 2,
+            occupancy_level = 1,
+            passenger_count_plus_one = 8,
+        )
+        val snap1 = session.computeNextMessage(
+            LiveStateSnapshot(
+                revision = 1L,
+                buses = mapOf("EAA-105" to initialBus),
+            ),
+        )
+        assertNotNull(snap1?.snapshot)
+
+        val updatedBus = initialBus.copy(
+            stop_id = 5002,
+            occupancy_level = 3,
+        )
+        val deltaMsg = session.computeNextMessage(
+            LiveStateSnapshot(
+                revision = 2L,
+                buses = mapOf("EAA-105" to updatedBus),
+            ),
+        )
+        val delta = deltaMsg?.delta
+        assertNotNull(delta)
+        assertEquals(1, delta!!.bus_upserts.size)
+        assertEquals(5002, delta.bus_upserts[0].stop_id)
+        assertEquals(3, delta.bus_upserts[0].occupancy_level)
+    }
+
+    @Test
     fun httpAndWebSocketRoutes_serveTaipeiAndNewTaipeiCompositeData() = testApplication {
         val tpUpstream = FakeBusUpstream()
         val ntRoute = RouteMetaRecord(
@@ -1276,6 +1639,83 @@ class BackendTest {
             assertTrue(sawNtBus)
             assertTrue(sawNtEta)
         }
+    }
+
+    @Test
+    fun searchBuses_matchesTaipeiTrunkRouteOldNumberAlias() = testApplication {
+        val renaiMeta = RouteMetaRecord(
+            id = 10932,
+            path_attribute_id = 109320,
+            name_zh = "仁愛幹線",
+            name_en = "Renai Metro Bus",
+            path_attribute_name = "仁愛幹線",
+            departure_zh = "五福新村",
+            destination_zh = "南港花園社區",
+            provider_name = "臺北客運",
+        )
+        val upstream = ConfigurableFakeBusUpstream(
+            routeCatalog = RouteCatalogData(
+                byId = mapOf(10932 to renaiMeta),
+                pathAttrToMainId = mapOf(109320 to 10932, 10932 to 10932),
+            ),
+            stops = mapOf(
+                10932 to listOf(
+                    RawBusStop(
+                        id = 9001,
+                        routeId = 10932,
+                        nameZh = "仁愛國中",
+                        nameEn = "Renai Jr. High",
+                        seqNo = 1,
+                        goBack = 0,
+                        longitude = 121.55,
+                        latitude = 25.037,
+                        address = "臺北市大安區",
+                    ),
+                ),
+            ),
+            shapes = listOf(
+                RawBusShape(
+                    routeId = 10932,
+                    subRouteId = 109320,
+                    goBack = 0,
+                    wkt = "LINESTRING (121.55 25.037, 121.56 25.038)",
+                ),
+            ),
+            liveBusProvider = {
+                LiveBusBatch(
+                    updateTime = "2026-12-11 11:30:35",
+                    buses = mapOf(
+                        "RENAI-1" to BusRecord(
+                            bus_id = "RENAI-1",
+                            main_route_id = 10932,
+                            path_attribute_id = 109320,
+                            go_back = 0,
+                            lat_e6 = CoordPacker.toE6(25.037),
+                            lon_e6 = CoordPacker.toE6(121.55),
+                            speed = 22,
+                            data_time_epoch_ms = 1_760_000_000_000L,
+                        ),
+                    ),
+                )
+            },
+            estimateProvider = { emptyMap() },
+        )
+        application {
+            taipeiBusBackendModule(
+                busUpstream = upstream,
+                youBikeUpstream = FakeYouBikeUpstream(),
+                config = BackendConfig(
+                    busPollIntervalMs = 200L,
+                    etaPollIntervalMs = 200L,
+                    youBikePollIntervalMs = 200L,
+                ),
+            )
+        }
+
+        val resp = client.get("/v1/search/buses?q=263&allowRoute=true")
+        assertEquals(HttpStatusCode.OK, resp.status)
+        val proto = BusSearchResponse.ADAPTER.decode(resp.bodyAsBytes())
+        assertEquals(listOf("RENAI-1"), proto.buses.map { it.bus_id })
     }
 }
 

@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +64,9 @@ import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusLineSearchResult
 import com.example.taipeibus.data.BusSearchResults
 import com.example.taipeibus.data.BusStopSearchResult
+import com.example.taipeibus.data.FavoriteGroup
+import com.example.taipeibus.data.FavoriteItem
+import com.example.taipeibus.data.FavoriteItemType
 import com.example.taipeibus.data.SearchFilterTab
 import com.example.taipeibus.platform.PlatformBackHandler
 import com.example.taipeibus.platform.WebFullscreenOverlayGuard
@@ -70,6 +74,7 @@ import com.example.taipeibus.platform.currentTimeMillis
 import com.example.taipeibus.ui.bus.TaiwanBusLicensePlateBadge
 import com.example.taipeibus.ui.components.LocalIsDesktopLayout
 import com.example.taipeibus.ui.theme.BusBadgeOrange
+import com.example.taipeibus.ui.theme.PinnedAccentYellow
 import com.example.taipeibus.ui.theme.PinnedPurple
 import com.example.taipeibus.ui.theme.PinnedPurpleIconDark
 import com.example.taipeibus.ui.theme.PinnedPurpleIconLight
@@ -88,12 +93,24 @@ import taipeibus.composeapp.generated.resources.bus_direction_outbound
 import taipeibus.composeapp.generated.resources.bus_direction_to_compact
 import taipeibus.composeapp.generated.resources.cd_back_to_map
 import taipeibus.composeapp.generated.resources.cd_clear_search_query
+import taipeibus.composeapp.generated.resources.cd_favorite_bus
+import taipeibus.composeapp.generated.resources.cd_favorite_line
+import taipeibus.composeapp.generated.resources.cd_favorite_stop
 import taipeibus.composeapp.generated.resources.cd_pin_line
 import taipeibus.composeapp.generated.resources.cd_pin_plate
+import taipeibus.composeapp.generated.resources.cd_unfavorite_bus
+import taipeibus.composeapp.generated.resources.cd_unfavorite_line
+import taipeibus.composeapp.generated.resources.cd_unfavorite_stop
 import taipeibus.composeapp.generated.resources.cd_unpin_line
 import taipeibus.composeapp.generated.resources.cd_unpin_plate
+import taipeibus.composeapp.generated.resources.collections_action_done
 import taipeibus.composeapp.generated.resources.loading_short
+import taipeibus.composeapp.generated.resources.search_add_to_group_banner
+import taipeibus.composeapp.generated.resources.search_add_to_group_placeholder
+import taipeibus.composeapp.generated.resources.search_group_action_add
+import taipeibus.composeapp.generated.resources.search_group_action_added
 import taipeibus.composeapp.generated.resources.search_line_active_count
+import taipeibus.composeapp.generated.resources.search_line_former_number_format
 import taipeibus.composeapp.generated.resources.search_line_view_route
 import taipeibus.composeapp.generated.resources.search_loading_catalog
 import taipeibus.composeapp.generated.resources.search_no_results
@@ -131,6 +148,11 @@ fun BusSearchOverlay(
     modifier: Modifier = Modifier,
     passingFilterOriginStopName: String? = null,
     isLoadingRemote: Boolean = false,
+    pinnedLineKeys: Set<String> = emptySet(),
+    allFavoritedKeys: Set<String> = emptySet(),
+    onOpenFavoritePicker: (FavoriteItem) -> Unit = {},
+    targetFavoriteGroup: FavoriteGroup? = null,
+    onToggleItemInTargetGroup: (FavoriteItem) -> Unit = {},
 ) {
     PlatformBackHandler(onBack = onClose)
     WebFullscreenOverlayGuard(active = true)
@@ -140,6 +162,10 @@ fun BusSearchOverlay(
     val keyboardController = LocalSoftwareKeyboardController.current
     val statusBarTop = if (isDesktop) 0.dp else WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val isPickingPassingStop = !passingFilterOriginStopName.isNullOrBlank()
+    val isAddingToGroup = targetFavoriteGroup != null
+    val targetMemberKeys = remember(targetFavoriteGroup) {
+        targetFavoriteGroup?.items?.mapTo(HashSet()) { it.uniqueId }.orEmpty()
+    }
 
     var textFieldValue by remember {
         mutableStateOf(
@@ -240,10 +266,10 @@ fun BusSearchOverlay(
                         placeholder = {
                             Text(
                                 text = stringResource(
-                                    if (isPickingPassingStop) {
-                                        Res.string.stop_filter_passing_placeholder
-                                    } else {
-                                        Res.string.search_placeholder
+                                    when {
+                                        isPickingPassingStop -> Res.string.stop_filter_passing_placeholder
+                                        isAddingToGroup -> Res.string.search_add_to_group_placeholder
+                                        else -> Res.string.search_placeholder
                                     },
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -289,10 +315,26 @@ fun BusSearchOverlay(
                                     val singleLine = results.lines.firstOrNull()
                                     val singleStop = results.stops.firstOrNull()
                                     val singlePlate = results.buses.firstOrNull()
-                                    when {
-                                        singleLine != null -> onSelectBusLine(singleLine, null)
-                                        singleStop != null -> onSelectStop(singleStop)
-                                        singlePlate != null -> onSelectLicensePlate(singlePlate.busId)
+                                    if (isAddingToGroup) {
+                                        when {
+                                            singleLine != null -> onToggleItemInTargetGroup(
+                                                singleLine.toFavoriteItem(),
+                                            )
+
+                                            singleStop != null -> onToggleItemInTargetGroup(
+                                                singleStop.toFavoriteItem(),
+                                            )
+
+                                            singlePlate != null -> onToggleItemInTargetGroup(
+                                                singlePlate.toFavoriteItem(),
+                                            )
+                                        }
+                                    } else {
+                                        when {
+                                            singleLine != null -> onSelectBusLine(singleLine, null)
+                                            singleStop != null -> onSelectStop(singleStop)
+                                            singlePlate != null -> onSelectLicensePlate(singlePlate.busId)
+                                        }
                                     }
                                 }
                             },
@@ -326,6 +368,56 @@ fun BusSearchOverlay(
                         )
                     }
                 } else {
+                    if (targetFavoriteGroup != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(
+                                        Res.string.search_add_to_group_banner,
+                                        targetFavoriteGroup.name,
+                                        targetFavoriteGroup.items.size,
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        keyboardController?.hide()
+                                        onClose()
+                                    },
+                                ) {
+                                    Text(
+                                        text = stringResource(Res.string.collections_action_done),
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -449,13 +541,23 @@ fun BusSearchOverlay(
                             key = { "line_${it.lineKey}" },
                             contentType = { "bus_line" },
                         ) { line ->
+                            val favItem = line.toFavoriteItem()
                             BusLineSearchResultCard(
                                 line = line,
+                                isFavorited = allFavoritedKeys.contains(favItem.uniqueId),
+                                isAddingToGroup = isAddingToGroup,
+                                isInTargetGroup = targetMemberKeys.contains(favItem.uniqueId),
                                 onSelectLine = { goBack ->
-                                    keyboardController?.hide()
-                                    onSelectBusLine(line, goBack)
+                                    if (isAddingToGroup) {
+                                        onToggleItemInTargetGroup(favItem)
+                                    } else {
+                                        keyboardController?.hide()
+                                        onSelectBusLine(line, goBack)
+                                    }
                                 },
                                 onTogglePinLine = { onTogglePinLine(line.lineKey) },
+                                onToggleFavorite = { onOpenFavoritePicker(favItem) },
+                                onToggleInTargetGroup = { onToggleItemInTargetGroup(favItem) },
                             )
                         }
                     }
@@ -486,12 +588,23 @@ fun BusSearchOverlay(
                             key = { "stop_${it.stopNameZh}_${it.representativeStopId}" },
                             contentType = { "bus_stop" },
                         ) { stop ->
+                            val favItem = stop.toFavoriteItem()
                             BusStopSearchResultCard(
                                 stop = stop,
+                                isFavorited = allFavoritedKeys.contains(favItem.uniqueId),
+                                isPickingPassingStop = isPickingPassingStop,
+                                isAddingToGroup = isAddingToGroup,
+                                isInTargetGroup = targetMemberKeys.contains(favItem.uniqueId),
                                 onSelectStop = {
-                                    keyboardController?.hide()
-                                    onSelectStop(stop)
+                                    if (isAddingToGroup) {
+                                        onToggleItemInTargetGroup(favItem)
+                                    } else {
+                                        keyboardController?.hide()
+                                        onSelectStop(stop)
+                                    }
                                 },
+                                onToggleFavorite = { onOpenFavoritePicker(favItem) },
+                                onToggleInTargetGroup = { onToggleItemInTargetGroup(favItem) },
                             )
                         }
                     }
@@ -522,14 +635,24 @@ fun BusSearchOverlay(
                             key = { "plate_${it.busId}" },
                             contentType = { "bus_plate" },
                         ) { bus ->
+                            val favItem = bus.toFavoriteItem()
                             LicensePlateSearchResultCard(
                                 bus = bus,
                                 isPinned = pinnedBusIds.contains(bus.busId),
+                                isFavorited = allFavoritedKeys.contains(favItem.uniqueId),
+                                isAddingToGroup = isAddingToGroup,
+                                isInTargetGroup = targetMemberKeys.contains(favItem.uniqueId),
                                 onSelectBus = {
-                                    keyboardController?.hide()
-                                    onSelectLicensePlate(bus.busId)
+                                    if (isAddingToGroup) {
+                                        onToggleItemInTargetGroup(favItem)
+                                    } else {
+                                        keyboardController?.hide()
+                                        onSelectLicensePlate(bus.busId)
+                                    }
                                 },
                                 onTogglePin = { onTogglePinBus(bus.busId) },
+                                onToggleFavorite = { onOpenFavoritePicker(favItem) },
+                                onToggleInTargetGroup = { onToggleItemInTargetGroup(favItem) },
                             )
                         }
                     }
@@ -539,10 +662,101 @@ fun BusSearchOverlay(
     }
 }
 
+private fun BusLineSearchResult.toFavoriteItem(): FavoriteItem {
+    val subtitle = buildString {
+        if (departureZh.isNotBlank() && destinationZh.isNotBlank()) {
+            append(departureZh)
+            append(" ↔ ")
+            append(destinationZh)
+        } else if (destinationZh.isNotBlank()) {
+            append(destinationZh)
+        } else if (providerName.isNotBlank()) {
+            append(providerName)
+        }
+    }
+    return FavoriteItem(
+        type = FavoriteItemType.LINE,
+        key = lineKey,
+        label = routeName,
+        subtitle = subtitle,
+    )
+}
+
+private fun BusStopSearchResult.toFavoriteItem(): FavoriteItem {
+    return FavoriteItem(
+        type = FavoriteItemType.STOP,
+        key = stopNameZh,
+        label = stopNameZh,
+        subtitle = address,
+        stopId = representativeStopId.takeIf { it > 0 },
+        latitude = latitude,
+        longitude = longitude,
+    )
+}
+
+private fun BusInfo.toFavoriteItem(): FavoriteItem {
+    return FavoriteItem(
+        type = FavoriteItemType.BUS,
+        key = busId,
+        label = busId,
+        subtitle = routeName,
+    )
+}
+
+@Composable
+private fun GroupAddTogglePill(
+    isAdded: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (isAdded) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        },
+        contentColor = if (isAdded) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        },
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp),
+        ) {
+            Icon(
+                imageVector = if (isAdded) AppIcons.Check else AppIcons.Add,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = stringResource(
+                    if (isAdded) Res.string.search_group_action_added else Res.string.search_group_action_add,
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
 @Composable
 private fun BusStopSearchResultCard(
     stop: BusStopSearchResult,
+    isFavorited: Boolean,
+    isPickingPassingStop: Boolean,
+    isAddingToGroup: Boolean,
+    isInTargetGroup: Boolean,
     onSelectStop: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleInTargetGroup: () -> Unit,
 ) {
     val routesPreviewText = remember(stop.sampleRouteNames) {
         stop.sampleRouteNames.joinToString("、")
@@ -554,6 +768,11 @@ private fun BusStopSearchResultCard(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
+        border = if (isAddingToGroup && isInTargetGroup) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        },
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
@@ -563,7 +782,12 @@ private fun BusStopSearchResultCard(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(
+                    start = 14.dp,
+                    end = if (isAddingToGroup) 10.dp else 6.dp,
+                    top = 10.dp,
+                    bottom = 10.dp
+                ),
         ) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
@@ -625,17 +849,43 @@ private fun BusStopSearchResultCard(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-            ) {
-                Text(
-                    text = stringResource(Res.string.search_stop_route_count, stop.routeCount),
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            if (isAddingToGroup) {
+                GroupAddTogglePill(
+                    isAdded = isInTargetGroup,
+                    onClick = onToggleInTargetGroup,
                 )
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Text(
+                        text = stringResource(Res.string.search_stop_route_count, stop.routeCount),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
+                if (!isPickingPassingStop) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorited) AppIcons.Star else AppIcons.StarBorder,
+                            contentDescription = stringResource(
+                                if (isFavorited) Res.string.cd_unfavorite_stop else Res.string.cd_favorite_stop,
+                            ),
+                            tint = if (isFavorited) {
+                                PinnedAccentYellow
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -644,8 +894,13 @@ private fun BusStopSearchResultCard(
 @Composable
 private fun BusLineSearchResultCard(
     line: BusLineSearchResult,
+    isFavorited: Boolean,
+    isAddingToGroup: Boolean,
+    isInTargetGroup: Boolean,
     onSelectLine: (preferredGoBack: String?) -> Unit,
     onTogglePinLine: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleInTargetGroup: () -> Unit,
 ) {
     val isActive = line.activeBusCount > 0
     val isPinned = line.isLinePinned || line.pinnedCount > 0
@@ -659,6 +914,11 @@ private fun BusLineSearchResultCard(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
+        border = if (isAddingToGroup && isInTargetGroup) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        },
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
@@ -667,7 +927,12 @@ private fun BusLineSearchResultCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                .padding(
+                    start = 14.dp,
+                    end = if (isAddingToGroup) 10.dp else 6.dp,
+                    top = 10.dp,
+                    bottom = 10.dp
+                ),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -705,14 +970,43 @@ private fun BusLineSearchResultCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (line.providerName.isNotBlank()) {
-                        Text(
-                            text = line.providerName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    if (line.providerName.isNotBlank() || !line.formerRouteNumber.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (!line.formerRouteNumber.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            Res.string.search_line_former_number_format,
+                                            line.formerRouteNumber,
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(
+                                            horizontal = 5.dp,
+                                            vertical = 1.dp
+                                        ),
+                                    )
+                                }
+                            }
+                            if (line.providerName.isNotBlank()) {
+                                Text(
+                                    text = line.providerName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -748,23 +1042,52 @@ private fun BusLineSearchResultCard(
                     )
                 }
 
-                IconButton(onClick = onTogglePinLine) {
-                    Icon(
-                        imageVector = if (line.isLinePinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
-                        contentDescription = stringResource(
-                            if (line.isLinePinned) Res.string.cd_unpin_line else Res.string.cd_pin_line,
-                        ),
-                        tint = if (line.isLinePinned) {
-                            if (isDark) PinnedPurpleIconDark else PinnedPurpleIconLight
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(19.dp),
+                if (isAddingToGroup) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    GroupAddTogglePill(
+                        isAdded = isInTargetGroup,
+                        onClick = onToggleInTargetGroup,
                     )
+                } else {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorited) AppIcons.Star else AppIcons.StarBorder,
+                            contentDescription = stringResource(
+                                if (isFavorited) Res.string.cd_unfavorite_line else Res.string.cd_favorite_line,
+                            ),
+                            tint = if (isFavorited) {
+                                PinnedAccentYellow
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onTogglePinLine,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (line.isLinePinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
+                            contentDescription = stringResource(
+                                if (line.isLinePinned) Res.string.cd_unpin_line else Res.string.cd_pin_line,
+                            ),
+                            tint = if (line.isLinePinned) {
+                                if (isDark) PinnedPurpleIconDark else PinnedPurpleIconLight
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
             }
 
-            if ((line.goCount > 0 && line.backCount > 0) || !isActive) {
+            if (!isAddingToGroup && ((line.goCount > 0 && line.backCount > 0) || !isActive)) {
                 Spacer(modifier = Modifier.height(6.dp))
                 val goBase = if (line.destinationZh.isNotBlank()) {
                     stringResource(Res.string.bus_direction_to_compact, line.destinationZh)
@@ -828,8 +1151,13 @@ private fun DirectionQuickPill(
 private fun LicensePlateSearchResultCard(
     bus: BusInfo,
     isPinned: Boolean,
+    isFavorited: Boolean,
+    isAddingToGroup: Boolean,
+    isInTargetGroup: Boolean,
     onSelectBus: () -> Unit,
     onTogglePin: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleInTargetGroup: () -> Unit,
 ) {
     val isDark = isAppInDarkTheme()
 
@@ -839,6 +1167,11 @@ private fun LicensePlateSearchResultCard(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ),
+        border = if (isAddingToGroup && isInTargetGroup) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        },
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
@@ -848,7 +1181,12 @@ private fun LicensePlateSearchResultCard(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                .padding(
+                    start = 14.dp,
+                    end = if (isAddingToGroup) 10.dp else 6.dp,
+                    top = 10.dp,
+                    bottom = 10.dp
+                ),
         ) {
             TaiwanBusLicensePlateBadge(plateNumber = bus.busId)
 
@@ -889,21 +1227,49 @@ private fun LicensePlateSearchResultCard(
                 }
             }
 
-            IconButton(onClick = onTogglePin) {
-                Icon(
-                    imageVector = if (isPinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
-                    contentDescription = if (isPinned) {
-                        stringResource(Res.string.cd_unpin_plate)
-                    } else {
-                        stringResource(Res.string.cd_pin_plate)
-                    },
-                    tint = if (isPinned) {
-                        if (isDark) PinnedPurpleIconDark else PinnedPurpleIconLight
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(19.dp),
+            if (isAddingToGroup) {
+                GroupAddTogglePill(
+                    isAdded = isInTargetGroup,
+                    onClick = onToggleInTargetGroup,
                 )
+            } else {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isFavorited) AppIcons.Star else AppIcons.StarBorder,
+                        contentDescription = stringResource(
+                            if (isFavorited) Res.string.cd_unfavorite_bus else Res.string.cd_favorite_bus,
+                        ),
+                        tint = if (isFavorited) {
+                            PinnedAccentYellow
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+
+                IconButton(
+                    onClick = onTogglePin,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isPinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
+                        contentDescription = if (isPinned) {
+                            stringResource(Res.string.cd_unpin_plate)
+                        } else {
+                            stringResource(Res.string.cd_pin_plate)
+                        },
+                        tint = if (isPinned) {
+                            if (isDark) PinnedPurpleIconDark else PinnedPurpleIconLight
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
             }
         }
     }

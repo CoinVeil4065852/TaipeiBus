@@ -66,6 +66,9 @@ class TaipeiBusRepository(
     private var stopsByNameZh: Map<String, List<BusStop>> = emptyMap()
 
     @Volatile
+    private var allMapStopClusters: List<MapBusStopCluster> = emptyList()
+
+    @Volatile
     private var staticBundleLoadedAtMs: Long = 0L
 
     @Volatile
@@ -84,6 +87,8 @@ class TaipeiBusRepository(
     fun getCachedRoutesByPathAttr(): Map<Int, BusRouteMeta> = routesByPathAttr
 
     fun getCachedStops(): List<BusStopSearchResult> = uniqueStopsList
+
+    fun getCachedMapStopClusters(): List<MapBusStopCluster> = allMapStopClusters
 
     fun hasCachedYouBikeCatalog(): Boolean = hasYouBikeStaticCatalog
 
@@ -422,6 +427,11 @@ class TaipeiBusRepository(
         return uniqueStopsList
     }
 
+    suspend fun getAllMapStopClusters(): List<MapBusStopCluster> {
+        ensureStaticBundleLoaded()
+        return allMapStopClusters
+    }
+
     suspend fun searchRemoteBusesByPlate(
         query: String,
         allowRouteMatch: Boolean = false,
@@ -470,38 +480,7 @@ class TaipeiBusRepository(
         }
         ensureShapesLoadedBatch(routeIdsToFetch)
 
-        val clusterRadiusSq = 0.00022 * 0.00022
-        val rawClusters = ArrayList<MutableList<BusStop>>(4)
-        for (i in matchingStops.indices) {
-            val stop = matchingStops[i]
-            var assigned: MutableList<BusStop>? = null
-            for (j in rawClusters.indices) {
-                val group = rawClusters[j]
-                val rep = group[0]
-                if (sqDist(stop.longitude, stop.latitude, rep.longitude, rep.latitude) <= clusterRadiusSq) {
-                    assigned = group
-                    break
-                }
-            }
-            if (assigned != null) {
-                assigned.add(stop)
-            } else {
-                rawClusters.add(mutableListOf(stop))
-            }
-        }
-
-        rawClusters.sortWith { a, b ->
-            val aLat = a.sumOf { it.latitude } / a.size
-            val bLat = b.sumOf { it.latitude } / b.size
-            val latCmp = bLat.compareTo(aLat)
-            if (latCmp != 0) {
-                latCmp
-            } else {
-                val aLon = a.sumOf { it.longitude } / a.size
-                val bLon = b.sumOf { it.longitude } / b.size
-                aLon.compareTo(bLon)
-            }
-        }
+        val rawClusters = clusterStopsForName(matchingStops)
 
         var selectedClusterCode = "A"
         val builtClusters = ArrayList<StopLocationCluster>(rawClusters.size)
@@ -846,6 +825,27 @@ class TaipeiBusRepository(
                 .thenBy { it.stopNameZh },
         )
 
+        val computedMapClusters = ArrayList<MapBusStopCluster>(byStopName.size * 2)
+        for ((stopNameZh, stopsList) in byStopName) {
+            val rawClusters = clusterStopsForName(stopsList)
+            val hasMultiple = rawClusters.size > 1
+            for (clusterIdx in rawClusters.indices) {
+                val group = rawClusters[clusterIdx]
+                val avgLat = group.sumOf { it.latitude } / group.size
+                val avgLon = group.sumOf { it.longitude } / group.size
+                computedMapClusters.add(
+                    MapBusStopCluster(
+                        stopNameZh = stopNameZh,
+                        clusterCode = indexToClusterCode(clusterIdx),
+                        hasMultipleClusters = hasMultiple,
+                        representativeStopId = group[0].id,
+                        latitude = avgLat,
+                        longitude = avgLon,
+                    ),
+                )
+            }
+        }
+
         routesById = byId
         routesByPathAttr = byPath
         uniqueRoutesList = ArrayList(byId.values)
@@ -853,6 +853,7 @@ class TaipeiBusRepository(
         stopById = byStopId
         stopsByNameZh = byStopName
         uniqueStopsList = catalog
+        allMapStopClusters = computedMapClusters
     }
 
     private fun hasShapeCached(routeId: Int): Boolean =
@@ -1232,6 +1233,48 @@ class TaipeiBusRepository(
         val dx = lon1 - lon2
         val dy = lat1 - lat2
         return dx * dx + dy * dy
+    }
+
+    private fun clusterStopsForName(matchingStops: List<BusStop>): List<MutableList<BusStop>> {
+        val clusterRadiusSq = 0.00022 * 0.00022
+        val rawClusters = ArrayList<MutableList<BusStop>>(4)
+        for (i in matchingStops.indices) {
+            val stop = matchingStops[i]
+            var assigned: MutableList<BusStop>? = null
+            for (j in rawClusters.indices) {
+                val group = rawClusters[j]
+                val rep = group[0]
+                if (sqDist(
+                        stop.longitude,
+                        stop.latitude,
+                        rep.longitude,
+                        rep.latitude
+                    ) <= clusterRadiusSq
+                ) {
+                    assigned = group
+                    break
+                }
+            }
+            if (assigned != null) {
+                assigned.add(stop)
+            } else {
+                rawClusters.add(mutableListOf(stop))
+            }
+        }
+
+        rawClusters.sortWith { a, b ->
+            val aLat = a.sumOf { it.latitude } / a.size
+            val bLat = b.sumOf { it.latitude } / b.size
+            val latCmp = bLat.compareTo(aLat)
+            if (latCmp != 0) {
+                latCmp
+            } else {
+                val aLon = a.sumOf { it.longitude } / a.size
+                val bLon = b.sumOf { it.longitude } / b.size
+                aLon.compareTo(bLon)
+            }
+        }
+        return rawClusters
     }
 
     private fun indexToClusterCode(index: Int): String {
