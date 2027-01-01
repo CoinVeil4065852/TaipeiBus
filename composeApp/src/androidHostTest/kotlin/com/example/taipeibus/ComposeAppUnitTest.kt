@@ -2730,6 +2730,9 @@ class ComposeAppUnitTest {
         assertEquals("今天 (01/01)", options[1].label)
         assertEquals("昨天 (12/31)", options[2].label)
         assertEquals("12/26", options[7].label)
+        assertNull(options[0].toMs)
+        assertNull(options[1].toMs)
+        assertNotNull(options[2].toMs)
         assertEquals(
             TaipeiTimeUtils.parseTaipeiDataTimeMillis("2026-12-26 00:00:00"),
             options[0].fromMs,

@@ -15,9 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,9 +40,9 @@ import com.example.taipeibus.platform.currentTimeMillis
 import com.example.taipeibus.ui.AppIcons
 import com.example.taipeibus.ui.components.BaseMapBottomDrawer
 import com.example.taipeibus.ui.components.MapBottomDrawerDetent
+import com.example.taipeibus.ui.components.SheetActionChip
 import com.example.taipeibus.ui.theme.BusBadgeOrange
 import com.example.taipeibus.ui.theme.BusFilterOrange
-import com.example.taipeibus.ui.theme.BusSameLineAmberBg
 import com.example.taipeibus.ui.theme.BusSameLineAmberDarkText
 import com.example.taipeibus.ui.theme.OccupancyComfortableBgDark
 import com.example.taipeibus.ui.theme.OccupancyComfortableBgLight
@@ -85,6 +83,13 @@ import taipeibus.composeapp.generated.resources.cd_stop_follow_bus
 import taipeibus.composeapp.generated.resources.cd_unfavorite_bus
 import taipeibus.composeapp.generated.resources.cd_unpin_bus
 import taipeibus.composeapp.generated.resources.same_line_bus_count
+import taipeibus.composeapp.generated.resources.sheet_action_favorite
+import taipeibus.composeapp.generated.resources.sheet_action_favorited
+import taipeibus.composeapp.generated.resources.sheet_action_follow
+import taipeibus.composeapp.generated.resources.sheet_action_following
+import taipeibus.composeapp.generated.resources.sheet_action_history
+import taipeibus.composeapp.generated.resources.sheet_action_pin
+import taipeibus.composeapp.generated.resources.sheet_action_pinned
 import kotlin.time.Duration.Companion.seconds
 
 @Composable
@@ -142,7 +147,7 @@ fun SelectedBusInfoCard(
         expandable = true,
         initialDetent = MapBottomDrawerDetent.COLLAPSED,
         fourStopsSectionHeight = 250.dp,
-        headerFixedReserveHeight = 168.dp,
+        headerFixedReserveHeight = 184.dp,
         autoExpandTriggerKey = selectedStopId,
         modifier = modifier,
         leadingBadge = {
@@ -158,7 +163,7 @@ fun SelectedBusInfoCard(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
 
@@ -169,102 +174,9 @@ fun SelectedBusInfoCard(
                     text = endpoints,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-        },
-        trailingActions = {
-            if (isLiveBus) {
-                FilledIconButton(
-                    onClick = onToggleFavorite,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = if (isFavorited) {
-                            PinnedAccentYellow.copy(alpha = 0.25f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        contentColor = if (isFavorited) {
-                            PinnedAccentYellow
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    ),
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(
-                        imageVector = if (isFavorited) AppIcons.Star else AppIcons.StarBorder,
-                        contentDescription = stringResource(
-                            if (isFavorited) Res.string.cd_unfavorite_bus else Res.string.cd_favorite_bus,
-                        ),
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-
-                FilledIconButton(
-                    onClick = onTogglePin,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = if (isPinned) {
-                            PinnedPurple
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        contentColor = if (isPinned) {
-                            PinnedAccentYellow
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    ),
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(
-                        imageVector = if (isPinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
-                        contentDescription = stringResource(
-                            if (isPinned) Res.string.cd_unpin_bus else Res.string.cd_pin_bus,
-                        ),
-                        modifier = Modifier.size(17.dp),
-                    )
-                }
-
-                FilledIconButton(
-                    onClick = onToggleFollowBus,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = if (isFollowingBus) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        contentColor = if (isFollowingBus) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    ),
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Navigation,
-                        contentDescription = stringResource(
-                            if (isFollowingBus) Res.string.cd_stop_follow_bus else Res.string.cd_follow_bus,
-                        ),
-                        modifier = Modifier.size(17.dp),
-                    )
-                }
-
-                FilledIconButton(
-                    onClick = onOpenHistory,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(
-                        imageVector = AppIcons.History,
-                        contentDescription = stringResource(Res.string.cd_bus_arrival_history),
-                        modifier = Modifier.size(17.dp),
-                    )
-                }
             }
         },
         expandableSection = { sectionModifier, _ ->
@@ -296,6 +208,88 @@ fun SelectedBusInfoCard(
                     bus = bus,
                     sameLineBusCount = sameLineBusCount,
                 )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    SheetActionChip(
+                        label = stringResource(
+                            if (isFavorited) Res.string.sheet_action_favorited else Res.string.sheet_action_favorite,
+                        ),
+                        icon = if (isFavorited) AppIcons.Star else AppIcons.StarBorder,
+                        contentDescription = stringResource(
+                            if (isFavorited) Res.string.cd_unfavorite_bus else Res.string.cd_favorite_bus,
+                        ),
+                        isActive = isFavorited,
+                        containerColor = if (isFavorited) {
+                            PinnedAccentYellow.copy(alpha = 0.20f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        contentColor = if (isFavorited) {
+                            PinnedAccentYellow
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SheetActionChip(
+                        label = stringResource(
+                            if (isPinned) Res.string.sheet_action_pinned else Res.string.sheet_action_pin,
+                        ),
+                        icon = if (isPinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
+                        contentDescription = stringResource(
+                            if (isPinned) Res.string.cd_unpin_bus else Res.string.cd_pin_bus,
+                        ),
+                        isActive = isPinned,
+                        containerColor = if (isPinned) {
+                            PinnedPurple
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        contentColor = if (isPinned) {
+                            PinnedAccentYellow
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        onClick = onTogglePin,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SheetActionChip(
+                        label = stringResource(
+                            if (isFollowingBus) Res.string.sheet_action_following else Res.string.sheet_action_follow,
+                        ),
+                        icon = AppIcons.Navigation,
+                        contentDescription = stringResource(
+                            if (isFollowingBus) Res.string.cd_stop_follow_bus else Res.string.cd_follow_bus,
+                        ),
+                        isActive = isFollowingBus,
+                        containerColor = if (isFollowingBus) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        contentColor = if (isFollowingBus) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        border = null,
+                        onClick = onToggleFollowBus,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SheetActionChip(
+                        label = stringResource(Res.string.sheet_action_history),
+                        icon = AppIcons.History,
+                        contentDescription = stringResource(Res.string.cd_bus_arrival_history),
+                        onClick = onOpenHistory,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             } else {
                 Text(
                     text = stringResource(Res.string.bus_inactive_route_hint),
@@ -346,72 +340,89 @@ private fun BusLiveMetadataSection(
     bus: BusInfo,
     sameLineBusCount: Int,
 ) {
+    val nowMillis by produceState(
+        initialValue = currentTimeMillis(),
+        bus.dataTimeEpochMillis,
+    ) {
+        while (true) {
+            delay(1.seconds)
+            value = currentTimeMillis()
+        }
+    }
+    val timeDiffText = bus.formatLocationTimeDiff(nowMillis)
+    val sameLineColor = if (isAppInDarkTheme()) BusSameLineAmberDarkText else BusFilterOrange
+
     Column(
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        // Line 1: Taiwanese Bus License Plate + Car Type + Speed
+        // Line 1: License Plate + Occupancy Pill + inline car type & speed
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             TaiwanBusLicensePlateBadge(plateNumber = bus.busId)
 
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-            ) {
-                Text(
-                    text = bus.carTypeLabel(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-            ) {
-                Text(
-                    text = stringResource(Res.string.bus_speed_format, bus.speed),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
-
-            if (sameLineBusCount > 0) {
-                Surface(
-                    color = BusSameLineAmberBg.copy(alpha = 0.20f),
-                    shape = RoundedCornerShape(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(Res.string.same_line_bus_count, sameLineBusCount),
-                        color = if (isAppInDarkTheme()) BusSameLineAmberDarkText else BusFilterOrange,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-            }
-        }
-
-        // Line 2: Occupancy + Live Location Timestamp
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
             BusOccupancyPill(
                 occupancyLevel = bus.occupancyLevel,
                 passengerCount = bus.passengerCount,
                 showPassengerCount = true,
             )
-            BusLiveTimestampPill(bus = bus)
+
+            Text(
+                text = "${bus.carTypeLabel()} · ${
+                    stringResource(
+                        Res.string.bus_speed_format,
+                        bus.speed
+                    )
+                }",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // Line 2: Quiet inline timestamp + same-line count
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(
+                imageVector = AppIcons.Schedule,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = stringResource(
+                    Res.string.bus_located_at_format,
+                    timeDiffText,
+                    bus.dataTime.substringAfter(' '),
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (sameLineBusCount > 0) {
+                Text(
+                    text = "·",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(Res.string.same_line_bus_count, sameLineBusCount),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = sameLineColor,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -510,48 +521,6 @@ internal fun BusOccupancyPill(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun BusLiveTimestampPill(bus: BusInfo) {
-    val nowMillis by produceState(
-        initialValue = currentTimeMillis(),
-        bus.dataTimeEpochMillis,
-    ) {
-        while (true) {
-            delay(1.seconds)
-            value = currentTimeMillis()
-        }
-    }
-    val timeDiffText = bus.formatLocationTimeDiff(nowMillis)
-
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-        ) {
-            Icon(
-                imageVector = AppIcons.Schedule,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(13.dp),
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = stringResource(
-                    Res.string.bus_located_at_format,
-                    timeDiffText,
-                    bus.dataTime.substringAfter(' '),
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                fontWeight = FontWeight.SemiBold,
             )
         }
     }

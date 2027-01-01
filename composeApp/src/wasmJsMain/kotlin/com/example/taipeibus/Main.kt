@@ -1,6 +1,6 @@
 @file:OptIn(
     androidx.compose.ui.ExperimentalComposeUiApi::class,
-    kotlin.js.ExperimentalWasmJsInterop::class,
+    ExperimentalWasmJsInterop::class,
 )
 
 package com.example.taipeibus
@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.window.ComposeViewport
@@ -31,9 +32,18 @@ import com.example.taipeibus.platform.WebIoBridge
 import com.example.taipeibus.platform.toByteArray
 import kotlinx.coroutines.await
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.configureWebResources
 import org.khronos.webgl.Uint8Array
 
 fun main() {
+    configureWebResources {
+        resourcePathMapping { path ->
+            val normalized = if (path.startsWith("./") || path.startsWith("/")) path else "./$path"
+            val sep = if (normalized.contains('?')) "&" else "?"
+            "$normalized${sep}v=$WEB_RESOURCES_HASH"
+        }
+    }
+
     ComposeViewport(viewportContainerId = "compose-root") {
         val deps = remember {
             val baseUrl = WebIoBridge.resolveBackendOrigin()
@@ -59,10 +69,24 @@ fun main() {
                     runCatching {
                         FontFamily(
                             Font(
-                                identity = "NotoSansTC",
+                                identity = "NotoSansTC-400",
                                 data = fontBytes,
                                 weight = FontWeight.Normal,
                                 style = FontStyle.Normal,
+                                variationSettings = FontVariation.Settings(
+                                    FontWeight.Normal,
+                                    FontStyle.Normal,
+                                ),
+                            ),
+                            Font(
+                                identity = "NotoSansTC-700",
+                                data = fontBytes,
+                                weight = FontWeight.Bold,
+                                style = FontStyle.Normal,
+                                variationSettings = FontVariation.Settings(
+                                    FontWeight.Bold,
+                                    FontStyle.Normal,
+                                ),
                             ),
                         )
                     }.getOrNull()?.let { cjkFontFamily = it }

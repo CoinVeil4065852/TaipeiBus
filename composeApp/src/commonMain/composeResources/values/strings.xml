@@ -82,7 +82,7 @@
     <string name="cd_unpin_bus_id">取消釘選 %1$s</string>
     <string name="cd_unpin_line_name">取消釘選路線 %1$s</string>
     <string name="cd_clear_all_pinned">清除全部釘選</string>
-    <string name="loading_initial_bus_and_map">正在載入雙北即時公車與離線地圖…</string>
+    <string name="loading_initial_bus_and_map">正在載入雙北即時公車與地圖…</string>
 
     <!-- Bus Info Sheet & Route Stops Sheet -->
     <string name="same_line_bus_count">同線 %1$d 輛</string>
@@ -366,4 +366,23 @@
     <string name="history_direction_inbound">返程</string>
     <string name="history_direction_other">行駛</string>
     <string name="history_error_format">讀取歷史紀錄失敗：%1$s</string>
+    <string name="history_retry">重試</string>
+    <string name="history_search_plate_direct_format">查詢車牌「%1$s」的進站紀錄</string>
+    <string name="history_online_buses_section">目前營運中公車</string>
+    <string name="history_bus_summary_no_count">公車 %1$s</string>
+    <string name="history_station_summary_no_count">站牌「%1$s」</string>
+    <string name="history_bus_summary_more_format">公車 %1$s · %2$d+ 筆進站紀錄</string>
+    <string name="history_station_summary_more_format">站牌「%1$s」· %2$d+ 筆進站紀錄</string>
+
+    <!-- Sheet Action Bar Labels -->
+    <string name="sheet_action_favorite">收藏</string>
+    <string name="sheet_action_favorited">已收藏</string>
+    <string name="sheet_action_pin">釘選</string>
+    <string name="sheet_action_pinned">已釘選</string>
+    <string name="sheet_action_follow">跟隨</string>
+    <string name="sheet_action_following">跟隨中</string>
+    <string name="sheet_action_history">紀錄</string>
+    <string name="sheet_action_fit_route">全覽</string>
+    <string name="stop_filter_passing_short">途經站</string>
+    <string name="stop_sort_by_eta_short">排序</string>
 </resources>

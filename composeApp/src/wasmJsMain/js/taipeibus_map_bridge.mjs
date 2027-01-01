@@ -156,7 +156,17 @@ function getComposeCanvas() {
 
 function isTargetingCompose(e, composeCanvas) {
     if (!composeCanvas) return false;
-    if (e.target === composeCanvas) return true;
+    const target = e.target;
+    if (target === composeCanvas) return true;
+    const root = document.getElementById("compose-root");
+    if (
+        root
+        && target
+        && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")
+        && root.contains(target)
+    ) {
+        return true;
+    }
     if (typeof e.composedPath === "function") {
         const path = e.composedPath();
         return Array.isArray(path) && path.includes(composeCanvas);

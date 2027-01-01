@@ -37,7 +37,7 @@ fun Route.historyRoutes(
         val minAllowedMs = now - retentionDays.toLong() * MS_PER_DAY
         val fromMs = (call.request.queryParameters["fromMs"]?.toLongOrNull() ?: minAllowedMs)
             .coerceAtLeast(minAllowedMs)
-        val toMs = (call.request.queryParameters["toMs"]?.toLongOrNull() ?: now)
+        val toMs = (call.request.queryParameters["toMs"]?.toLongOrNull() ?: (now + 60_000L))
             .coerceAtLeast(fromMs)
         val beforeMs = call.request.queryParameters["beforeMs"]?.toLongOrNull()
         val routeId = call.request.queryParameters["routeId"]?.toIntOrNull()?.takeIf { it > 0 }
@@ -87,7 +87,7 @@ fun Route.historyRoutes(
         val minAllowedMs = now - retentionDays.toLong() * MS_PER_DAY
         val fromMs = (call.request.queryParameters["fromMs"]?.toLongOrNull() ?: minAllowedMs)
             .coerceAtLeast(minAllowedMs)
-        val toMs = (call.request.queryParameters["toMs"]?.toLongOrNull() ?: now)
+        val toMs = (call.request.queryParameters["toMs"]?.toLongOrNull() ?: (now + 60_000L))
             .coerceAtLeast(fromMs)
         val beforeMs = call.request.queryParameters["beforeMs"]?.toLongOrNull()
         val routeId = call.request.queryParameters["routeId"]?.toIntOrNull()?.takeIf { it > 0 }

@@ -3792,6 +3792,7 @@ class BusMapViewModel(
                     hasMore = false,
                     nextBeforeMs = null,
                     errorMessage = null,
+                    suggestErrorMessage = null,
                 ),
             )
         }
@@ -3857,6 +3858,7 @@ class BusMapViewModel(
                     hasMore = false,
                     nextBeforeMs = null,
                     errorMessage = null,
+                    suggestErrorMessage = null,
                 ),
             )
         }
@@ -3865,23 +3867,45 @@ class BusMapViewModel(
         }
     }
 
+    fun retryArrivalHistoryBusSuggestions() {
+        loadArrivalHistoryBusSuggestions(_uiState.value.arrivalHistory.query)
+    }
+
     private fun loadArrivalHistoryBusSuggestions(query: String) {
         arrivalHistorySuggestJob?.cancel()
         arrivalHistorySuggestJob = viewModelScope.launch {
             if (query.isNotBlank()) delay(220L)
             _uiState.update { state ->
-                state.copy(arrivalHistory = state.arrivalHistory.copy(isSuggestLoading = true))
-            }
-            val suggestions = runCatching {
-                repository.suggestHistoryBuses(query = query, limit = 25)
-            }.getOrDefault(emptyList())
-            _uiState.update { state ->
                 state.copy(
                     arrivalHistory = state.arrivalHistory.copy(
-                        busSuggestions = suggestions,
-                        isSuggestLoading = false,
+                        isSuggestLoading = true,
+                        suggestErrorMessage = null,
                     ),
                 )
+            }
+            runCatching {
+                repository.suggestHistoryBuses(query = query, limit = 25)
+            }.onSuccess { suggestions ->
+                _uiState.update { state ->
+                    state.copy(
+                        arrivalHistory = state.arrivalHistory.copy(
+                            busSuggestions = suggestions,
+                            isSuggestLoading = false,
+                            suggestErrorMessage = null,
+                        ),
+                    )
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                _uiState.update { state ->
+                    state.copy(
+                        arrivalHistory = state.arrivalHistory.copy(
+                            busSuggestions = emptyList(),
+                            isSuggestLoading = false,
+                            suggestErrorMessage = err.message ?: AppStrings.ERROR_NETWORK_GENERIC,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -3918,6 +3942,7 @@ class BusMapViewModel(
         val trimmed = stopNameZh.trim()
         if (trimmed.isEmpty()) return
         arrivalHistorySuggestJob?.cancel()
+        arrivalHistoryLoadJob?.cancel()
         _uiState.update { state ->
             state.copy(
                 arrivalHistory = state.arrivalHistory.copy(
@@ -3937,15 +3962,21 @@ class BusMapViewModel(
                 ),
             )
         }
-        viewModelScope.launch {
+        arrivalHistoryLoadJob = viewModelScope.launch {
             val clusters = runCatching { repository.getStopClustersForName(trimmed) }
                 .getOrDefault(emptyList())
             val resolvedClusterCode = preferredClusterCode?.takeIf { code ->
                 clusters.any { it.code == code }
             }
             val routes = buildRouteOptionsForStationClusters(clusters, resolvedClusterCode)
+            var shouldLoad = false
             _uiState.update { state ->
-                if (state.arrivalHistory.selectedStopName != trimmed) return@update state
+                if (state.arrivalHistory.mode != ArrivalHistoryMode.STATION ||
+                    state.arrivalHistory.selectedStopName != trimmed
+                ) {
+                    return@update state
+                }
+                shouldLoad = true
                 state.copy(
                     arrivalHistory = state.arrivalHistory.copy(
                         stationClusters = clusters,
@@ -3954,7 +3985,9 @@ class BusMapViewModel(
                     ),
                 )
             }
-            loadArrivalHistoryPage(append = false)
+            if (shouldLoad) {
+                loadArrivalHistoryPage(append = false)
+            }
         }
     }
 

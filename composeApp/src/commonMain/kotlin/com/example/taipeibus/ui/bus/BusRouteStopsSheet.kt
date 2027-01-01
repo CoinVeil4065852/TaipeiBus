@@ -29,10 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,9 +64,9 @@ import com.example.taipeibus.platform.WebFullscreenOverlayGuard
 import com.example.taipeibus.ui.AppIcons
 import com.example.taipeibus.ui.components.BaseMapBottomDrawer
 import com.example.taipeibus.ui.components.MapBottomDrawerDetent
+import com.example.taipeibus.ui.components.SheetActionChip
 import com.example.taipeibus.ui.theme.BusBadgeOrange
 import com.example.taipeibus.ui.theme.BusFilterOrange
-import com.example.taipeibus.ui.theme.BusSameLineAmberBg
 import com.example.taipeibus.ui.theme.BusSameLineAmberDarkText
 import com.example.taipeibus.ui.theme.DirectionTabInactiveDark
 import com.example.taipeibus.ui.theme.DirectionTabInactiveLight
@@ -107,6 +104,11 @@ import taipeibus.composeapp.generated.resources.route_stops_empty
 import taipeibus.composeapp.generated.resources.route_stops_header_count
 import taipeibus.composeapp.generated.resources.route_stops_loading
 import taipeibus.composeapp.generated.resources.same_line_bus_count
+import taipeibus.composeapp.generated.resources.sheet_action_favorite
+import taipeibus.composeapp.generated.resources.sheet_action_favorited
+import taipeibus.composeapp.generated.resources.sheet_action_fit_route
+import taipeibus.composeapp.generated.resources.sheet_action_pin
+import taipeibus.composeapp.generated.resources.sheet_action_pinned
 
 @Composable
 fun BusLineDrawer(
@@ -188,7 +190,7 @@ fun BusLineDrawer(
         expandable = true,
         initialDetent = MapBottomDrawerDetent.FOUR_STOPS,
         fourStopsSectionHeight = 250.dp,
-        headerFixedReserveHeight = 148.dp,
+        headerFixedReserveHeight = 168.dp,
         autoExpandTriggerKey = selectedStopId,
         elevation = 16.dp,
         modifier = modifier,
@@ -204,102 +206,46 @@ fun BusLineDrawer(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
 
             val endpoints = matchingRouteMeta?.endpointsLabel() ?: effectiveBus.endpointsLabel()
-            if (endpoints.isNotBlank()) {
+            if (endpoints.isNotBlank() || sameLineBusCount > 0) {
                 Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = endpoints,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (sameLineBusCount > 0) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Surface(
-                    color = BusSameLineAmberBg.copy(alpha = 0.20f),
-                    shape = RoundedCornerShape(8.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = stringResource(Res.string.same_line_bus_count, sameLineBusCount),
-                        color = if (isAppInDarkTheme()) BusSameLineAmberDarkText else BusFilterOrange,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
+                    if (endpoints.isNotBlank()) {
+                        Text(
+                            text = endpoints,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                    if (sameLineBusCount > 0) {
+                        if (endpoints.isNotBlank()) {
+                            Text(
+                                text = "·",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            text = stringResource(Res.string.same_line_bus_count, sameLineBusCount),
+                            color = if (isAppInDarkTheme()) BusSameLineAmberDarkText else BusFilterOrange,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
-            }
-        },
-        trailingActions = {
-            FilledIconButton(
-                onClick = onToggleFavoriteLine,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (isLineFavorited) {
-                        PinnedAccentYellow.copy(alpha = 0.25f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    contentColor = if (isLineFavorited) {
-                        PinnedAccentYellow
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                ),
-                modifier = Modifier.size(34.dp),
-            ) {
-                Icon(
-                    imageVector = if (isLineFavorited) AppIcons.Star else AppIcons.StarBorder,
-                    contentDescription = stringResource(
-                        if (isLineFavorited) Res.string.cd_unfavorite_line else Res.string.cd_favorite_line,
-                    ),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-
-            FilledIconButton(
-                onClick = onTogglePinLine,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (isLinePinned) {
-                        PinnedPurple
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    contentColor = if (isLinePinned) {
-                        PinnedAccentYellow
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                ),
-                modifier = Modifier.size(34.dp),
-            ) {
-                Icon(
-                    imageVector = if (isLinePinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
-                    contentDescription = stringResource(
-                        if (isLinePinned) Res.string.cd_unpin_line else Res.string.cd_pin_line,
-                    ),
-                    modifier = Modifier.size(17.dp),
-                )
-            }
-
-            FilledIconButton(
-                onClick = onFitRoute,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                ),
-                modifier = Modifier.size(34.dp),
-            ) {
-                Icon(
-                    imageVector = AppIcons.ZoomOutMap,
-                    contentDescription = stringResource(Res.string.cd_fit_entire_route),
-                    modifier = Modifier.size(17.dp),
-                )
             }
         },
         expandableSection = { sectionModifier, _ ->
@@ -321,6 +267,67 @@ fun BusLineDrawer(
             )
         },
     ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
+        ) {
+            SheetActionChip(
+                label = stringResource(
+                    if (isLineFavorited) Res.string.sheet_action_favorited else Res.string.sheet_action_favorite,
+                ),
+                icon = if (isLineFavorited) AppIcons.Star else AppIcons.StarBorder,
+                contentDescription = stringResource(
+                    if (isLineFavorited) Res.string.cd_unfavorite_line else Res.string.cd_favorite_line,
+                ),
+                isActive = isLineFavorited,
+                containerColor = if (isLineFavorited) {
+                    PinnedAccentYellow.copy(alpha = 0.20f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                contentColor = if (isLineFavorited) {
+                    PinnedAccentYellow
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                onClick = onToggleFavoriteLine,
+                modifier = Modifier.weight(1f),
+            )
+            SheetActionChip(
+                label = stringResource(
+                    if (isLinePinned) Res.string.sheet_action_pinned else Res.string.sheet_action_pin,
+                ),
+                icon = if (isLinePinned) AppIcons.PushPin else AppIcons.PushPinOutlined,
+                contentDescription = stringResource(
+                    if (isLinePinned) Res.string.cd_unpin_line else Res.string.cd_pin_line,
+                ),
+                isActive = isLinePinned,
+                containerColor = if (isLinePinned) {
+                    PinnedPurple
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                contentColor = if (isLinePinned) {
+                    PinnedAccentYellow
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                onClick = onTogglePinLine,
+                modifier = Modifier.weight(1f),
+            )
+            SheetActionChip(
+                label = stringResource(Res.string.sheet_action_fit_route),
+                icon = AppIcons.ZoomOutMap,
+                contentDescription = stringResource(Res.string.cd_fit_entire_route),
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = onFitRoute,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
         RouteDirectionTabs(
             goTabName = goTabName,
             backTabName = backTabName,
@@ -336,7 +343,7 @@ fun BusLineDrawer(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
         )
     }
 }

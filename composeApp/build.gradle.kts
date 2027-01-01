@@ -1,4 +1,46 @@
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import java.security.MessageDigest
+
+abstract class GenerateWebResourcesHashTask : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val resourcesDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val rootDir = resourcesDir.get().asFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        if (rootDir.exists()) {
+            rootDir.walkTopDown()
+                .filter { it.isFile }
+                .sortedBy { it.relativeTo(rootDir).invariantSeparatorsPath }
+                .forEach { file ->
+                    val relPath = file.relativeTo(rootDir).invariantSeparatorsPath
+                    digest.update(relPath.toByteArray(Charsets.UTF_8))
+                    digest.update(0.toByte())
+                    digest.update(file.readBytes())
+                    digest.update(0.toByte())
+                }
+        }
+        val hash = digest.digest().joinToString("") { b ->
+            val v = b.toInt() and 0xFF
+            v.toString(16).padStart(2, '0')
+        }.take(12)
+
+        val outFile = outputDir.get().asFile.resolve("com/example/taipeibus/WebBuildConfig.kt")
+        outFile.parentFile.mkdirs()
+        outFile.writeText(
+            """
+            package com.example.taipeibus
+
+            internal const val WEB_RESOURCES_HASH: String = "$hash"
+            """.trimIndent() + "\n",
+        )
+    }
+}
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -12,6 +54,11 @@ val skipWasm = providers.gradleProperty("skipWasm")
     .getOrElse(false)
 
 val webMapAssetsDir = layout.buildDirectory.dir("generated/webMapAssets")
+
+val generateWebResourcesHash by tasks.registering(GenerateWebResourcesHashTask::class) {
+    resourcesDir.set(layout.projectDirectory.dir("src/commonMain/composeResources"))
+    outputDir.set(layout.buildDirectory.dir("generated/webResourcesHash/kotlin"))
+}
 
 val syncWebMapAssets by tasks.registering(Sync::class) {
     from(rootProject.layout.projectDirectory.dir("app/src/main/assets")) {
@@ -88,6 +135,7 @@ kotlin {
         if (!skipWasm) {
             wasmJsMain {
                 languageSettings.optIn("kotlin.js.ExperimentalWasmJsInterop")
+                kotlin.srcDir(generateWebResourcesHash.map { it.outputDir })
                 resources.srcDir(webMapAssetsDir)
                 dependencies {
                     implementation(libs.kotlinx.browser)

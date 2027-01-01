@@ -491,6 +491,7 @@ fun BusMapScreen(
             ArrivalHistoryScreen(
                 state = uiState.arrivalHistory,
                 allStops = uiState.allStops,
+                liveBuses = uiState.buses,
                 pinnedBusIds = uiState.pinnedBusIds,
                 favoriteGroups = uiState.favoriteGroups,
                 onSelectMode = viewModel::selectArrivalHistoryMode,
@@ -503,6 +504,7 @@ fun BusMapScreen(
                 onSelectRouteFilter = viewModel::selectArrivalHistoryRouteFilter,
                 onLoadMore = viewModel::loadMoreArrivalHistory,
                 onRefresh = viewModel::refreshArrivalHistory,
+                onRetryBusSuggestions = viewModel::retryArrivalHistoryBusSuggestions,
                 onNavigateBack = viewModel::closeArrivalHistory,
             )
         }

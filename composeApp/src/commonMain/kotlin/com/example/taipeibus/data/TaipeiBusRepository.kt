@@ -714,7 +714,9 @@ class TaipeiBusRepository(
             "limit" to limit.toString(),
         )
         val resp = httpClient.getBytes(path = "/v1/history/buses/suggest", queryParams = params)
-        if (!resp.isSuccessful || resp.body == null) return@withContext emptyList()
+        if (!resp.isSuccessful || resp.body == null) {
+            throw IllegalStateException("HTTP ${resp.code}")
+        }
         val decoded = ArrivalBusSuggestionsResponse.ADAPTER.decode(resp.body)
         decoded.buses.map {
             ArrivalBusSuggestionItem(

@@ -66,6 +66,7 @@ data class ArrivalHistoryUiState(
     val nextBeforeMs: Long? = null,
     val retentionDays: Int = 7,
     val errorMessage: String? = null,
+    val suggestErrorMessage: String? = null,
 )
 
 private const val MS_PER_DAY = 86_400_000L
@@ -82,7 +83,7 @@ fun buildLast7DaysOptions(
         ArrivalHistoryDayOption(
             label = all7DaysLabel,
             fromMs = todayStartMs - 6L * MS_PER_DAY,
-            toMs = nowEpochMs,
+            toMs = null,
         ),
     )
     for (daysAgo in 0 until 7) {
@@ -98,7 +99,7 @@ fun buildLast7DaysOptions(
             ArrivalHistoryDayOption(
                 label = label,
                 fromMs = dayStart,
-                toMs = minOf(dayEnd, nowEpochMs),
+                toMs = if (daysAgo == 0) null else dayEnd,
             ),
         )
     }

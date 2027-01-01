@@ -57,42 +57,54 @@ class BusArrivalTracker(
             var arrivedStop: RawBusStop? = null
             var detectedDeparted = false
 
+            fun findNearestStopByGps(): Pair<RawBusStop?, Double> {
+                val lat = CoordPacker.fromE6(bus.lat_e6)
+                val lon = CoordPacker.fromE6(bus.lon_e6)
+                val routeStops = stopsByRouteDir[bus.main_route_id to bus.go_back]
+                if (routeStops.isNullOrEmpty()) return null to Double.MAX_VALUE
+                var nearest: RawBusStop? = null
+                var nearestDistM = Double.MAX_VALUE
+                for (st in routeStops) {
+                    val d = haversineMeters(lat, lon, st.latitude, st.longitude)
+                    if (d < nearestDistM) {
+                        nearestDistM = d
+                        nearest = st
+                    }
+                }
+                return nearest to nearestDistM
+            }
+
             when {
                 bus.stop_id > 0 && bus.car_on_stop == CAR_ON_STOP_AT_STOP -> {
                     arrivedStop = stopsById[bus.stop_id]
+                    if (arrivedStop == null) {
+                        val (nearest, distM) = findNearestStopByGps()
+                        if (nearest != null && distM <= GPS_ARRIVAL_RADIUS_M) {
+                            arrivedStop = nearest
+                        }
+                    }
                 }
 
                 bus.stop_id > 0 && bus.car_on_stop == CAR_ON_STOP_DEPARTED -> {
                     detectedDeparted = true
                 }
 
-                bus.stop_id == 0 -> {
-                    val lat = CoordPacker.fromE6(bus.lat_e6)
-                    val lon = CoordPacker.fromE6(bus.lon_e6)
-                    val routeStops = stopsByRouteDir[bus.main_route_id to bus.go_back]
-                    if (!routeStops.isNullOrEmpty()) {
-                        var nearest: RawBusStop? = null
-                        var nearestDistM = Double.MAX_VALUE
-                        for (st in routeStops) {
-                            val d = haversineMeters(lat, lon, st.latitude, st.longitude)
-                            if (d < nearestDistM) {
-                                nearestDistM = d
-                                nearest = st
-                            }
-                        }
-                        if (nearest != null && nearestDistM <= GPS_ARRIVAL_RADIUS_M) {
-                            arrivedStop = nearest
-                        } else if (prev != null && prev.wasAtStop) {
-                            val prevStop = stopsById[prev.lastArrivedStopId]
-                            if (prevStop == null || haversineMeters(
-                                    lat,
-                                    lon,
-                                    prevStop.latitude,
-                                    prevStop.longitude
-                                ) > GPS_DEPART_RADIUS_M
-                            ) {
-                                detectedDeparted = true
-                            }
+                else -> {
+                    val (nearest, nearestDistM) = findNearestStopByGps()
+                    if (nearest != null && nearestDistM <= GPS_ARRIVAL_RADIUS_M) {
+                        arrivedStop = nearest
+                    } else if (prev != null && prev.wasAtStop) {
+                        val lat = CoordPacker.fromE6(bus.lat_e6)
+                        val lon = CoordPacker.fromE6(bus.lon_e6)
+                        val prevStop = stopsById[prev.lastArrivedStopId]
+                        if (prevStop == null || haversineMeters(
+                                lat,
+                                lon,
+                                prevStop.latitude,
+                                prevStop.longitude
+                            ) > GPS_DEPART_RADIUS_M
+                        ) {
+                            detectedDeparted = true
                         }
                     }
                 }

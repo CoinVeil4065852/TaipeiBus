@@ -110,19 +110,23 @@ fun main() {
         ),
     )
 
-    val sqliteStore = config.dataDir?.let { dir ->
-        val dbFile = File(dir, BackendSqliteStore.DEFAULT_DB_FILE_NAME)
-        runCatching { BackendSqliteStore(dbFile.absolutePath) }
-            .onFailure { err ->
-                appLogger.error(
-                    "Failed to open SQLite store at {}: {}",
-                    dbFile.absolutePath,
-                    err.message,
-                    err
-                )
-            }
-            .getOrNull()
-    }
+    val effectiveDataDir = config.dataDir ?: "./data"
+    val dataDirFile = File(effectiveDataDir)
+    val dbFile = File(dataDirFile, BackendSqliteStore.DEFAULT_DB_FILE_NAME)
+    var sqliteInitError: String? = null
+    val sqliteStore = runCatching { BackendSqliteStore(dbFile.absolutePath) }
+        .onFailure { err ->
+            sqliteInitError = err.message ?: err::class.simpleName ?: "Unknown SQLite error"
+            appLogger.error(
+                "Failed to open SQLite store at {} (dirExists={}, dirCanWrite={}): {}",
+                dbFile.absolutePath,
+                dataDirFile.exists(),
+                dataDirFile.canWrite(),
+                sqliteInitError,
+                err,
+            )
+        }
+        .getOrNull()
     val routePathGenerator = OsmRoadRouteGenerator(
         httpClient = httpClient,
         sqliteStore = sqliteStore,
@@ -140,6 +144,7 @@ fun main() {
             youBikeUpstream = YouBikeUpstreamClient(httpClient),
             config = config,
             sqliteStore = sqliteStore,
+            sqliteInitError = sqliteInitError,
             routePathGenerator = routePathGenerator,
             closeSqliteOnStop = true,
         )
@@ -163,6 +168,7 @@ fun Application.taipeiBusBackendModule(
     config: BackendConfig = BackendConfig(),
     clock: () -> Long = System::currentTimeMillis,
     sqliteStore: BackendSqliteStore? = null,
+    sqliteInitError: String? = null,
     routePathGenerator: RoutePathGenerator? = null,
     closeSqliteOnStop: Boolean = false,
 ) {
@@ -201,6 +207,8 @@ fun Application.taipeiBusBackendModule(
         arrivalHistoryCountProvider = {
             sqliteStore?.let { runCatching { it.totalArrivalRowCount() }.getOrDefault(0L) } ?: 0L
         },
+        sqliteReady = sqliteStore != null,
+        sqliteError = sqliteInitError,
     )
 
     poller.startContinuousBusPollingIfEnabled()

@@ -9,6 +9,7 @@ import io.ktor.server.routing.get
 fun Route.healthRoute(poller: DemandDrivenPoller) {
     get("/healthz") {
         val stats = poller.healthStats()
+        val sqliteErrorJson = stats.sqliteError?.let { "\"${escapeJson(it)}\"" } ?: "null"
         val json = """
             {
               "status": "ok",
@@ -19,6 +20,10 @@ fun Route.healthRoute(poller: DemandDrivenPoller) {
                 "buses": ${stats.isBusPolling},
                 "etas": ${stats.isEtaPolling},
                 "youbike": ${stats.isYouBikePolling}
+              },
+              "storage": {
+                "sqliteReady": ${stats.sqliteReady},
+                "error": $sqliteErrorJson
               },
               "revision": ${stats.revision},
               "counts": {
@@ -35,5 +40,18 @@ fun Route.healthRoute(poller: DemandDrivenPoller) {
             }
         """.trimIndent()
         call.respondText(json, ContentType.Application.Json)
+    }
+}
+
+private fun escapeJson(value: String): String = buildString(value.length + 8) {
+    for (ch in value) {
+        when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (ch.code < 0x20) append(' ') else append(ch)
+        }
     }
 }

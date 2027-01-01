@@ -23,6 +23,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,8 +49,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,6 +60,7 @@ import com.example.taipeibus.data.ArrivalBusSuggestionItem
 import com.example.taipeibus.data.ArrivalHistoryMode
 import com.example.taipeibus.data.ArrivalHistoryUiState
 import com.example.taipeibus.data.BusArrivalHistoryItem
+import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusOccupancyLevel
 import com.example.taipeibus.data.BusStopSearchResult
 import com.example.taipeibus.data.FavoriteGroup
@@ -88,6 +94,8 @@ import taipeibus.composeapp.generated.resources.cd_clear_search_query
 import taipeibus.composeapp.generated.resources.cd_refresh_history
 import taipeibus.composeapp.generated.resources.history_bus_search_placeholder
 import taipeibus.composeapp.generated.resources.history_bus_summary_format
+import taipeibus.composeapp.generated.resources.history_bus_summary_more_format
+import taipeibus.composeapp.generated.resources.history_bus_summary_no_count
 import taipeibus.composeapp.generated.resources.history_change_target
 import taipeibus.composeapp.generated.resources.history_day_all_7
 import taipeibus.composeapp.generated.resources.history_day_today
@@ -104,9 +112,14 @@ import taipeibus.composeapp.generated.resources.history_filter_all_routes
 import taipeibus.composeapp.generated.resources.history_filter_platform_format
 import taipeibus.composeapp.generated.resources.history_load_more
 import taipeibus.composeapp.generated.resources.history_loading_more
+import taipeibus.composeapp.generated.resources.history_online_buses_section
 import taipeibus.composeapp.generated.resources.history_quick_section_pinned
+import taipeibus.composeapp.generated.resources.history_retry
+import taipeibus.composeapp.generated.resources.history_search_plate_direct_format
 import taipeibus.composeapp.generated.resources.history_station_search_placeholder
 import taipeibus.composeapp.generated.resources.history_station_summary_format
+import taipeibus.composeapp.generated.resources.history_station_summary_more_format
+import taipeibus.composeapp.generated.resources.history_station_summary_no_count
 import taipeibus.composeapp.generated.resources.history_suggestion_count_format
 import taipeibus.composeapp.generated.resources.history_suggestions_bus_section
 import taipeibus.composeapp.generated.resources.history_suggestions_station_section
@@ -119,6 +132,7 @@ import taipeibus.composeapp.generated.resources.history_title
 fun ArrivalHistoryScreen(
     state: ArrivalHistoryUiState,
     allStops: List<BusStopSearchResult>,
+    liveBuses: List<BusInfo> = emptyList(),
     pinnedBusIds: Set<String>,
     favoriteGroups: List<FavoriteGroup>,
     onSelectMode: (ArrivalHistoryMode) -> Unit,
@@ -131,6 +145,7 @@ fun ArrivalHistoryScreen(
     onSelectRouteFilter: (Int?) -> Unit,
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
+    onRetryBusSuggestions: () -> Unit = {},
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -138,6 +153,7 @@ fun ArrivalHistoryScreen(
     WebFullscreenOverlayGuard(active = true)
 
     val isDesktop = LocalIsDesktopLayout.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val all7Label = stringResource(Res.string.history_day_all_7)
     val todayLabel = stringResource(Res.string.history_day_today)
     val yesterdayLabel = stringResource(Res.string.history_day_yesterday)
@@ -183,6 +199,33 @@ fun ArrivalHistoryScreen(
                     it.stopNameZh.replace('臺', '台').contains(q, ignoreCase = true) ||
                             it.stopNameEn.contains(q, ignoreCase = true)
                 }.take(30)
+            }
+        }
+    }
+
+    val matchedLiveBuses = remember(liveBuses, state.query, state.mode, state.busSuggestions) {
+        if (state.mode != ArrivalHistoryMode.BUS) {
+            emptyList()
+        } else {
+            val qRaw = state.query.trim()
+            val qNorm = TaipeiTimeUtils.normalizePlate(qRaw)
+            val suggestedIds = state.busSuggestions.mapTo(HashSet()) {
+                TaipeiTimeUtils.normalizePlate(it.busId)
+            }
+            val limit = if (qRaw.isNotEmpty()) 12 else if (state.busSuggestions.isEmpty()) 8 else 0
+            if (limit <= 0) {
+                emptyList()
+            } else {
+                liveBuses.asSequence()
+                    .filter { !it.isInactiveRoutePlaceholder }
+                    .filter { !suggestedIds.contains(TaipeiTimeUtils.normalizePlate(it.busId)) }
+                    .filter { bus ->
+                        qRaw.isEmpty() || (qNorm.isNotEmpty() && TaipeiTimeUtils.normalizePlate(bus.busId)
+                            .contains(qNorm)) ||
+                                bus.routeName.contains(qRaw, ignoreCase = true)
+                    }
+                    .take(limit)
+                    .toList()
             }
         }
     }
@@ -296,6 +339,21 @@ fun ArrivalHistoryScreen(
                         } else {
                             null
                         },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                if (state.mode == ArrivalHistoryMode.BUS) {
+                                    val trimmed = state.query.trim()
+                                    if (trimmed.isNotEmpty()) {
+                                        keyboardController?.hide()
+                                        onSelectBus(trimmed)
+                                    }
+                                } else if (matchedStops.isNotEmpty()) {
+                                    keyboardController?.hide()
+                                    onSelectStation(matchedStops.first().stopNameZh, null)
+                                }
+                            },
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -307,6 +365,50 @@ fun ArrivalHistoryScreen(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         if (state.mode == ArrivalHistoryMode.BUS) {
+                            val trimmedQuery = state.query.trim()
+                            if (trimmedQuery.length >= 2) {
+                                item(key = "direct_plate_query") {
+                                    Card(
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                keyboardController?.hide()
+                                                onSelectBus(trimmedQuery)
+                                            },
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = AppIcons.Search,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = stringResource(
+                                                    Res.string.history_search_plate_direct_format,
+                                                    trimmedQuery.uppercase(),
+                                                ),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             if (quickBusIds.isNotEmpty()) {
                                 item(key = "quick_bus_header") {
                                     Text(
@@ -351,13 +453,44 @@ fun ArrivalHistoryScreen(
                                         )
                                     }
                                 }
+                            } else if (state.suggestErrorMessage != null && state.busSuggestions.isEmpty()) {
+                                item(key = "suggest_error") {
+                                    Card(
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                        ),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        ) {
+                                            Text(
+                                                text = stringResource(
+                                                    Res.string.history_error_format,
+                                                    state.suggestErrorMessage,
+                                                ),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            OutlinedButton(onClick = onRetryBusSuggestions) {
+                                                Text(stringResource(Res.string.history_retry))
+                                            }
+                                        }
+                                    }
+                                }
                             } else if (state.busSuggestions.isEmpty()) {
                                 item(key = "bus_prompt_empty") {
                                     Text(
                                         text = stringResource(Res.string.history_empty_prompt_bus),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(vertical = 20.dp),
+                                        modifier = Modifier.padding(vertical = 12.dp),
                                     )
                                 }
                             } else {
@@ -366,6 +499,51 @@ fun ArrivalHistoryScreen(
                                         item = item,
                                         onClick = { onSelectBus(item.busId) },
                                     )
+                                }
+                            }
+
+                            if (matchedLiveBuses.isNotEmpty()) {
+                                item(key = "live_bus_header") {
+                                    Text(
+                                        text = stringResource(Res.string.history_online_buses_section),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(top = 6.dp),
+                                    )
+                                }
+                                items(
+                                    items = matchedLiveBuses,
+                                    key = { "live_${it.busId}" },
+                                ) { bus ->
+                                    Card(
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = CardDefaults.cardColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { onSelectBus(bus.busId) },
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        ) {
+                                            TaiwanBusLicensePlateBadge(plateNumber = bus.busId)
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = bus.routeName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         } else {
@@ -478,14 +656,39 @@ fun ArrivalHistoryScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
-                                    text = if (state.mode == ArrivalHistoryMode.BUS) {
-                                        stringResource(
+                                    text = when {
+                                        state.mode == ArrivalHistoryMode.BUS &&
+                                                (state.isLoading || state.errorMessage != null) &&
+                                                state.events.isEmpty() -> stringResource(
+                                            Res.string.history_bus_summary_no_count,
+                                            state.selectedBusId.orEmpty(),
+                                        )
+
+                                        state.mode == ArrivalHistoryMode.BUS && state.hasMore -> stringResource(
+                                            Res.string.history_bus_summary_more_format,
+                                            state.selectedBusId.orEmpty(),
+                                            state.events.size,
+                                        )
+
+                                        state.mode == ArrivalHistoryMode.BUS -> stringResource(
                                             Res.string.history_bus_summary_format,
                                             state.selectedBusId.orEmpty(),
                                             state.events.size,
                                         )
-                                    } else {
-                                        stringResource(
+
+                                        (state.isLoading || state.errorMessage != null) &&
+                                                state.events.isEmpty() -> stringResource(
+                                            Res.string.history_station_summary_no_count,
+                                            state.selectedStopName.orEmpty(),
+                                        )
+
+                                        state.hasMore -> stringResource(
+                                            Res.string.history_station_summary_more_format,
+                                            state.selectedStopName.orEmpty(),
+                                            state.events.size,
+                                        )
+
+                                        else -> stringResource(
                                             Res.string.history_station_summary_format,
                                             state.selectedStopName.orEmpty(),
                                             state.events.size,
@@ -574,17 +777,25 @@ fun ArrivalHistoryScreen(
                             }
 
                             state.errorMessage != null && state.events.isEmpty() -> {
-                                Text(
-                                    text = stringResource(
-                                        Res.string.history_error_format,
-                                        state.errorMessage,
-                                    ),
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier
                                         .align(Alignment.Center)
                                         .padding(24.dp),
-                                )
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            Res.string.history_error_format,
+                                            state.errorMessage,
+                                        ),
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Button(onClick = onRefresh) {
+                                        Text(stringResource(Res.string.history_retry))
+                                    }
+                                }
                             }
 
                             state.events.isEmpty() -> {

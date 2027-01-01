@@ -1916,6 +1916,27 @@ class BackendTest {
                 tracker.onBusBatch(mapOf("EAA-105" to gpsAtB), catalog, stopsById, stopsByRouteDir)
             )
 
+            // 3. GPS fallback when stop_id > 0 but car_on_stop == 0 (unspecified)
+            val unspecifiedAtA = BusRecord(
+                bus_id = "EAA-106",
+                main_route_id = 101,
+                go_back = 0,
+                lat_e6 = CoordPacker.toE6(25.04625),
+                lon_e6 = CoordPacker.toE6(121.51753),
+                stop_id = 5001,
+                car_on_stop = 0,
+                data_time_epoch_ms = nowMs + 360_000L,
+            )
+            assertEquals(
+                1,
+                tracker.onBusBatch(
+                    mapOf("EAA-106" to unspecifiedAtA),
+                    catalog,
+                    stopsById,
+                    stopsByRouteDir,
+                ),
+            )
+
             // Query by normalized plate + pagination
             val (busEvents, hasMoreBus) = db.queryBusArrivals(
                 "eaa105",
@@ -1952,13 +1973,27 @@ class BackendTest {
                 null,
                 10
             )
-            assertEquals(1, stEvents.size)
-            assertEquals("EAA-105", stEvents[0].bus_id)
+            assertEquals(2, stEvents.size)
+            assertTrue(stEvents.any { it.bus_id == "EAA-105" })
+            assertTrue(stEvents.any { it.bus_id == "EAA-106" })
+
+            // Query by stopName with 台/臺 variant matching
+            val (variantEvents, _) = db.queryStationArrivals(
+                "台北車站",
+                emptyList(),
+                null,
+                null,
+                nowMs - 1000,
+                nowMs + 600_000L,
+                null,
+                10
+            )
+            assertEquals(2, variantEvents.size)
 
             // Suggestions
             val suggestions = db.suggestBuses("EAA", nowMs - 1000, 10)
-            assertEquals(1, suggestions.size)
-            assertEquals(2, suggestions[0].arrival_count)
+            assertEquals(2, suggestions.size)
+            assertEquals(2, suggestions.first { it.bus_id == "EAA-105" }.arrival_count)
 
             // Generated shape cache round-trip
             db.putGeneratedRouteShape(19178, "hash-a", byteArrayOf(1, 2, 3), nowMs)
@@ -1983,7 +2018,7 @@ class BackendTest {
             )
             val deleted = db.pruneArrivalsBefore(nowMs - 7L * 86_400_000L)
             assertEquals(1, deleted)
-            assertEquals(2L, db.totalArrivalRowCount())
+            assertEquals(3L, db.totalArrivalRowCount())
         }
     }
 
@@ -2075,6 +2110,10 @@ class BackendTest {
         val stHist = ArrivalHistoryResponse.ADAPTER.decode(stHistResp.bodyAsBytes())
         assertEquals(1, stHist.events.size)
         assertEquals("EAA-200", stHist.events[0].bus_id)
+
+        val healthResp = client.get("/healthz")
+        assertEquals(HttpStatusCode.OK, healthResp.status)
+        assertTrue(healthResp.bodyAsText().contains("\"sqliteReady\": true"))
 
         val suggestResp = client.get("/v1/history/buses/suggest?q=200")
         assertEquals(HttpStatusCode.OK, suggestResp.status)

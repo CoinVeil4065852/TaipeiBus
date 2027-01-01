@@ -238,6 +238,9 @@ class BackendSqliteStore(
 
         val clampedLimit = limit.coerceIn(1, 300)
         val upperBound = if (beforeMs != null && beforeMs > 0L) minOf(toMs, beforeMs - 1L) else toMs
+        val altTai = cleanName.replace('臺', '台')
+        val altTraditional = cleanName.replace('台', '臺')
+        val matchBothTaiVariants = cleanIds.isEmpty() && altTai != altTraditional
         val sql = buildString {
             append(
                 """
@@ -252,6 +255,8 @@ class BackendSqliteStore(
                 append(" AND stop_id IN (")
                 append(cleanIds.joinToString(",") { "?" })
                 append(')')
+            } else if (matchBothTaiVariants) {
+                append(" AND stop_name IN (?, ?)")
             } else {
                 append(" AND stop_name = ?")
             }
@@ -270,6 +275,9 @@ class BackendSqliteStore(
             ps.setLong(idx++, upperBound)
             if (cleanIds.isNotEmpty()) {
                 for (id in cleanIds) ps.setInt(idx++, id)
+            } else if (matchBothTaiVariants) {
+                ps.setString(idx++, altTai)
+                ps.setString(idx++, altTraditional)
             } else {
                 ps.setString(idx++, cleanName)
             }

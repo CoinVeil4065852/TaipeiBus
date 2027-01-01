@@ -23,10 +23,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,9 +51,9 @@ import com.example.taipeibus.data.etaSortRankSeconds
 import com.example.taipeibus.ui.AppIcons
 import com.example.taipeibus.ui.components.BaseMapBottomDrawer
 import com.example.taipeibus.ui.components.MapBottomDrawerDetent
+import com.example.taipeibus.ui.components.SheetActionChip
 import com.example.taipeibus.ui.theme.BusBadgeOrange
 import com.example.taipeibus.ui.theme.BusFilterOrange
-import com.example.taipeibus.ui.theme.BusSameLineAmberBg
 import com.example.taipeibus.ui.theme.BusSameLineAmberDarkText
 import com.example.taipeibus.ui.theme.DirectionTabInactiveDark
 import com.example.taipeibus.ui.theme.DirectionTabInactiveLight
@@ -75,20 +73,22 @@ import taipeibus.composeapp.generated.resources.cd_stop_arrival_history
 import taipeibus.composeapp.generated.resources.cd_unfavorite_stop
 import taipeibus.composeapp.generated.resources.route_stops_loading
 import taipeibus.composeapp.generated.resources.search_line_active_count
+import taipeibus.composeapp.generated.resources.sheet_action_favorite
+import taipeibus.composeapp.generated.resources.sheet_action_favorited
+import taipeibus.composeapp.generated.resources.sheet_action_history
 import taipeibus.composeapp.generated.resources.stop_filter_passing_active_label
 import taipeibus.composeapp.generated.resources.stop_filter_passing_button
 import taipeibus.composeapp.generated.resources.stop_filter_passing_empty
+import taipeibus.composeapp.generated.resources.stop_filter_passing_short
 import taipeibus.composeapp.generated.resources.stop_filter_passing_stops_away
 import taipeibus.composeapp.generated.resources.stop_filter_passing_via_stop
 import taipeibus.composeapp.generated.resources.stop_info_cluster_tab_format
 import taipeibus.composeapp.generated.resources.stop_info_cluster_tab_with_hint
 import taipeibus.composeapp.generated.resources.stop_info_empty_routes
-import taipeibus.composeapp.generated.resources.stop_info_routes_header
-import taipeibus.composeapp.generated.resources.stop_info_routes_header_filtered
 import taipeibus.composeapp.generated.resources.stop_info_subtitle_active_buses
 import taipeibus.composeapp.generated.resources.stop_info_subtitle_routes_count
 import taipeibus.composeapp.generated.resources.stop_info_subtitle_routes_filtered_count
-import taipeibus.composeapp.generated.resources.stop_sort_by_eta_button
+import taipeibus.composeapp.generated.resources.stop_sort_by_eta_short
 
 @Composable
 fun BusStopInfoSheet(
@@ -158,7 +158,7 @@ fun BusStopInfoSheet(
         expandable = true,
         initialDetent = MapBottomDrawerDetent.FOUR_STOPS,
         fourStopsSectionHeight = 250.dp,
-        headerFixedReserveHeight = if (hasMultipleClusters) 152.dp else 110.dp,
+        headerFixedReserveHeight = if (hasMultipleClusters) 152.dp else 114.dp,
         elevation = 16.dp,
         modifier = modifier,
         leadingBadge = {
@@ -173,13 +173,13 @@ fun BusStopInfoSheet(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
 
             val directionHint = activeCluster?.directionHint.orEmpty()
             if (directionHint.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = directionHint,
                     style = MaterialTheme.typography.bodySmall,
@@ -189,280 +189,63 @@ fun BusStopInfoSheet(
                 )
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-            @OptIn(ExperimentalLayoutApi::class)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Surface(
-                    color = if (hasActivePassingFilter) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                ) {
-                    Text(
-                        text = if (hasActivePassingFilter) {
-                            stringResource(
-                                Res.string.stop_info_subtitle_routes_filtered_count,
-                                filteredRoutes.size,
-                                allClusterRoutes.size,
-                            )
-                        } else {
-                            stringResource(
-                                Res.string.stop_info_subtitle_routes_count,
-                                allClusterRoutes.size,
-                            )
-                        },
-                        color = if (hasActivePassingFilter) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                val routesSummary = if (hasActivePassingFilter) {
+                    stringResource(
+                        Res.string.stop_info_subtitle_routes_filtered_count,
+                        filteredRoutes.size,
+                        allClusterRoutes.size,
+                    )
+                } else {
+                    stringResource(
+                        Res.string.stop_info_subtitle_routes_count,
+                        allClusterRoutes.size,
                     )
                 }
-
-                if (totalServingActiveBusCount > 0) {
-                    Surface(
-                        color = BusSameLineAmberBg.copy(alpha = 0.20f),
-                        shape = RoundedCornerShape(8.dp),
-                    ) {
-                        Text(
-                            text = stringResource(
-                                Res.string.stop_info_subtitle_active_buses,
-                                totalServingActiveBusCount,
-                            ),
-                            color = if (isAppInDarkTheme()) BusSameLineAmberDarkText else BusFilterOrange,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
-        },
-        trailingActions = {
-            FilledIconButton(
-                onClick = onToggleFavoriteStop,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = if (isStopFavorited) {
-                        PinnedAccentYellow.copy(alpha = 0.25f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    contentColor = if (isStopFavorited) {
-                        PinnedAccentYellow
+                Text(
+                    text = routesSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (hasActivePassingFilter) {
+                        MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                ),
-                modifier = Modifier.size(34.dp),
-            ) {
-                Icon(
-                    imageVector = if (isStopFavorited) AppIcons.Star else AppIcons.StarBorder,
-                    contentDescription = stringResource(
-                        if (isStopFavorited) Res.string.cd_unfavorite_stop else Res.string.cd_favorite_stop,
-                    ),
-                    modifier = Modifier.size(18.dp),
+                    fontWeight = if (hasActivePassingFilter) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            }
-
-            FilledIconButton(
-                onClick = onOpenHistory,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                modifier = Modifier.size(34.dp),
-            ) {
-                Icon(
-                    imageVector = AppIcons.History,
-                    contentDescription = stringResource(Res.string.cd_stop_arrival_history),
-                    modifier = Modifier.size(18.dp),
-                )
+                if (totalServingActiveBusCount > 0) {
+                    Text(
+                        text = "·",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = stringResource(
+                            Res.string.stop_info_subtitle_active_buses,
+                            totalServingActiveBusCount,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isAppInDarkTheme()) BusSameLineAmberDarkText else BusFilterOrange,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(11.dp),
+                        strokeWidth = 1.5.dp,
+                    )
+                }
             }
         },
         expandableSection = { sectionModifier, _ ->
-            Column(
-                modifier = sectionModifier,
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            text = if (hasActivePassingFilter) {
-                                stringResource(
-                                    Res.string.stop_info_routes_header_filtered,
-                                    passingStopFilter.trim(),
-                                    filteredRoutes.size,
-                                    allClusterRoutes.size,
-                                )
-                            } else {
-                                stringResource(
-                                    Res.string.stop_info_routes_header,
-                                    allClusterRoutes.size,
-                                )
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (hasActivePassingFilter) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(12.dp),
-                                strokeWidth = 1.5.dp,
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(6.dp))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (hasActivePassingFilter) {
-                            Surface(
-                                onClick = onClearPassingStopFilter,
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(
-                                        horizontal = 6.dp,
-                                        vertical = 4.dp,
-                                    ),
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.Close,
-                                        contentDescription = stringResource(Res.string.cd_clear_passing_stop_filter),
-                                        modifier = Modifier.size(12.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        Surface(
-                            onClick = onOpenPassingStopFilterSearch,
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (hasActivePassingFilter) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
-                            contentColor = if (hasActivePassingFilter) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.widthIn(max = 124.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Search,
-                                    contentDescription = stringResource(Res.string.stop_filter_passing_button),
-                                    modifier = Modifier.size(12.dp),
-                                )
-                                Text(
-                                    text = if (hasActivePassingFilter) {
-                                        stringResource(
-                                            Res.string.stop_filter_passing_active_label,
-                                            passingStopFilter.trim(),
-                                        )
-                                    } else {
-                                        stringResource(Res.string.stop_filter_passing_button)
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (hasActivePassingFilter) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = { isSortingByEta = !isSortingByEta },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isSortingByEta) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
-                            contentColor = if (isSortingByEta) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Schedule,
-                                    contentDescription = stringResource(
-                                        if (isSortingByEta) {
-                                            Res.string.cd_disable_sort_by_eta
-                                        } else {
-                                            Res.string.cd_enable_sort_by_eta
-                                        },
-                                    ),
-                                    modifier = Modifier.size(12.dp),
-                                )
-                                Text(
-                                    text = stringResource(Res.string.stop_sort_by_eta_button),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (isSortingByEta) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                    thickness = 0.5.dp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-                )
-
+            Column(modifier = sectionModifier) {
                 if (displayedRoutes.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -527,11 +310,109 @@ fun BusStopInfoSheet(
                 onSelectCluster = onSelectCluster,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(top = 4.dp, bottom = 4.dp),
             )
-        } else {
-            Spacer(modifier = Modifier.height(4.dp))
         }
+
+        // Single compact unified action & filter bar
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            SheetActionChip(
+                label = stringResource(
+                    if (isStopFavorited) Res.string.sheet_action_favorited else Res.string.sheet_action_favorite,
+                ),
+                icon = if (isStopFavorited) AppIcons.Star else AppIcons.StarBorder,
+                contentDescription = stringResource(
+                    if (isStopFavorited) Res.string.cd_unfavorite_stop else Res.string.cd_favorite_stop,
+                ),
+                isActive = isStopFavorited,
+                containerColor = if (isStopFavorited) {
+                    PinnedAccentYellow.copy(alpha = 0.20f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                contentColor = if (isStopFavorited) {
+                    PinnedAccentYellow
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                onClick = onToggleFavoriteStop,
+            )
+
+            SheetActionChip(
+                label = stringResource(Res.string.sheet_action_history),
+                icon = AppIcons.History,
+                contentDescription = stringResource(Res.string.cd_stop_arrival_history),
+                onClick = onOpenHistory,
+            )
+
+            SheetActionChip(
+                label = if (hasActivePassingFilter) {
+                    stringResource(
+                        Res.string.stop_filter_passing_active_label,
+                        passingStopFilter.trim(),
+                    )
+                } else {
+                    stringResource(Res.string.stop_filter_passing_short)
+                },
+                icon = AppIcons.Search,
+                contentDescription = stringResource(Res.string.stop_filter_passing_button),
+                isActive = hasActivePassingFilter,
+                containerColor = if (hasActivePassingFilter) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                contentColor = if (hasActivePassingFilter) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                border = null,
+                trailingClearDescription = stringResource(Res.string.cd_clear_passing_stop_filter),
+                onTrailingClearClick = if (hasActivePassingFilter) onClearPassingStopFilter else null,
+                onClick = onOpenPassingStopFilterSearch,
+                modifier = if (hasActivePassingFilter) Modifier.widthIn(max = 128.dp) else Modifier,
+            )
+
+            SheetActionChip(
+                label = stringResource(Res.string.stop_sort_by_eta_short),
+                icon = AppIcons.Schedule,
+                contentDescription = stringResource(
+                    if (isSortingByEta) {
+                        Res.string.cd_disable_sort_by_eta
+                    } else {
+                        Res.string.cd_enable_sort_by_eta
+                    },
+                ),
+                isActive = isSortingByEta,
+                containerColor = if (isSortingByEta) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                contentColor = if (isSortingByEta) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                border = null,
+                onClick = { isSortingByEta = !isSortingByEta },
+            )
+        }
+
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+            thickness = 0.5.dp,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
     }
 }
 
@@ -631,7 +512,7 @@ private fun StopClusterTabsRow(
                         MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                     )
                 },
-                modifier = Modifier.height(38.dp),
+                modifier = Modifier.height(34.dp),
             ) {
                 Box(
                     contentAlignment = Alignment.Center,

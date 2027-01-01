@@ -64,9 +64,9 @@ jobs:
           fi
 
           mkdir -p "${dist_dir}/assets/fonts"
-          font_file="${dist_dir}/assets/fonts/NotoSansTC.ttf"
+          font_file="${dist_dir}/assets/fonts/NotoSansTC-v2.ttf"
           curl -fLsS --retry 3 \
-            "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/Variable/TTF/NotoSansCJKtc-VF.ttf" \
+            "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanstc/NotoSansTC%5Bwght%5D.ttf" \
             -o "$font_file"
 
           python3 - "$font_file" <<'PY'

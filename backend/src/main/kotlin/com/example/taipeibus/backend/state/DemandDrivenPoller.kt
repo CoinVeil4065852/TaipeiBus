@@ -57,6 +57,8 @@ data class PollerHealthStats(
     val lastYouBikePollMs: Long,
     val staticGeneratedAtMs: Long,
     val arrivalHistoryCount: Long = 0L,
+    val sqliteReady: Boolean = false,
+    val sqliteError: String? = null,
 )
 
 class DemandDrivenPoller(
@@ -69,6 +71,8 @@ class DemandDrivenPoller(
     private val clock: () -> Long = System::currentTimeMillis,
     private val arrivalTracker: BusArrivalTracker? = null,
     private val arrivalHistoryCountProvider: () -> Long = { 0L },
+    private val sqliteReady: Boolean = false,
+    private val sqliteError: String? = null,
 ) {
     private val logger = LoggerFactory.getLogger(DemandDrivenPoller::class.java)
 
@@ -224,6 +228,8 @@ class DemandDrivenPoller(
             lastYouBikePollMs = snap.lastYouBikePollMs,
             staticGeneratedAtMs = staticStore.lastGeneratedAtMs(),
             arrivalHistoryCount = arrivalHistoryCountProvider(),
+            sqliteReady = sqliteReady,
+            sqliteError = sqliteError,
         )
     }
 

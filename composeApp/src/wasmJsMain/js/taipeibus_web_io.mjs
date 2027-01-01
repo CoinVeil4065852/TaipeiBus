@@ -3,9 +3,11 @@ const DB_VERSION = 1;
 const STORE_KV_BLOBS = "kv_blobs";
 const STORE_ROUTE_SHAPES = "route_shapes";
 
-const LOCAL_FONT_URL = "assets/fonts/NotoSansTC.ttf";
+const LOCAL_FONT_URL = "assets/fonts/NotoSansTC-v2.ttf";
 const CDN_FONT_URL =
-    "https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@main/Sans/Variable/TTF/NotoSansCJKtc-VF.ttf";
+    "https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/notosanstc/NotoSansTC%5Bwght%5D.ttf";
+const FALLBACK_CDN_FONT_URL =
+    "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanstc/NotoSansTC%5Bwght%5D.ttf";
 
 let dbPromise = null;
 
@@ -459,7 +461,9 @@ async function tryFetchFont(url) {
 export async function loadWebCjkFontBytes() {
     const local = await tryFetchFont(LOCAL_FONT_URL);
     if (local) return local;
-    return await tryFetchFont(CDN_FONT_URL);
+    const cdn = await tryFetchFont(CDN_FONT_URL);
+    if (cdn) return cdn;
+    return await tryFetchFont(FALLBACK_CDN_FONT_URL);
 }
 
 export function removeLoadingOverlay() {

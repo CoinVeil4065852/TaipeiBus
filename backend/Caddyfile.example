@@ -23,13 +23,12 @@ taipeibus.duckdns.org {
         header @immutable Cache-Control "public, max-age=31536000, immutable"
 
         @assets {
-            path /assets/* /composeResources/*
-            not path /assets/fonts/*
+            path /assets/sprites/*
         }
         header @assets Cache-Control "public, max-age=86400"
 
         @entrypoint {
-            path / /index.html /taipeiBusWeb.js /manifest.webmanifest /service-worker.js
+            path / /index.html /taipeiBusWeb.js /manifest.webmanifest /service-worker.js /composeResources/* /assets/taipei_3d_style.json /assets/taipei_metro.json
         }
         header @entrypoint Cache-Control "no-cache"
 

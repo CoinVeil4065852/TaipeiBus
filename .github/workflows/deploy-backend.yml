@@ -128,7 +128,14 @@ jobs:
             "GHCR_USER='${GHCR_USER}' GHCR_TOKEN='${GHCR_TOKEN}' IMAGE_TAG='${IMAGE_TAG}' bash -s" <<'REMOTE'
           set -euo pipefail
           cd /opt/taipeibus
-          mkdir -p /opt/taipeibus/data && chmod 777 /opt/taipeibus/data || true
+          if sudo -n true 2>/dev/null; then
+            sudo mkdir -p /opt/taipeibus/data
+            sudo chown "$(id -u):$(id -g)" /opt/taipeibus/data
+            sudo chmod 0777 /opt/taipeibus/data
+          else
+            mkdir -p /opt/taipeibus/data
+            chmod 0777 /opt/taipeibus/data
+          fi
 
           if command -v podman >/dev/null 2>&1; then
             printf '%s' "$GHCR_TOKEN" | podman login ghcr.io -u "$GHCR_USER" --password-stdin
@@ -147,15 +154,23 @@ jobs:
           fi
 
           for i in $(seq 1 20); do
-            if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
-              echo "Backend healthcheck OK:"
-              curl -fsS http://127.0.0.1:8080/healthz
-              echo ""
-              exit 0
+            if health_json="$(curl -fsS http://127.0.0.1:8080/healthz 2>/dev/null)"; then
+              if printf '%s' "$health_json" | grep -q '"sqliteReady": true'; then
+                echo "Backend healthcheck OK (SQLite ready):"
+                echo "$health_json"
+                exit 0
+              fi
+              echo "Backend responded without sqliteReady=true (attempt ${i}/20):"
+              echo "$health_json"
             fi
             sleep 2
           done
 
-          echo "Backend failed healthcheck after restart." >&2
+          echo "Backend failed healthcheck or SQLite initialization after restart." >&2
+          if command -v podman >/dev/null 2>&1; then
+            podman logs --tail 50 taipeibus-backend || true
+          elif command -v docker >/dev/null 2>&1; then
+            docker logs --tail 50 taipeibus-backend || true
+          fi
           exit 1
           REMOTE
