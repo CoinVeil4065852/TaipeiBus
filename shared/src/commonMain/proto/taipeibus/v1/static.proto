@@ -100,3 +100,10 @@ message YouBikeStaticCatalog {
   repeated string districts = 2;
   repeated YouBikeStaticRecord stations = 3;
 }
+
+message StaticManifest {
+  string bundle_etag = 1;
+  string shapes_etag = 2;
+  string youbike_etag = 3;
+  int64 generated_at_ms = 4;
+}

@@ -111,6 +111,7 @@ interface PlatformLocalCacheStore {
     companion object {
         const val KEY_STATIC_BUNDLE = "static_bundle"
         const val KEY_YOUBIKE_CATALOG = "youbike_static_catalog"
+        const val KEY_ALL_ROUTE_SHAPES = "all_route_shapes_meta"
     }
 }
 

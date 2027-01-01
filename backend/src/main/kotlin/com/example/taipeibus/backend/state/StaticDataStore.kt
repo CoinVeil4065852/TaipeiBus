@@ -4,6 +4,7 @@ import com.example.taipeibus.backend.upstream.BusUpstreamSource
 import com.example.taipeibus.backend.upstream.RawBusShape
 import com.example.taipeibus.backend.upstream.RawBusStop
 import com.example.taipeibus.backend.upstream.RouteCatalogData
+import com.example.taipeibus.backend.upstream.RoutePathGenerator
 import com.example.taipeibus.backend.upstream.WktSimplifier
 import com.example.taipeibus.proto.v1.BatchRouteShapesResponse
 import com.example.taipeibus.proto.v1.CompactStopRecord
@@ -11,11 +12,15 @@ import com.example.taipeibus.proto.v1.PathAttributeAlias
 import com.example.taipeibus.proto.v1.RouteShapeResponse
 import com.example.taipeibus.proto.v1.RouteStopsRecord
 import com.example.taipeibus.proto.v1.StaticBundle
+import com.example.taipeibus.proto.v1.StaticManifest
 import com.example.taipeibus.proto.v1.StopCatalogRecord
 import com.example.taipeibus.proto.v1.SubRouteShape
 import com.example.taipeibus.shared.CoordPacker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
@@ -27,14 +32,24 @@ data class CachedBinaryPayload(
     val generatedAtMs: Long,
 )
 
+data class StopLookupSnapshot(
+    val routeCatalog: RouteCatalogData,
+    val stopsById: Map<Int, RawBusStop>,
+    val stopsByRouteAndDirection: Map<Pair<Int, Int>, List<RawBusStop>>,
+)
+
 class StaticDataStore(
     private val upstream: BusUpstreamSource,
     private val ttlMillis: Long = DEFAULT_TTL_MS,
     private val clock: () -> Long = System::currentTimeMillis,
     private val simplifyEpsilonDeg: Double = WktSimplifier.DEFAULT_EPSILON_DEG,
+    private val routePathGenerator: RoutePathGenerator? = null,
+    private val backgroundScope: CoroutineScope? = null,
 ) {
     private val logger = LoggerFactory.getLogger(StaticDataStore::class.java)
     private val refreshMutex = Mutex()
+    private val missingShapeGenMutex = Mutex()
+    private var missingShapeGenJob: Job? = null
 
     @Volatile
     private var snapshot: StaticSnapshot? = null
@@ -43,8 +58,11 @@ class StaticDataStore(
         val generatedAtMs: Long,
         val routeCatalog: RouteCatalogData,
         val bundlePayload: CachedBinaryPayload,
+        val allShapesPayload: CachedBinaryPayload,
         val shapesByRouteId: Map<Int, CachedBinaryPayload>,
         val shapeMessagesByRouteId: Map<Int, RouteShapeResponse>,
+        val stopsById: Map<Int, RawBusStop>,
+        val stopsByRouteAndDirection: Map<Pair<Int, Int>, List<RawBusStop>>,
     )
 
     private class StopCatalogAccumulator(
@@ -85,6 +103,38 @@ class StaticDataStore(
 
     suspend fun getStaticBundle(): CachedBinaryPayload {
         return ensureLoaded().bundlePayload
+    }
+
+    suspend fun getAllRouteShapes(): CachedBinaryPayload {
+        return ensureLoaded().allShapesPayload
+    }
+
+    suspend fun getStaticManifest(youBikeEtag: String): StaticManifest {
+        val snap = ensureLoaded()
+        return StaticManifest(
+            bundle_etag = snap.bundlePayload.etag,
+            shapes_etag = snap.allShapesPayload.etag,
+            youbike_etag = youBikeEtag,
+            generated_at_ms = snap.generatedAtMs,
+        )
+    }
+
+    suspend fun getStopLookupSnapshot(): StopLookupSnapshot {
+        val snap = ensureLoaded()
+        return StopLookupSnapshot(
+            routeCatalog = snap.routeCatalog,
+            stopsById = snap.stopsById,
+            stopsByRouteAndDirection = snap.stopsByRouteAndDirection,
+        )
+    }
+
+    fun currentStopLookupSnapshot(): StopLookupSnapshot? {
+        val snap = snapshot ?: return null
+        return StopLookupSnapshot(
+            routeCatalog = snap.routeCatalog,
+            stopsById = snap.stopsById,
+            stopsByRouteAndDirection = snap.stopsByRouteAndDirection,
+        )
     }
 
     suspend fun getRouteShape(routeId: Int): CachedBinaryPayload? {
@@ -136,7 +186,11 @@ class StaticDataStore(
                 fresh
             } catch (e: Exception) {
                 if (again != null) {
-                    logger.warn("Static refresh failed; serving stale snapshot ({} ms old): {}", lockedNow - again.generatedAtMs, e.message)
+                    logger.warn(
+                        "Static refresh failed; serving stale snapshot ({} ms old): {}",
+                        lockedNow - again.generatedAtMs,
+                        e.message,
+                    )
                     again
                 } else {
                     throw e
@@ -155,32 +209,225 @@ class StaticDataStore(
         val stopsByRoute = stopsDeferred.await()
         val rawShapes = shapesDeferred.await()
 
-        val bundle = buildStaticBundle(nowMs, routeCatalog, stopsByRoute)
-        val bundleBytes = StaticBundle.ADAPTER.encode(bundle)
+        // Canonical content hash ignores generated_at_ms so clients only re-download on real changes.
+        val canonicalBundle = buildStaticBundle(0L, routeCatalog, stopsByRoute)
+        val canonicalBundleBytes = StaticBundle.ADAPTER.encode(canonicalBundle)
+        val bundleEtag = computeEtag(canonicalBundleBytes)
+        val bundleBytes = StaticBundle.ADAPTER.encode(canonicalBundle.copy(generated_at_ms = nowMs))
         val bundlePayload = CachedBinaryPayload(
             bytes = bundleBytes,
-            etag = computeEtag(bundleBytes),
+            etag = bundleEtag,
             generatedAtMs = nowMs,
         )
 
+        val (stopsById, stopsByRouteDir) = buildStopLookups(routeCatalog, stopsByRoute)
+
         val (shapeMessages, shapePayloads) = buildRouteShapes(nowMs, rawShapes)
+        val mutableMessages = HashMap(shapeMessages)
+        val mutablePayloads = HashMap(shapePayloads)
+
+        val missingRoutes = findMissingShapeRoutes(routeCatalog, stopsByRoute, mutableMessages)
+        val uncachedMissing = ArrayList<Pair<Int, Map<Int, List<RawBusStop>>>>()
+
+        if (routePathGenerator != null && missingRoutes.isNotEmpty()) {
+            for ((routeId, dirStops) in missingRoutes) {
+                val cachedShapes = routePathGenerator.loadCachedShape(routeId, dirStops)
+                if (!cachedShapes.isNullOrEmpty()) {
+                    addGeneratedShape(
+                        nowMs,
+                        routeId,
+                        cachedShapes,
+                        mutableMessages,
+                        mutablePayloads
+                    )
+                } else {
+                    uncachedMissing.add(routeId to dirStops)
+                }
+            }
+            if (uncachedMissing.isNotEmpty() && backgroundScope == null) {
+                for ((routeId, dirStops) in uncachedMissing) {
+                    val generated = runCatching {
+                        routePathGenerator.generateRouteShape(routeId, dirStops)
+                    }.getOrDefault(emptyList())
+                    if (generated.isNotEmpty()) {
+                        addGeneratedShape(
+                            nowMs,
+                            routeId,
+                            generated,
+                            mutableMessages,
+                            mutablePayloads
+                        )
+                    }
+                }
+                uncachedMissing.clear()
+            }
+        }
+
+        val allShapesPayload = buildAllShapesPayload(nowMs, mutableMessages)
 
         logger.info(
-            "StaticDataStore built: routes={}, stopRoutes={}, catalogStops={}, shapes={}, bundleBytes={}",
-            bundle.routes.size,
-            bundle.route_stops.size,
-            bundle.stop_catalog.size,
-            shapePayloads.size,
+            "StaticDataStore built: routes={}, stopRoutes={}, catalogStops={}, shapes={}, missingUncached={}, bundleBytes={}, allShapesBytes={}",
+            canonicalBundle.routes.size,
+            canonicalBundle.route_stops.size,
+            canonicalBundle.stop_catalog.size,
+            mutablePayloads.size,
+            uncachedMissing.size,
             bundleBytes.size,
+            allShapesPayload.bytes.size,
         )
 
-        StaticSnapshot(
+        val built = StaticSnapshot(
             generatedAtMs = nowMs,
             routeCatalog = routeCatalog,
             bundlePayload = bundlePayload,
-            shapesByRouteId = shapePayloads,
-            shapeMessagesByRouteId = shapeMessages,
+            allShapesPayload = allShapesPayload,
+            shapesByRouteId = mutablePayloads,
+            shapeMessagesByRouteId = mutableMessages,
+            stopsById = stopsById,
+            stopsByRouteAndDirection = stopsByRouteDir,
         )
+
+        if (routePathGenerator != null && backgroundScope != null && uncachedMissing.isNotEmpty()) {
+            scheduleBackgroundMissingShapeGeneration(backgroundScope, uncachedMissing)
+        }
+
+        built
+    }
+
+    private fun scheduleBackgroundMissingShapeGeneration(
+        scope: CoroutineScope,
+        missingRoutes: List<Pair<Int, Map<Int, List<RawBusStop>>>>,
+    ) {
+        val generator = routePathGenerator ?: return
+        scope.launch {
+            missingShapeGenMutex.withLock {
+                if (missingShapeGenJob?.isActive == true) return@withLock
+                missingShapeGenJob = scope.launch {
+                    logger.info(
+                        "Generating road-snapped shapes for {} missing routes...",
+                        missingRoutes.size
+                    )
+                    val newlyGenerated = HashMap<Int, List<SubRouteShape>>()
+                    for ((routeId, dirStops) in missingRoutes) {
+                        val shapes = runCatching {
+                            generator.generateRouteShape(routeId, dirStops)
+                        }.onFailure { err ->
+                            logger.warn(
+                                "Road path generation failed for route {}: {}",
+                                routeId,
+                                err.message
+                            )
+                        }.getOrDefault(emptyList())
+                        if (shapes.isNotEmpty()) {
+                            newlyGenerated[routeId] = shapes
+                        }
+                    }
+                    if (newlyGenerated.isEmpty()) return@launch
+                    refreshMutex.withLock {
+                        val current = snapshot ?: return@withLock
+                        val nowMs = clock()
+                        val updatedMessages = HashMap(current.shapeMessagesByRouteId)
+                        val updatedPayloads = HashMap(current.shapesByRouteId)
+                        for ((routeId, shapes) in newlyGenerated) {
+                            addGeneratedShape(
+                                nowMs,
+                                routeId,
+                                shapes,
+                                updatedMessages,
+                                updatedPayloads
+                            )
+                        }
+                        val updatedAllShapes = buildAllShapesPayload(nowMs, updatedMessages)
+                        snapshot = current.copy(
+                            allShapesPayload = updatedAllShapes,
+                            shapesByRouteId = updatedPayloads,
+                            shapeMessagesByRouteId = updatedMessages,
+                        )
+                        logger.info(
+                            "Merged {} newly generated road-snapped shapes (total shapes={}, allShapesBytes={})",
+                            newlyGenerated.size,
+                            updatedPayloads.size,
+                            updatedAllShapes.bytes.size,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun findMissingShapeRoutes(
+        routeCatalog: RouteCatalogData,
+        stopsByRoute: Map<Int, List<RawBusStop>>,
+        existingShapes: Map<Int, RouteShapeResponse>,
+    ): List<Pair<Int, Map<Int, List<RawBusStop>>>> {
+        val missing = ArrayList<Pair<Int, Map<Int, List<RawBusStop>>>>()
+        for ((routeId, meta) in routeCatalog.byId.entries.sortedBy { it.key }) {
+            val hasShape = existingShapes.containsKey(routeId) ||
+                    (meta.path_attribute_id > 0 && existingShapes.containsKey(meta.path_attribute_id))
+            if (hasShape) continue
+
+            val rawStops = stopsByRoute[routeId]
+                ?.takeIf { it.isNotEmpty() }
+                ?: stopsByRoute[meta.path_attribute_id]?.takeIf { it.isNotEmpty() }
+                ?: continue
+
+            val byDir = rawStops.groupBy { it.goBack }
+                .filterValues { it.size >= 2 }
+            if (byDir.isNotEmpty()) {
+                missing.add(routeId to byDir)
+            }
+        }
+        return missing
+    }
+
+    private fun addGeneratedShape(
+        generatedAtMs: Long,
+        routeId: Int,
+        shapes: List<SubRouteShape>,
+        messageMap: MutableMap<Int, RouteShapeResponse>,
+        payloadMap: MutableMap<Int, CachedBinaryPayload>,
+    ) {
+        val response = RouteShapeResponse(route_id = routeId, shapes = shapes)
+        val bytes = RouteShapeResponse.ADAPTER.encode(response)
+        messageMap[routeId] = response
+        payloadMap[routeId] = CachedBinaryPayload(
+            bytes = bytes,
+            etag = computeEtag(bytes),
+            generatedAtMs = generatedAtMs,
+        )
+    }
+
+    private fun buildAllShapesPayload(
+        generatedAtMs: Long,
+        shapeMessages: Map<Int, RouteShapeResponse>,
+    ): CachedBinaryPayload {
+        val sortedRoutes = shapeMessages.values.sortedBy { it.route_id }
+        val bytes = BatchRouteShapesResponse.ADAPTER.encode(
+            BatchRouteShapesResponse(routes = sortedRoutes),
+        )
+        return CachedBinaryPayload(
+            bytes = bytes,
+            etag = computeEtag(bytes),
+            generatedAtMs = generatedAtMs,
+        )
+    }
+
+    private fun buildStopLookups(
+        routeCatalog: RouteCatalogData,
+        stopsByRoute: Map<Int, List<RawBusStop>>,
+    ): Pair<Map<Int, RawBusStop>, Map<Pair<Int, Int>, List<RawBusStop>>> {
+        val byId = HashMap<Int, RawBusStop>(16_384)
+        val byRouteDir = HashMap<Pair<Int, Int>, MutableList<RawBusStop>>(2048)
+        for ((routeId, rawStops) in stopsByRoute) {
+            val mainId = routeCatalog.pathAttrToMainId[routeId] ?: routeId
+            for (st in rawStops) {
+                if (!byId.containsKey(st.id)) {
+                    byId[st.id] = st
+                }
+                byRouteDir.getOrPut(mainId to st.goBack) { ArrayList(32) }.add(st)
+            }
+        }
+        return byId to byRouteDir
     }
 
     private fun buildStaticBundle(
@@ -313,9 +560,12 @@ class StaticDataStore(
         val messageMap = HashMap<Int, RouteShapeResponse>(grouped.size * 4 / 3 + 1)
         val payloadMap = HashMap<Int, CachedBinaryPayload>(grouped.size * 4 / 3 + 1)
         for ((routeId, subShapes) in grouped) {
+            val sortedSubs = subShapes.sortedWith(
+                compareBy<SubRouteShape> { it.go_back }.thenBy { it.sub_route_id },
+            )
             val response = RouteShapeResponse(
                 route_id = routeId,
-                shapes = subShapes,
+                shapes = sortedSubs,
             )
             val bytes = RouteShapeResponse.ADAPTER.encode(response)
             messageMap[routeId] = response

@@ -128,6 +128,7 @@ jobs:
             "GHCR_USER='${GHCR_USER}' GHCR_TOKEN='${GHCR_TOKEN}' IMAGE_TAG='${IMAGE_TAG}' bash -s" <<'REMOTE'
           set -euo pipefail
           cd /opt/taipeibus
+          mkdir -p /opt/taipeibus/data && chmod 777 /opt/taipeibus/data || true
 
           if command -v podman >/dev/null 2>&1; then
             printf '%s' "$GHCR_TOKEN" | podman login ghcr.io -u "$GHCR_USER" --password-stdin

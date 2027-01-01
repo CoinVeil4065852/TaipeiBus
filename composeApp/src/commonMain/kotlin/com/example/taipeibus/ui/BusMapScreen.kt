@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.taipeibus.data.ArrivalHistoryMode
 import com.example.taipeibus.data.FavoriteItem
 import com.example.taipeibus.data.FavoriteItemType
 import com.example.taipeibus.data.SelectedStopGroupOverlay
@@ -65,7 +66,8 @@ fun BusMapScreen(
         uiState.selection,
         uiState.isSearchOpen,
         uiState.isSettingsOpen,
-        uiState.isCollectionsOpen
+        uiState.isCollectionsOpen,
+        uiState.isArrivalHistoryOpen,
     ) {
         isLayersMenuOpen = false
     }
@@ -111,6 +113,10 @@ fun BusMapScreen(
             onOpenCollections = {
                 isLayersMenuOpen = false
                 viewModel.openCollections()
+            },
+            onOpenHistory = {
+                isLayersMenuOpen = false
+                viewModel.openArrivalHistory()
             },
             onOpenSettings = {
                 isLayersMenuOpen = false
@@ -284,6 +290,12 @@ fun BusMapScreen(
                             }
                         },
                         onToggleFollowBus = viewModel::toggleFollowSelectedBus,
+                        onOpenHistory = {
+                            viewModel.openArrivalHistory(
+                                mode = ArrivalHistoryMode.BUS,
+                                preselectedBusId = selectedBus.busId,
+                            )
+                        },
                         onSelectStop = viewModel::onStopItemClicked,
                         onViewedStopChanged = viewModel::onViewedRouteStopChanged,
                         onOpenRouteDrawer = { viewModel.selectActiveRouteLine(fromBusCard = true) },
@@ -329,6 +341,13 @@ fun BusMapScreen(
                         onSelectCluster = viewModel::selectStopCluster,
                         onSelectRouteFromStop = viewModel::selectRouteFromStop,
                         onToggleFavoriteStop = { viewModel.openFavoritePicker(stopFavItem) },
+                        onOpenHistory = {
+                            viewModel.openArrivalHistory(
+                                mode = ArrivalHistoryMode.STATION,
+                                preselectedStopName = stopGroup.stopNameZh,
+                                preselectedClusterCode = activeCluster?.code,
+                            )
+                        },
                         onDismiss = { viewModel.clearSelectedBus() },
                         passingStopFilter = uiState.stopPassingFilter,
                         onOpenPassingStopFilterSearch = viewModel::openPassingStopFilterSearch,
@@ -460,6 +479,31 @@ fun BusMapScreen(
                 onCheckForUpdate = { viewModel.checkForAppUpdate(isUserInitiated = true) },
                 onOpenUpdateDialog = viewModel::openAppUpdateDialog,
                 onNavigateBack = viewModel::closeSettings,
+            )
+        }
+
+        AnimatedVisibility(
+            visible = uiState.isArrivalHistoryOpen,
+            enter = slideInVertically(initialOffsetY = { it }),
+            exit = slideOutVertically(targetOffsetY = { it }),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            ArrivalHistoryScreen(
+                state = uiState.arrivalHistory,
+                allStops = uiState.allStops,
+                pinnedBusIds = uiState.pinnedBusIds,
+                favoriteGroups = uiState.favoriteGroups,
+                onSelectMode = viewModel::selectArrivalHistoryMode,
+                onQueryChange = viewModel::updateArrivalHistoryQuery,
+                onSelectBus = viewModel::selectArrivalHistoryBus,
+                onSelectStation = viewModel::selectArrivalHistoryStation,
+                onClearTarget = viewModel::clearArrivalHistoryTarget,
+                onSelectDayIndex = viewModel::selectArrivalHistoryDayIndex,
+                onSelectClusterCode = viewModel::selectArrivalHistoryClusterCode,
+                onSelectRouteFilter = viewModel::selectArrivalHistoryRouteFilter,
+                onLoadMore = viewModel::loadMoreArrivalHistory,
+                onRefresh = viewModel::refreshArrivalHistory,
+                onNavigateBack = viewModel::closeArrivalHistory,
             )
         }
 

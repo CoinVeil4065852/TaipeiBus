@@ -3,6 +3,9 @@ package com.example.taipeibus.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.taipeibus.data.AppliedLiveState
+import com.example.taipeibus.data.ArrivalHistoryMode
+import com.example.taipeibus.data.ArrivalHistoryRouteOption
+import com.example.taipeibus.data.ArrivalHistoryUiState
 import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusLineSearchResult
 import com.example.taipeibus.data.BusStop
@@ -26,6 +29,7 @@ import com.example.taipeibus.data.TaipeiBusRepository
 import com.example.taipeibus.data.ThemeMode
 import com.example.taipeibus.data.ViewportFilterHelper
 import com.example.taipeibus.data.YouBikeStation
+import com.example.taipeibus.data.buildLast7DaysOptions
 import com.example.taipeibus.domain.BusSearchEngine
 import com.example.taipeibus.map.BusPoseInterpolator
 import com.example.taipeibus.map.CameraViewport
@@ -259,6 +263,8 @@ class BusMapViewModel(
     private var tileUpdateJob: Job? = null
     private var appUpdateCheckJob: Job? = null
     private var appUpdateDownloadJob: Job? = null
+    private var arrivalHistoryLoadJob: Job? = null
+    private var arrivalHistorySuggestJob: Job? = null
     private var searchComputeJob: Job? = null
     private var remoteSearchJob: Job? = null
     private var pendingViewportFilterJob: Job? = null
@@ -390,6 +396,10 @@ class BusMapViewModel(
         }
         if (current.isSearchOpen) {
             closeSearch()
+            return true
+        }
+        if (current.isArrivalHistoryOpen) {
+            closeArrivalHistory()
             return true
         }
         if (current.isCollectionsOpen) {
@@ -790,33 +800,122 @@ class BusMapViewModel(
 
             val routesById = repository.getCachedRoutesById()
             val routesByPathAttr = repository.getCachedRoutesByPathAttr()
-            val hasCachedUnknownRoute = if (routesById.isNotEmpty()) {
-                cachedLive.buses.any { bus ->
-                    val mainId = bus.mainRouteId
-                    val pathAttrId = bus.pathAttributeId
-                    val knownByMain = mainId != null && mainId > 0 && routesById.containsKey(mainId)
-                    val knownByPath = pathAttrId != null && pathAttrId > 0 &&
+            val hasCachedUnknownRoute = routesById.isNotEmpty() && (cachedLive.buses.any { bus ->
+                val mainId = bus.mainRouteId
+                val pathAttrId = bus.pathAttributeId
+                val knownByMain = mainId != null && mainId > 0 && routesById.containsKey(mainId)
+                val knownByPath = pathAttrId != null && pathAttrId > 0 &&
                         (routesByPathAttr.containsKey(pathAttrId) || routesById.containsKey(pathAttrId))
-                    ((mainId != null && mainId > 0) || (pathAttrId != null && pathAttrId > 0)) &&
+                ((mainId != null && mainId > 0) || (pathAttrId != null && pathAttrId > 0)) &&
                         !knownByMain && !knownByPath
-                } || cachedLive.routeActiveCounts.keys.any { routeId ->
-                    routeId > 0 && !routesById.containsKey(routeId)
-                }
-            } else {
-                false
-            }
+            } || cachedLive.routeActiveCounts.keys.any { routeId ->
+                routeId > 0 && !routesById.containsKey(routeId)
+            })
             if (hasCachedUnknownRoute) {
                 lastUnknownBusRouteResyncMs = elapsedRealtimeMillis()
             }
 
-            // 2. Background stale-while-revalidate sync for StaticBundle
+            // 2. Single manifest-driven sync covering StaticBundle, ALL route shapes, and YouBike catalog
             launch {
-                syncStaticBundle(forceRefresh = hasCachedUnknownRoute)
+                repository.syncAllStaticDatasetsIfChanged(
+                    forceCheck = false,
+                    forceBundleRefresh = hasCachedUnknownRoute,
+                )
+                applySyncedStaticBundleToUi()
+                applySyncedYouBikeCatalogToUi()
             }
+        }
+    }
 
-            // 3. Background stale-while-revalidate sync for full ~2,800-station YouBike catalog
-            launch {
-                syncYouBikeStaticCatalog(forceRefresh = false)
+    private fun applySyncedStaticBundleToUi() {
+        val routes = repository.getCachedRoutes()
+        val stops = repository.getCachedStops()
+        val clusters = repository.getCachedMapStopClusters()
+        if (clusters.isNotEmpty()) {
+            allMapStopClusters = clusters
+            requestAllBusStopsGeoJsonRebuild()
+        }
+        val enriched = liveAccumulator.enrichBusesWithStaticRoutes(
+            routesById = repository.getCachedRoutesById(),
+            routesByPathAttr = repository.getCachedRoutesByPathAttr(),
+        )
+        _uiState.update { state ->
+            if (enriched != null) {
+                val refreshedSelection = when (val sel = state.selection) {
+                    is MapSelectionState.BusSelected -> {
+                        val updatedBus = enriched.busesById[sel.bus.busId] ?: sel.bus
+                        val updatedOverlay = sel.routeOverlay?.let { overlay ->
+                            val overlayBus = enriched.busesById[overlay.bus.busId] ?: overlay.bus
+                            if (overlayBus != overlay.bus) overlay.copy(bus = overlayBus) else overlay
+                        }
+                        sel.copy(bus = updatedBus, routeOverlay = updatedOverlay)
+                    }
+
+                    is MapSelectionState.RouteStopsOpen -> {
+                        val updatedOverlay = sel.routeOverlay?.let { overlay ->
+                            val overlayBus = enriched.busesById[overlay.bus.busId] ?: overlay.bus
+                            if (overlayBus != overlay.bus) overlay.copy(bus = overlayBus) else overlay
+                        }
+                        val updatedPending = sel.pendingBus?.let { pending ->
+                            enriched.busesById[pending.busId] ?: pending
+                        }
+                        sel.copy(routeOverlay = updatedOverlay, pendingBus = updatedPending)
+                    }
+
+                    else -> sel
+                }
+                state.copy(
+                    allRoutes = if (routes.isNotEmpty()) routes else state.allRoutes,
+                    allStops = if (stops.isNotEmpty()) stops else state.allStops,
+                    buses = enriched.buses,
+                    busesById = enriched.busesById,
+                    selection = refreshedSelection,
+                )
+            } else {
+                state.copy(
+                    allRoutes = if (routes.isNotEmpty()) routes else state.allRoutes,
+                    allStops = if (stops.isNotEmpty()) stops else state.allStops,
+                )
+            }
+        }
+        if (enriched != null) {
+            if (enriched.dirtyDelta.hasAnyChanges) {
+                withPlatformLock(persistLock) {
+                    pendingPersistBuffer.record(enriched.dirtyDelta)
+                }
+                persistDirtyLiveSnapshotAsync(force = false)
+            }
+            requestBusesGeoJsonRebuild()
+        }
+        if (_uiState.value.isSearchOpen) {
+            recomputeSearchResults(triggerRemoteFetch = false)
+        }
+    }
+
+    private suspend fun applySyncedYouBikeCatalogToUi() {
+        if (!repository.hasCachedYouBikeCatalog()) return
+        val syncedStations = repository.loadCachedYouBikeStations()
+        if (syncedStations.isNotEmpty()) {
+            youBikeCatalogReadyFlow.value = true
+            val merged = liveAccumulator.mergeYouBikeCatalog(syncedStations)
+            if (merged.youBikeChanged) {
+                _youBikeStationsByNo.value = merged.youBikeByNo
+                _uiState.update { state ->
+                    val updatedSel = when (val sel = state.selection) {
+                        is MapSelectionState.YouBikeSelected -> {
+                            val refreshed = merged.youBikeByNo[sel.station.stationNo]
+                            if (refreshed != null) MapSelectionState.YouBikeSelected(refreshed) else sel
+                        }
+
+                        else -> sel
+                    }
+                    state.copy(
+                        youBikeStations = merged.youBikeStations,
+                        youBikeStationCount = merged.youBikeStations.size,
+                        selection = updatedSel,
+                    )
+                }
+                requestYouBikeGeoJsonRebuild()
             }
         }
     }
@@ -1595,7 +1694,7 @@ class BusMapViewModel(
 
             state.copy(
                 isLoading = false,
-                isRefreshing = if (fromDiskCache) state.isRefreshing else false,
+                isRefreshing = fromDiskCache && state.isRefreshing,
                 buses = applied.buses,
                 busesById = applied.busesById,
                 totalActiveBuses = if (applied.totalActiveBuses > 0) {
@@ -3648,8 +3747,7 @@ class BusMapViewModel(
 
     fun retryInstallDownloadedApk() {
         if (!supportsInAppUpdate) return
-        val status = _uiState.value.appUpdateState.status
-        val path = when (status) {
+        val path = when (val status = _uiState.value.appUpdateState.status) {
             is AppUpdateStatus.ReadyToInstall -> status.localFilePath
             is AppUpdateStatus.NeedsInstallPermission -> status.localFilePath
             else -> return
@@ -3666,10 +3764,383 @@ class BusMapViewModel(
         deps.appUpdater.openReleasePage(url)
     }
 
+    // ---- 7-Day Arrival History Screen Actions ----
+
+    fun openArrivalHistory(
+        mode: ArrivalHistoryMode = ArrivalHistoryMode.BUS,
+        preselectedBusId: String? = null,
+        preselectedStopName: String? = null,
+        preselectedClusterCode: String? = null,
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                isArrivalHistoryOpen = true,
+                isSettingsOpen = false,
+                isCollectionsOpen = false,
+                isSearchOpen = false,
+                arrivalHistory = state.arrivalHistory.copy(
+                    mode = mode,
+                    query = "",
+                    selectedBusId = null,
+                    selectedStopName = null,
+                    selectedClusterCode = null,
+                    stationClusters = emptyList(),
+                    selectedRouteId = null,
+                    availableRoutes = emptyList(),
+                    selectedDayIndex = 0,
+                    events = emptyList(),
+                    hasMore = false,
+                    nextBeforeMs = null,
+                    errorMessage = null,
+                ),
+            )
+        }
+        when {
+            !preselectedBusId.isNullOrBlank() -> selectArrivalHistoryBus(preselectedBusId)
+            !preselectedStopName.isNullOrBlank() -> selectArrivalHistoryStation(
+                stopNameZh = preselectedStopName,
+                preferredClusterCode = preselectedClusterCode,
+            )
+
+            mode == ArrivalHistoryMode.BUS -> loadArrivalHistoryBusSuggestions("")
+        }
+    }
+
+    fun closeArrivalHistory() {
+        arrivalHistoryLoadJob?.cancel()
+        arrivalHistorySuggestJob?.cancel()
+        _uiState.update { it.copy(isArrivalHistoryOpen = false) }
+    }
+
+    fun selectArrivalHistoryMode(mode: ArrivalHistoryMode) {
+        val current = _uiState.value.arrivalHistory
+        if (current.mode == mode) return
+        arrivalHistoryLoadJob?.cancel()
+        arrivalHistorySuggestJob?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                arrivalHistory = ArrivalHistoryUiState(
+                    mode = mode,
+                    retentionDays = current.retentionDays,
+                ),
+            )
+        }
+        if (mode == ArrivalHistoryMode.BUS) {
+            loadArrivalHistoryBusSuggestions("")
+        }
+    }
+
+    fun updateArrivalHistoryQuery(query: String) {
+        _uiState.update { state ->
+            state.copy(arrivalHistory = state.arrivalHistory.copy(query = query))
+        }
+        if (_uiState.value.arrivalHistory.mode == ArrivalHistoryMode.BUS) {
+            loadArrivalHistoryBusSuggestions(query)
+        }
+    }
+
+    fun clearArrivalHistoryTarget() {
+        arrivalHistoryLoadJob?.cancel()
+        val mode = _uiState.value.arrivalHistory.mode
+        _uiState.update { state ->
+            state.copy(
+                arrivalHistory = state.arrivalHistory.copy(
+                    query = "",
+                    selectedBusId = null,
+                    selectedStopName = null,
+                    selectedClusterCode = null,
+                    stationClusters = emptyList(),
+                    selectedRouteId = null,
+                    availableRoutes = emptyList(),
+                    selectedDayIndex = 0,
+                    events = emptyList(),
+                    hasMore = false,
+                    nextBeforeMs = null,
+                    errorMessage = null,
+                ),
+            )
+        }
+        if (mode == ArrivalHistoryMode.BUS) {
+            loadArrivalHistoryBusSuggestions("")
+        }
+    }
+
+    private fun loadArrivalHistoryBusSuggestions(query: String) {
+        arrivalHistorySuggestJob?.cancel()
+        arrivalHistorySuggestJob = viewModelScope.launch {
+            if (query.isNotBlank()) delay(220L)
+            _uiState.update { state ->
+                state.copy(arrivalHistory = state.arrivalHistory.copy(isSuggestLoading = true))
+            }
+            val suggestions = runCatching {
+                repository.suggestHistoryBuses(query = query, limit = 25)
+            }.getOrDefault(emptyList())
+            _uiState.update { state ->
+                state.copy(
+                    arrivalHistory = state.arrivalHistory.copy(
+                        busSuggestions = suggestions,
+                        isSuggestLoading = false,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun selectArrivalHistoryBus(busId: String) {
+        val trimmed = busId.trim()
+        if (trimmed.isEmpty()) return
+        arrivalHistorySuggestJob?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                arrivalHistory = state.arrivalHistory.copy(
+                    mode = ArrivalHistoryMode.BUS,
+                    selectedBusId = trimmed,
+                    selectedStopName = null,
+                    selectedClusterCode = null,
+                    stationClusters = emptyList(),
+                    selectedRouteId = null,
+                    availableRoutes = emptyList(),
+                    selectedDayIndex = 0,
+                    events = emptyList(),
+                    hasMore = false,
+                    nextBeforeMs = null,
+                    errorMessage = null,
+                ),
+            )
+        }
+        loadArrivalHistoryPage(append = false)
+    }
+
+    fun selectArrivalHistoryStation(
+        stopNameZh: String,
+        preferredClusterCode: String? = null,
+    ) {
+        val trimmed = stopNameZh.trim()
+        if (trimmed.isEmpty()) return
+        arrivalHistorySuggestJob?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                arrivalHistory = state.arrivalHistory.copy(
+                    mode = ArrivalHistoryMode.STATION,
+                    selectedBusId = null,
+                    selectedStopName = trimmed,
+                    selectedClusterCode = preferredClusterCode,
+                    stationClusters = emptyList(),
+                    selectedRouteId = null,
+                    availableRoutes = emptyList(),
+                    selectedDayIndex = 0,
+                    events = emptyList(),
+                    hasMore = false,
+                    nextBeforeMs = null,
+                    errorMessage = null,
+                    isLoading = true,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val clusters = runCatching { repository.getStopClustersForName(trimmed) }
+                .getOrDefault(emptyList())
+            val resolvedClusterCode = preferredClusterCode?.takeIf { code ->
+                clusters.any { it.code == code }
+            }
+            val routes = buildRouteOptionsForStationClusters(clusters, resolvedClusterCode)
+            _uiState.update { state ->
+                if (state.arrivalHistory.selectedStopName != trimmed) return@update state
+                state.copy(
+                    arrivalHistory = state.arrivalHistory.copy(
+                        stationClusters = clusters,
+                        selectedClusterCode = resolvedClusterCode,
+                        availableRoutes = routes,
+                    ),
+                )
+            }
+            loadArrivalHistoryPage(append = false)
+        }
+    }
+
+    private fun buildRouteOptionsForStationClusters(
+        clusters: List<com.example.taipeibus.data.StopLocationCluster>,
+        clusterCode: String?,
+    ): List<ArrivalHistoryRouteOption> {
+        val targetClusters = if (clusterCode != null) {
+            clusters.filter { it.code == clusterCode }
+        } else {
+            clusters
+        }
+        val map = LinkedHashMap<Int, String>()
+        for (cluster in targetClusters) {
+            for (route in cluster.routes) {
+                if (route.mainRouteId > 0 && !map.containsKey(route.mainRouteId)) {
+                    map[route.mainRouteId] = route.routeName
+                }
+            }
+        }
+        return map.entries
+            .sortedWith(compareBy<Map.Entry<Int, String>> { it.value.length }.thenBy { it.value })
+            .map { ArrivalHistoryRouteOption(routeId = it.key, routeName = it.value) }
+    }
+
+    fun selectArrivalHistoryDayIndex(dayIndex: Int) {
+        _uiState.update { state ->
+            state.copy(
+                arrivalHistory = state.arrivalHistory.copy(
+                    selectedDayIndex = dayIndex.coerceIn(0, 7),
+                ),
+            )
+        }
+        loadArrivalHistoryPage(append = false)
+    }
+
+    fun selectArrivalHistoryClusterCode(clusterCode: String?) {
+        val current = _uiState.value.arrivalHistory
+        val routes = buildRouteOptionsForStationClusters(current.stationClusters, clusterCode)
+        val keepRoute = current.selectedRouteId?.takeIf { id -> routes.any { it.routeId == id } }
+        _uiState.update { state ->
+            state.copy(
+                arrivalHistory = state.arrivalHistory.copy(
+                    selectedClusterCode = clusterCode,
+                    availableRoutes = routes,
+                    selectedRouteId = keepRoute,
+                ),
+            )
+        }
+        loadArrivalHistoryPage(append = false)
+    }
+
+    fun selectArrivalHistoryRouteFilter(routeId: Int?) {
+        _uiState.update { state ->
+            state.copy(arrivalHistory = state.arrivalHistory.copy(selectedRouteId = routeId))
+        }
+        loadArrivalHistoryPage(append = false)
+    }
+
+    fun refreshArrivalHistory() {
+        loadArrivalHistoryPage(append = false)
+    }
+
+    fun loadMoreArrivalHistory() {
+        val h = _uiState.value.arrivalHistory
+        if (!h.hasMore || h.isLoading || h.isLoadingMore || h.nextBeforeMs == null) return
+        loadArrivalHistoryPage(append = true)
+    }
+
+    private fun loadArrivalHistoryPage(append: Boolean) {
+        val snapshot = _uiState.value.arrivalHistory
+        val dayOpts = buildLast7DaysOptions(
+            nowEpochMs = currentTimeMillis(),
+            all7DaysLabel = "",
+            todayLabel = "",
+            yesterdayLabel = "",
+        )
+        val selectedDay = dayOpts.getOrElse(snapshot.selectedDayIndex) { dayOpts.first() }
+        val beforeMs = if (append) snapshot.nextBeforeMs else null
+
+        arrivalHistoryLoadJob?.cancel()
+        arrivalHistoryLoadJob = viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    arrivalHistory = state.arrivalHistory.copy(
+                        isLoading = !append,
+                        isLoadingMore = append,
+                        errorMessage = null,
+                    ),
+                )
+            }
+
+            runCatching {
+                when (snapshot.mode) {
+                    ArrivalHistoryMode.BUS -> {
+                        val busId =
+                            snapshot.selectedBusId ?: throw IllegalStateException("Missing busId")
+                        repository.fetchBusArrivalHistory(
+                            busId = busId,
+                            fromMs = selectedDay.fromMs,
+                            toMs = selectedDay.toMs,
+                            beforeMs = beforeMs,
+                            routeId = snapshot.selectedRouteId,
+                            limit = 100,
+                        )
+                    }
+
+                    ArrivalHistoryMode.STATION -> {
+                        val stopName = snapshot.selectedStopName
+                            ?: throw IllegalStateException("Missing stopName")
+                        val stopIds = snapshot.selectedClusterCode?.let { code ->
+                            snapshot.stationClusters.firstOrNull { it.code == code }?.stopIds?.toList()
+                        }.orEmpty()
+                        repository.fetchStationArrivalHistory(
+                            stopName = if (stopIds.isEmpty()) stopName else null,
+                            stopIds = stopIds,
+                            routeId = snapshot.selectedRouteId,
+                            fromMs = selectedDay.fromMs,
+                            toMs = selectedDay.toMs,
+                            beforeMs = beforeMs,
+                            limit = 100,
+                        )
+                    }
+                }
+            }.onSuccess { page ->
+                _uiState.update { state ->
+                    val mergedEvents = if (append) {
+                        state.arrivalHistory.events + page.events
+                    } else {
+                        page.events
+                    }
+                    val routeOptions = if (state.arrivalHistory.mode == ArrivalHistoryMode.BUS) {
+                        val map = LinkedHashMap<Int, String>()
+                        for (opt in state.arrivalHistory.availableRoutes) {
+                            map[opt.routeId] = opt.routeName
+                        }
+                        for (ev in mergedEvents) {
+                            if (ev.routeId > 0 && !map.containsKey(ev.routeId)) {
+                                map[ev.routeId] = ev.routeName
+                            }
+                        }
+                        map.entries
+                            .sortedWith(compareBy<Map.Entry<Int, String>> { it.value.length }.thenBy { it.value })
+                            .map {
+                                ArrivalHistoryRouteOption(
+                                    routeId = it.key,
+                                    routeName = it.value
+                                )
+                            }
+                    } else {
+                        state.arrivalHistory.availableRoutes
+                    }
+                    state.copy(
+                        arrivalHistory = state.arrivalHistory.copy(
+                            events = mergedEvents,
+                            availableRoutes = routeOptions,
+                            isLoading = false,
+                            isLoadingMore = false,
+                            hasMore = page.hasMore,
+                            nextBeforeMs = page.nextBeforeMs,
+                            retentionDays = page.retentionDays,
+                            errorMessage = null,
+                        ),
+                    )
+                }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                _uiState.update { state ->
+                    state.copy(
+                        arrivalHistory = state.arrivalHistory.copy(
+                            isLoading = false,
+                            isLoadingMore = false,
+                            errorMessage = err.message ?: AppStrings.ERROR_NETWORK_GENERIC,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         appUpdateCheckJob?.cancel()
         appUpdateDownloadJob?.cancel()
+        arrivalHistoryLoadJob?.cancel()
+        arrivalHistorySuggestJob?.cancel()
         pendingViewportFilterJob?.cancel()
         pendingGestureBusRebuildJob?.cancel()
         pendingGestureYouBikeRebuildJob?.cancel()

@@ -42,6 +42,7 @@ import org.jetbrains.compose.resources.stringResource
 import taipeibus.composeapp.generated.resources.Res
 import taipeibus.composeapp.generated.resources.cd_follow_my_location
 import taipeibus.composeapp.generated.resources.cd_map_layers
+import taipeibus.composeapp.generated.resources.cd_open_arrival_history
 import taipeibus.composeapp.generated.resources.cd_open_collections
 import taipeibus.composeapp.generated.resources.cd_open_settings
 import taipeibus.composeapp.generated.resources.cd_search_bus_or_plate
@@ -64,6 +65,7 @@ fun TopRightIconButtonsRow(
     onLocationClick: () -> Unit,
     onToggleLayersMenu: () -> Unit,
     onOpenCollections: () -> Unit,
+    onOpenHistory: () -> Unit = {},
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -139,6 +141,13 @@ fun TopRightIconButtonsRow(
                     }
                 }
             }
+
+            MapOverlayIconButton(
+                icon = AppIcons.History,
+                contentDescription = stringResource(Res.string.cd_open_arrival_history),
+                isActive = false,
+                onClick = onOpenHistory,
+            )
 
             MapOverlayIconButton(
                 icon = AppIcons.Settings,

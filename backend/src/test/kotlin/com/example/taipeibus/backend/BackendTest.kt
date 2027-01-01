@@ -1,25 +1,32 @@
 package com.example.taipeibus.backend
 
+import com.example.taipeibus.backend.state.BusArrivalTracker
 import com.example.taipeibus.backend.state.DemandDrivenPoller
 import com.example.taipeibus.backend.state.LiveStateSnapshot
 import com.example.taipeibus.backend.state.LiveStateStore
 import com.example.taipeibus.backend.state.PollerConfig
 import com.example.taipeibus.backend.state.StaticDataStore
+import com.example.taipeibus.backend.storage.BackendSqliteStore
 import com.example.taipeibus.backend.upstream.BusUpstreamClient
 import com.example.taipeibus.backend.upstream.BusUpstreamSource
 import com.example.taipeibus.backend.upstream.CompositeBusUpstreamSource
 import com.example.taipeibus.backend.upstream.LatLon
 import com.example.taipeibus.backend.upstream.LiveBusBatch
 import com.example.taipeibus.backend.upstream.NamedBusSource
+import com.example.taipeibus.backend.upstream.OsmRoadRouteGenerator
 import com.example.taipeibus.backend.upstream.RawBusShape
 import com.example.taipeibus.backend.upstream.RawBusStop
 import com.example.taipeibus.backend.upstream.RouteCatalogData
+import com.example.taipeibus.backend.upstream.RoutePathGenerator
 import com.example.taipeibus.backend.upstream.WktSimplifier
 import com.example.taipeibus.backend.upstream.YouBikeUpstreamClient
 import com.example.taipeibus.backend.upstream.YouBikeUpstreamSource
 import com.example.taipeibus.backend.ws.LiveStreamSession
+import com.example.taipeibus.proto.v1.ArrivalBusSuggestionsResponse
+import com.example.taipeibus.proto.v1.ArrivalHistoryResponse
 import com.example.taipeibus.proto.v1.BBox
 import com.example.taipeibus.proto.v1.BatchRouteShapesResponse
+import com.example.taipeibus.proto.v1.BusArrivalEventRecord
 import com.example.taipeibus.proto.v1.BusRecord
 import com.example.taipeibus.proto.v1.BusSearchResponse
 import com.example.taipeibus.proto.v1.ClientMessage
@@ -28,12 +35,13 @@ import com.example.taipeibus.proto.v1.RouteMetaRecord
 import com.example.taipeibus.proto.v1.RouteShapeResponse
 import com.example.taipeibus.proto.v1.ServerMessage
 import com.example.taipeibus.proto.v1.StaticBundle
+import com.example.taipeibus.proto.v1.StaticManifest
+import com.example.taipeibus.proto.v1.SubRouteShape
 import com.example.taipeibus.proto.v1.SubscribeFilter
 import com.example.taipeibus.proto.v1.YouBikeRecord
 import com.example.taipeibus.proto.v1.YouBikeStaticCatalog
 import com.example.taipeibus.shared.CoordPacker
 import com.sun.net.httpserver.HttpServer
-import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -67,6 +75,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPOutputStream
+import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 
 private class FakeBusUpstream(
     private val fetchDelayMs: Long = 0L,
@@ -1716,6 +1725,361 @@ class BackendTest {
         assertEquals(HttpStatusCode.OK, resp.status)
         val proto = BusSearchResponse.ADAPTER.decode(resp.bodyAsBytes())
         assertEquals(listOf("RENAI-1"), proto.buses.map { it.bus_id })
+    }
+
+    @Test
+    fun osmRoadRouteGenerator_decodesPolyline6AndChunksWithOverlap() {
+        // Valhalla polyline6 encoding for [(25.046250, 121.517530), (25.047250, 121.518530)]
+        val encoded = "smuwn@s|ywfFo}@o}@"
+        val decoded = OsmRoadRouteGenerator.decodePolyline6(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals(25.046250, decoded[0].lat, 1e-6)
+        assertEquals(121.517530, decoded[0].lon, 1e-6)
+        assertEquals(25.047250, decoded[1].lat, 1e-6)
+        assertEquals(121.518530, decoded[1].lon, 1e-6)
+
+        val stops = (1..50).map { i ->
+            RawBusStop(
+                id = i,
+                routeId = 19178,
+                nameZh = "站$i",
+                nameEn = "Stop $i",
+                seqNo = i,
+                goBack = 0,
+                longitude = 121.5 + i * 0.001,
+                latitude = 25.0 + i * 0.001,
+                address = "",
+            )
+        }
+        val chunks = OsmRoadRouteGenerator.chunkStopsWithOverlap(stops, maxChunkSize = 25)
+        assertEquals(3, chunks.size)
+        assertEquals(25, chunks[0].size)
+        assertEquals(chunks[0].last().id, chunks[1].first().id)
+        assertEquals(chunks[1].last().id, chunks[2].first().id)
+        assertEquals(50, chunks.last().last().id)
+    }
+
+    @Test
+    fun staticDataStore_generatesMissingRouteAndKeepsCanonicalEtag() = runBlocking {
+        val meta260 = RouteMetaRecord(
+            id = 19178,
+            path_attribute_id = 161498,
+            name_zh = "260區預",
+            name_en = "260 Shuttle Reserve",
+            path_attribute_name = "260區預",
+            departure_zh = "陽明山",
+            destination_zh = "臺北車站",
+            provider_name = "大都會客運",
+        )
+        val stops = mapOf(
+            19178 to listOf(
+                RawBusStop(1, 19178, "陽明山總站", "", 1, 0, 121.54603, 25.15148, ""),
+                RawBusStop(2, 19178, "臺北車站", "", 2, 0, 121.51753, 25.04625, ""),
+            ),
+        )
+        val upstream = ConfigurableFakeBusUpstream(
+            routeCatalog = RouteCatalogData(
+                byId = mapOf(19178 to meta260),
+                pathAttrToMainId = mapOf(161498 to 19178, 19178 to 19178),
+            ),
+            stops = stops,
+            shapes = emptyList(),
+            liveBusProvider = { null },
+            estimateProvider = { emptyMap() },
+        )
+        val generatedLine = CoordPacker.encodePolyline(
+            listOf(25.15148 to 121.54603, 25.10000 to 121.53000, 25.04625 to 121.51753),
+        )
+        var genCalls = 0
+        val fakeGen = object : RoutePathGenerator {
+            override suspend fun generateRouteShape(
+                routeId: Int,
+                stopsByDirection: Map<Int, List<RawBusStop>>,
+            ): List<SubRouteShape> {
+                genCalls++
+                return listOf(
+                    SubRouteShape(
+                        sub_route_id = 0,
+                        go_back = 0,
+                        polylines = listOf(generatedLine)
+                    )
+                )
+            }
+        }
+        val clockMs = AtomicLong(1_000_000L)
+        val store = StaticDataStore(
+            upstream = upstream,
+            ttlMillis = 100L,
+            clock = clockMs::get,
+            routePathGenerator = fakeGen,
+        )
+
+        val bundle1 = store.getStaticBundle()
+        val shape1 = store.getRouteShape(19178)
+        assertNotNull(shape1)
+        assertEquals(1, genCalls)
+        val decodedShape = RouteShapeResponse.ADAPTER.decode(shape1!!.bytes)
+        assertEquals(1, decodedShape.shapes.size)
+        val allShapes = store.getAllRouteShapes()
+        val batch = BatchRouteShapesResponse.ADAPTER.decode(allShapes.bytes)
+        assertEquals(1, batch.routes.size)
+
+        // Advance past TTL with identical upstream data -> canonical ETag stays identical
+        clockMs.addAndGet(500L)
+        val bundle2 = store.getStaticBundle()
+        assertEquals(bundle1.etag, bundle2.etag)
+        val manifest = store.getStaticManifest("\"yb-etag\"")
+        assertEquals(bundle1.etag, manifest.bundle_etag)
+        assertEquals(allShapes.etag, manifest.shapes_etag)
+        assertEquals("\"yb-etag\"", manifest.youbike_etag)
+    }
+
+    @Test
+    fun sqliteStoreAndArrivalTracker_dedupesDwellSupportsGpsFallbackAndPrunes() {
+        BackendSqliteStore.openInMemory().use { db ->
+            val nowMs = 1_767_200_000_000L
+            val routeMeta = RouteMetaRecord(id = 101, path_attribute_id = 1010, name_zh = "307")
+            val catalog = RouteCatalogData(
+                byId = mapOf(101 to routeMeta),
+                pathAttrToMainId = mapOf(101 to 101, 1010 to 101),
+            )
+            val stopA = RawBusStop(5001, 101, "臺北車站", "", 1, 0, 121.51753, 25.04625, "")
+            val stopB = RawBusStop(5002, 101, "中華路北站", "", 2, 0, 121.50900, 25.04400, "")
+            val stopsById = mapOf(5001 to stopA, 5002 to stopB)
+            val stopsByRouteDir = mapOf((101 to 0) to listOf(stopA, stopB))
+
+            val clockMs = AtomicLong(nowMs)
+            val tracker = BusArrivalTracker(db, retentionDays = 7, clock = clockMs::get)
+
+            // 1. Official CarOnStop == 1 (encoded as 2) at stopA
+            val atStopA = BusRecord(
+                bus_id = "EAA-105",
+                main_route_id = 101,
+                go_back = 0,
+                lat_e6 = CoordPacker.toE6(25.04625),
+                lon_e6 = CoordPacker.toE6(121.51753),
+                stop_id = 5001,
+                car_on_stop = 2,
+                data_time_epoch_ms = nowMs,
+                occupancy_level = 2,
+            )
+            assertEquals(
+                1,
+                tracker.onBusBatch(mapOf("EAA-105" to atStopA), catalog, stopsById, stopsByRouteDir)
+            )
+            // Dwelling at same stop -> deduplicated (0 new rows)
+            clockMs.addAndGet(5_000L)
+            assertEquals(
+                0,
+                tracker.onBusBatch(
+                    mapOf("EAA-105" to atStopA.copy(data_time_epoch_ms = nowMs + 5_000L)),
+                    catalog,
+                    stopsById,
+                    stopsByRouteDir
+                )
+            )
+            // Departed stopA
+            assertEquals(
+                0,
+                tracker.onBusBatch(
+                    mapOf(
+                        "EAA-105" to atStopA.copy(
+                            car_on_stop = 1,
+                            data_time_epoch_ms = nowMs + 10_000L
+                        )
+                    ), catalog, stopsById, stopsByRouteDir
+                )
+            )
+            // Re-entering stopA within 3-minute cooldown -> deduplicated
+            assertEquals(
+                0,
+                tracker.onBusBatch(
+                    mapOf("EAA-105" to atStopA.copy(data_time_epoch_ms = nowMs + 60_000L)),
+                    catalog,
+                    stopsById,
+                    stopsByRouteDir
+                )
+            )
+
+            // 2. GPS proximity fallback (stop_id == 0) arriving at stopB
+            val gpsAtB = BusRecord(
+                bus_id = "EAA-105",
+                main_route_id = 101,
+                go_back = 0,
+                lat_e6 = CoordPacker.toE6(25.04405),
+                lon_e6 = CoordPacker.toE6(121.50902),
+                stop_id = 0,
+                data_time_epoch_ms = nowMs + 300_000L,
+            )
+            assertEquals(
+                1,
+                tracker.onBusBatch(mapOf("EAA-105" to gpsAtB), catalog, stopsById, stopsByRouteDir)
+            )
+
+            // Query by normalized plate + pagination
+            val (busEvents, hasMoreBus) = db.queryBusArrivals(
+                "eaa105",
+                nowMs - 1000,
+                nowMs + 600_000L,
+                null,
+                null,
+                1
+            )
+            assertEquals(1, busEvents.size)
+            assertTrue(hasMoreBus)
+            assertEquals(5002, busEvents[0].stop_id)
+
+            val (page2, hasMore2) = db.queryBusArrivals(
+                "eaa105",
+                nowMs - 1000,
+                nowMs + 600_000L,
+                busEvents[0].arrived_at_ms,
+                null,
+                10
+            )
+            assertEquals(1, page2.size)
+            assertFalse(hasMore2)
+            assertEquals(5001, page2[0].stop_id)
+
+            // Query by station stopIds
+            val (stEvents, _) = db.queryStationArrivals(
+                null,
+                listOf(5001),
+                null,
+                null,
+                nowMs - 1000,
+                nowMs + 600_000L,
+                null,
+                10
+            )
+            assertEquals(1, stEvents.size)
+            assertEquals("EAA-105", stEvents[0].bus_id)
+
+            // Suggestions
+            val suggestions = db.suggestBuses("EAA", nowMs - 1000, 10)
+            assertEquals(1, suggestions.size)
+            assertEquals(2, suggestions[0].arrival_count)
+
+            // Generated shape cache round-trip
+            db.putGeneratedRouteShape(19178, "hash-a", byteArrayOf(1, 2, 3), nowMs)
+            assertTrue(
+                db.getGeneratedRouteShape(19178, "hash-a")!!.contentEquals(byteArrayOf(1, 2, 3))
+            )
+            assertNull(db.getGeneratedRouteShape(19178, "hash-b"))
+
+            // Pruning old records
+            db.insertArrivalsBatch(
+                listOf(
+                    BusArrivalEventRecord(
+                        bus_id = "OLD-1",
+                        route_id = 101,
+                        route_name = "307",
+                        go_back = 0,
+                        stop_id = 5001,
+                        stop_name = "臺北車站",
+                        arrived_at_ms = nowMs - 8L * 86_400_000L,
+                    ),
+                ),
+            )
+            val deleted = db.pruneArrivalsBefore(nowMs - 7L * 86_400_000L)
+            assertEquals(1, deleted)
+            assertEquals(2L, db.totalArrivalRowCount())
+        }
+    }
+
+    @Test
+    fun staticManifestShapesAndHistoryEndpoints_workOverHttp() = testApplication {
+        val db = BackendSqliteStore.openInMemory()
+        val nowMs = 1_767_200_000_000L
+        db.insertArrivalsBatch(
+            listOf(
+                BusArrivalEventRecord(
+                    bus_id = "EAA-200",
+                    route_id = 101,
+                    route_name = "307",
+                    go_back = 0,
+                    stop_id = 5001,
+                    stop_name = "臺北車站",
+                    arrived_at_ms = nowMs - 60_000L,
+                ),
+            ),
+        )
+        val upstream = ConfigurableFakeBusUpstream(
+            routeCatalog = RouteCatalogData(
+                byId = mapOf(
+                    101 to RouteMetaRecord(
+                        id = 101,
+                        path_attribute_id = 1010,
+                        name_zh = "307"
+                    )
+                ),
+                pathAttrToMainId = mapOf(101 to 101, 1010 to 101),
+            ),
+            stops = mapOf(
+                101 to listOf(
+                    RawBusStop(
+                        5001,
+                        101,
+                        "臺北車站",
+                        "",
+                        1,
+                        0,
+                        121.5175,
+                        25.0462,
+                        ""
+                    )
+                )
+            ),
+            shapes = listOf(RawBusShape(101, 1010, 0, "LINESTRING (121.51 25.04, 121.52 25.05)")),
+            liveBusProvider = { null },
+            estimateProvider = { emptyMap() },
+        )
+        application {
+            taipeiBusBackendModule(
+                busUpstream = upstream,
+                youBikeUpstream = FakeYouBikeUpstream(),
+                config = BackendConfig(
+                    busPollIntervalMs = 200L,
+                    etaPollIntervalMs = 200L,
+                    youBikePollIntervalMs = 200L,
+                    continuousBusPolling = false,
+                ),
+                clock = { nowMs },
+                sqliteStore = db,
+                closeSqliteOnStop = true,
+            )
+        }
+
+        val manifestResp = client.get("/v1/static/manifest")
+        assertEquals(HttpStatusCode.OK, manifestResp.status)
+        val manifest = StaticManifest.ADAPTER.decode(manifestResp.bodyAsBytes())
+        assertTrue(manifest.bundle_etag.isNotBlank())
+        assertTrue(manifest.shapes_etag.isNotBlank())
+
+        val shapesResp = client.get("/v1/static/shapes")
+        assertEquals(HttpStatusCode.OK, shapesResp.status)
+        assertEquals(manifest.shapes_etag, shapesResp.headers[HttpHeaders.ETag])
+        val shapes304 = client.get("/v1/static/shapes") {
+            header(HttpHeaders.IfNoneMatch, manifest.shapes_etag)
+        }
+        assertEquals(HttpStatusCode.NotModified, shapes304.status)
+
+        val busHistResp = client.get("/v1/history/bus?busId=eaa200")
+        assertEquals(HttpStatusCode.OK, busHistResp.status)
+        val busHist = ArrivalHistoryResponse.ADAPTER.decode(busHistResp.bodyAsBytes())
+        assertEquals(1, busHist.events.size)
+        assertEquals("臺北車站", busHist.events[0].stop_name)
+
+        val stHistResp = client.get("/v1/history/station?stopIds=5001")
+        assertEquals(HttpStatusCode.OK, stHistResp.status)
+        val stHist = ArrivalHistoryResponse.ADAPTER.decode(stHistResp.bodyAsBytes())
+        assertEquals(1, stHist.events.size)
+        assertEquals("EAA-200", stHist.events[0].bus_id)
+
+        val suggestResp = client.get("/v1/history/buses/suggest?q=200")
+        assertEquals(HttpStatusCode.OK, suggestResp.status)
+        val suggestions = ArrivalBusSuggestionsResponse.ADAPTER.decode(suggestResp.bodyAsBytes())
+        assertEquals(listOf("EAA-200"), suggestions.buses.map { it.bus_id })
     }
 }
 

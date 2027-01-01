@@ -1,16 +1,21 @@
 package com.example.taipeibus.backend
 
 import com.example.taipeibus.backend.routes.healthRoute
+import com.example.taipeibus.backend.routes.historyRoutes
 import com.example.taipeibus.backend.routes.liveWsRoute
 import com.example.taipeibus.backend.routes.staticRoutes
+import com.example.taipeibus.backend.state.BusArrivalTracker
 import com.example.taipeibus.backend.state.DemandDrivenPoller
 import com.example.taipeibus.backend.state.LiveStateStore
 import com.example.taipeibus.backend.state.PollerConfig
 import com.example.taipeibus.backend.state.StaticDataStore
+import com.example.taipeibus.backend.storage.BackendSqliteStore
 import com.example.taipeibus.backend.upstream.BusUpstreamClient
 import com.example.taipeibus.backend.upstream.BusUpstreamSource
 import com.example.taipeibus.backend.upstream.CompositeBusUpstreamSource
 import com.example.taipeibus.backend.upstream.NamedBusSource
+import com.example.taipeibus.backend.upstream.OsmRoadRouteGenerator
+import com.example.taipeibus.backend.upstream.RoutePathGenerator
 import com.example.taipeibus.backend.upstream.YouBikeUpstreamClient
 import com.example.taipeibus.backend.upstream.YouBikeUpstreamSource
 import io.ktor.http.HttpStatusCode
@@ -39,6 +44,7 @@ import kotlinx.coroutines.cancel
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import org.slf4j.LoggerFactory
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
@@ -49,6 +55,14 @@ data class BackendConfig(
     val host: String = System.getenv("HOST") ?: "0.0.0.0",
     val busPollIntervalMs: Long = (System.getenv("BUS_POLL_MS")?.toLongOrNull() ?: PollerConfig.DEFAULT_BUS_POLL_MS)
         .coerceAtLeast(PollerConfig.MIN_SAFE_BUS_POLL_MS),
+    val idleBusPollIntervalMs: Long = (System.getenv("IDLE_BUS_POLL_MS")?.toLongOrNull()
+        ?: PollerConfig.DEFAULT_IDLE_BUS_POLL_MS)
+        .coerceAtLeast(PollerConfig.MIN_SAFE_BUS_POLL_MS),
+    val continuousBusPolling: Boolean = System.getenv("CONTINUOUS_BUS_POLLING")
+        ?.lowercase() != "false",
+    val arrivalRetentionDays: Int = (System.getenv("ARRIVAL_RETENTION_DAYS")?.toIntOrNull()
+        ?: 7).coerceIn(1, 30),
+    val dataDir: String? = System.getenv("DATA_DIR")?.takeIf { it.isNotBlank() },
     val etaPollIntervalMs: Long = (System.getenv("ETA_POLL_MS")?.toLongOrNull() ?: PollerConfig.DEFAULT_ETA_POLL_MS)
         .coerceAtLeast(PollerConfig.MIN_SAFE_ETA_POLL_MS),
     val youBikePollIntervalMs: Long = (System.getenv("YOUBIKE_POLL_MS")?.toLongOrNull() ?: PollerConfig.DEFAULT_YOUBIKE_POLL_MS)
@@ -61,15 +75,23 @@ data class BackendConfig(
         ?: BusUpstreamClient.TAIPEI_BASE_URL,
     val newTaipeiBusBaseUrl: String = System.getenv("NEW_TAIPEI_BUS_BASE_URL")?.takeIf { it.isNotBlank() }
         ?: BusUpstreamClient.NEW_TAIPEI_BASE_URL,
+    val valhallaUrl: String = System.getenv("VALHALLA_URL")?.takeIf { it.isNotBlank() }
+        ?: OsmRoadRouteGenerator.DEFAULT_VALHALLA_URL,
+    val osrmBaseUrl: String = System.getenv("OSRM_BASE_URL")?.takeIf { it.isNotBlank() }
+        ?: OsmRoadRouteGenerator.DEFAULT_OSRM_BASE_URL,
 )
 
 fun main() {
     val config = BackendConfig()
     appLogger.info(
-        "Starting TaipeiBus backend on {}:{} (bus={}ms, eta={}ms, youbike={}ms, idleGrace={}ms)",
+        "Starting TaipeiBus backend on {}:{} (bus={}ms, idleBus={}ms, continuous={}, retention={}d, dataDir={}, eta={}ms, youbike={}ms, idleGrace={}ms)",
         config.host,
         config.port,
         config.busPollIntervalMs,
+        config.idleBusPollIntervalMs,
+        config.continuousBusPolling,
+        config.arrivalRetentionDays,
+        config.dataDir ?: "(none)",
         config.etaPollIntervalMs,
         config.youBikePollIntervalMs,
         config.idleGraceMs,
@@ -88,6 +110,26 @@ fun main() {
         ),
     )
 
+    val sqliteStore = config.dataDir?.let { dir ->
+        val dbFile = File(dir, BackendSqliteStore.DEFAULT_DB_FILE_NAME)
+        runCatching { BackendSqliteStore(dbFile.absolutePath) }
+            .onFailure { err ->
+                appLogger.error(
+                    "Failed to open SQLite store at {}: {}",
+                    dbFile.absolutePath,
+                    err.message,
+                    err
+                )
+            }
+            .getOrNull()
+    }
+    val routePathGenerator = OsmRoadRouteGenerator(
+        httpClient = httpClient,
+        sqliteStore = sqliteStore,
+        valhallaUrl = config.valhallaUrl,
+        osrmBaseUrl = config.osrmBaseUrl,
+    )
+
     val server = embeddedServer(
         factory = CIO,
         port = config.port,
@@ -97,6 +139,9 @@ fun main() {
             busUpstream = busUpstream,
             youBikeUpstream = YouBikeUpstreamClient(httpClient),
             config = config,
+            sqliteStore = sqliteStore,
+            routePathGenerator = routePathGenerator,
+            closeSqliteOnStop = true,
         )
     }
 
@@ -117,14 +162,26 @@ fun Application.taipeiBusBackendModule(
     youBikeUpstream: YouBikeUpstreamSource,
     config: BackendConfig = BackendConfig(),
     clock: () -> Long = System::currentTimeMillis,
+    sqliteStore: BackendSqliteStore? = null,
+    routePathGenerator: RoutePathGenerator? = null,
+    closeSqliteOnStop: Boolean = false,
 ) {
     val backendScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val staticStore = StaticDataStore(
         upstream = busUpstream,
         ttlMillis = config.staticTtlMs,
         clock = clock,
+        routePathGenerator = routePathGenerator,
+        backgroundScope = if (routePathGenerator != null) backendScope else null,
     )
     val liveStore = LiveStateStore(clock = clock)
+    val arrivalTracker = sqliteStore?.let {
+        BusArrivalTracker(
+            sqliteStore = it,
+            retentionDays = config.arrivalRetentionDays,
+            clock = clock,
+        )
+    }
     val poller = DemandDrivenPoller(
         scope = backendScope,
         busUpstream = busUpstream,
@@ -133,15 +190,26 @@ fun Application.taipeiBusBackendModule(
         liveStore = liveStore,
         config = PollerConfig(
             busPollIntervalMs = config.busPollIntervalMs,
+            idleBusPollIntervalMs = config.idleBusPollIntervalMs,
+            continuousBusPolling = config.continuousBusPolling,
             etaPollIntervalMs = config.etaPollIntervalMs,
             youBikePollIntervalMs = config.youBikePollIntervalMs,
             idleGraceMs = config.idleGraceMs,
         ),
         clock = clock,
+        arrivalTracker = arrivalTracker,
+        arrivalHistoryCountProvider = {
+            sqliteStore?.let { runCatching { it.totalArrivalRowCount() }.getOrDefault(0L) } ?: 0L
+        },
     )
+
+    poller.startContinuousBusPollingIfEnabled()
 
     monitor.subscribe(ApplicationStopped) {
         backendScope.cancel()
+        if (closeSqliteOnStop) {
+            sqliteStore?.close()
+        }
     }
 
     install(CallLogging)
@@ -180,6 +248,12 @@ fun Application.taipeiBusBackendModule(
                 liveStore = liveStore,
                 poller = poller,
                 apiKey = config.apiKey,
+            )
+            historyRoutes(
+                sqliteStore = sqliteStore,
+                retentionDays = config.arrivalRetentionDays,
+                apiKey = config.apiKey,
+                clock = clock,
             )
             liveWsRoute(
                 poller = poller,

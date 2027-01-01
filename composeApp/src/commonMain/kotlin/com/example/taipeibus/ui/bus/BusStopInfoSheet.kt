@@ -71,6 +71,7 @@ import taipeibus.composeapp.generated.resources.cd_clear_passing_stop_filter
 import taipeibus.composeapp.generated.resources.cd_disable_sort_by_eta
 import taipeibus.composeapp.generated.resources.cd_enable_sort_by_eta
 import taipeibus.composeapp.generated.resources.cd_favorite_stop
+import taipeibus.composeapp.generated.resources.cd_stop_arrival_history
 import taipeibus.composeapp.generated.resources.cd_unfavorite_stop
 import taipeibus.composeapp.generated.resources.route_stops_loading
 import taipeibus.composeapp.generated.resources.search_line_active_count
@@ -101,6 +102,7 @@ fun BusStopInfoSheet(
     onSelectCluster: (String) -> Unit,
     onSelectRouteFromStop: (StopRouteEntry) -> Unit,
     onToggleFavoriteStop: () -> Unit,
+    onOpenHistory: () -> Unit = {},
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     passingStopFilter: String? = null,
@@ -272,6 +274,21 @@ fun BusStopInfoSheet(
                     contentDescription = stringResource(
                         if (isStopFavorited) Res.string.cd_unfavorite_stop else Res.string.cd_favorite_stop,
                     ),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            FilledIconButton(
+                onClick = onOpenHistory,
+                colors = IconButtonDefaults.filledIconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    imageVector = AppIcons.History,
+                    contentDescription = stringResource(Res.string.cd_stop_arrival_history),
                     modifier = Modifier.size(18.dp),
                 )
             }

@@ -1,6 +1,7 @@
 package com.example.taipeibus.ui
 
 import com.example.taipeibus.data.AppSettings
+import com.example.taipeibus.data.ArrivalHistoryUiState
 import com.example.taipeibus.data.BusInfo
 import com.example.taipeibus.data.BusRouteMeta
 import com.example.taipeibus.data.BusSearchResults
@@ -144,6 +145,9 @@ data class BusMapUiState(
     val tileUpdateProgress: TileUpdateProgressState = TileUpdateProgressState(),
     // In-app update (Android GitHub Releases)
     val appUpdateState: AppUpdateState = AppUpdateState(),
+    // 7-day bus arrival history screen
+    val isArrivalHistoryOpen: Boolean = false,
+    val arrivalHistory: ArrivalHistoryUiState = ArrivalHistoryUiState(),
 ) {
     val selectedBus: BusInfo?
         get() = (selection as? MapSelectionState.BusSelected)?.bus
@@ -283,6 +287,7 @@ data class BusMapUiState(
     val canNavigateBack: Boolean
         get() = appUpdateState.showDialog ||
                 favoritePickerItem != null ||
+                isArrivalHistoryOpen ||
                 isCollectionsOpen ||
                 isSettingsOpen ||
                 isSearchOpen ||

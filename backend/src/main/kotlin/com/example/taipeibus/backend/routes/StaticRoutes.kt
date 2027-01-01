@@ -5,6 +5,7 @@ import com.example.taipeibus.backend.state.DemandDrivenPoller
 import com.example.taipeibus.backend.state.LiveStateStore
 import com.example.taipeibus.backend.state.StaticDataStore
 import com.example.taipeibus.proto.v1.BusSearchResponse
+import com.example.taipeibus.proto.v1.StaticManifest
 import com.example.taipeibus.shared.TaipeiTrunkRouteAliases
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -24,9 +25,30 @@ fun Route.staticRoutes(
     poller: DemandDrivenPoller,
     apiKey: String? = null,
 ) {
+    get("/v1/static/manifest") {
+        if (!checkApiKey(call, apiKey)) return@get
+        var ybPayload = liveStore.youBikeStaticCatalogPayload()
+        if (ybPayload == null) {
+            poller.ensureYouBikeFresh()
+            ybPayload = liveStore.youBikeStaticCatalogPayload()
+        }
+        val manifest = staticStore.getStaticManifest(ybPayload?.etag.orEmpty())
+        call.response.header(HttpHeaders.CacheControl, "no-cache")
+        call.respondBytes(
+            bytes = StaticManifest.ADAPTER.encode(manifest),
+            contentType = PROTOBUF_CONTENT_TYPE,
+        )
+    }
+
     get("/v1/static/bundle") {
         if (!checkApiKey(call, apiKey)) return@get
         val payload = staticStore.getStaticBundle()
+        respondWithEtag(call, payload, cacheControl = "public, max-age=3600")
+    }
+
+    get("/v1/static/shapes") {
+        if (!checkApiKey(call, apiKey)) return@get
+        val payload = staticStore.getAllRouteShapes()
         respondWithEtag(call, payload, cacheControl = "public, max-age=3600")
     }
 

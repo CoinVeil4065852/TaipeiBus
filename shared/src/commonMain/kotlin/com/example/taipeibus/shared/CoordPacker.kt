@@ -113,6 +113,70 @@ object TaipeiTimeUtils {
         return sb.toString()
     }
 
+    /**
+     * Returns the UTC epoch-millisecond timestamp for 00:00:00 of the Asia/Taipei (UTC+08:00)
+     * calendar day containing [epochMillis].
+     */
+    fun taipeiDayStartMillis(epochMillis: Long): Long {
+        val localMs = epochMillis + TAIPEI_UTC_OFFSET_MS
+        val dayIndex = localMs.floorDiv(86_400_000L)
+        return dayIndex * 86_400_000L - TAIPEI_UTC_OFFSET_MS
+    }
+
+    /**
+     * Formats an epoch-millisecond timestamp into "MM/DD" in Asia/Taipei (UTC+08:00).
+     */
+    fun formatTaipeiMonthDay(epochMillis: Long): String {
+        val localSeconds = (epochMillis + TAIPEI_UTC_OFFSET_MS).floorDiv(1000L)
+        val days = localSeconds.floorDiv(86_400L)
+        val (_, month, day) = civilFromDays(days)
+        val sb = StringBuilder(5)
+        appendPadded(sb, month, 2)
+        sb.append('/')
+        appendPadded(sb, day, 2)
+        return sb.toString()
+    }
+
+    /**
+     * Formats an epoch-millisecond timestamp into "MM/DD HH:mm:ss" in Asia/Taipei (UTC+08:00).
+     */
+    fun formatTaipeiMonthDayTime(epochMillis: Long): String {
+        val localSeconds = (epochMillis + TAIPEI_UTC_OFFSET_MS).floorDiv(1000L)
+        val days = localSeconds.floorDiv(86_400L)
+        val secOfDay = localSeconds.mod(86_400L).toInt()
+        val hour = secOfDay / 3600
+        val minute = (secOfDay % 3600) / 60
+        val second = secOfDay % 60
+        val (_, month, day) = civilFromDays(days)
+        val sb = StringBuilder(14)
+        appendPadded(sb, month, 2)
+        sb.append('/')
+        appendPadded(sb, day, 2)
+        sb.append(' ')
+        appendPadded(sb, hour, 2)
+        sb.append(':')
+        appendPadded(sb, minute, 2)
+        sb.append(':')
+        appendPadded(sb, second, 2)
+        return sb.toString()
+    }
+
+    /**
+     * Normalizes a Taiwan bus license plate for case/separator-insensitive matching.
+     */
+    fun normalizePlate(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            if (ch == '-' || ch == '_' || ch == '－' || ch == '–' || ch == '—' ||
+                ch == '―' || ch == '‐' || ch == '‑' || ch == '−' || ch.isWhitespace()
+            ) {
+                continue
+            }
+            sb.append(if (ch in 'a'..'z') (ch - 32) else ch)
+        }
+        return sb.toString()
+    }
+
     private fun appendPadded(sb: StringBuilder, value: Int, width: Int) {
         val s = value.toString()
         for (i in s.length until width) sb.append('0')

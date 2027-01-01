@@ -76,6 +76,7 @@ import taipeibus.composeapp.generated.resources.bus_located_at_format
 import taipeibus.composeapp.generated.resources.bus_occupancy_unknown
 import taipeibus.composeapp.generated.resources.bus_occupancy_with_count_format
 import taipeibus.composeapp.generated.resources.bus_speed_format
+import taipeibus.composeapp.generated.resources.cd_bus_arrival_history
 import taipeibus.composeapp.generated.resources.cd_bus_occupancy
 import taipeibus.composeapp.generated.resources.cd_favorite_bus
 import taipeibus.composeapp.generated.resources.cd_follow_bus
@@ -100,6 +101,7 @@ fun SelectedBusInfoCard(
     onToggleFavorite: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleFollowBus: () -> Unit,
+    onOpenHistory: () -> Unit = {},
     onSelectStop: (BusStop) -> Unit,
     onViewedStopChanged: (BusStop?) -> Unit = {},
     onOpenRouteDrawer: () -> Unit,
@@ -245,6 +247,21 @@ fun SelectedBusInfoCard(
                         contentDescription = stringResource(
                             if (isFollowingBus) Res.string.cd_stop_follow_bus else Res.string.cd_follow_bus,
                         ),
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+
+                FilledIconButton(
+                    onClick = onOpenHistory,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.History,
+                        contentDescription = stringResource(Res.string.cd_bus_arrival_history),
                         modifier = Modifier.size(17.dp),
                     )
                 }

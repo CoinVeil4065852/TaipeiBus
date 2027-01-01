@@ -24,8 +24,8 @@ RUN --mount=type=cache,target=/root/.gradle \
 # Runtime stage targets the container architecture (linux/arm64 on Oracle Cloud ARM)
 FROM eclipse-temurin:21-jre-alpine AS runtime
 
-RUN addgroup -S app && adduser -S app -G app \
-    && mkdir -p /app \
+RUN addgroup -g 10001 -S app && adduser -u 10001 -S app -G app \
+    && mkdir -p /app/data \
     && chown -R app:app /app
 
 WORKDIR /app
@@ -42,4 +42,5 @@ ENTRYPOINT ["java", \
     "-XX:+UseContainerSupport", \
     "-XX:MaxRAMPercentage=75.0", \
     "-Djava.security.egd=file:/dev/./urandom", \
+    "-Dorg.sqlite.tmpdir=/tmp", \
     "-jar", "/app/taipeibus-backend.jar"]

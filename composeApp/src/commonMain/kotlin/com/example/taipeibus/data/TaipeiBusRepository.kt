@@ -8,10 +8,13 @@ import com.example.taipeibus.platform.PlatformLock
 import com.example.taipeibus.platform.currentTimeMillis
 import com.example.taipeibus.platform.ioDispatcher
 import com.example.taipeibus.platform.withPlatformLock
+import com.example.taipeibus.proto.v1.ArrivalBusSuggestionsResponse
+import com.example.taipeibus.proto.v1.ArrivalHistoryResponse
 import com.example.taipeibus.proto.v1.BatchRouteShapesResponse
 import com.example.taipeibus.proto.v1.BusSearchResponse
 import com.example.taipeibus.proto.v1.RouteShapeResponse
 import com.example.taipeibus.proto.v1.StaticBundle
+import com.example.taipeibus.proto.v1.StaticManifest
 import com.example.taipeibus.proto.v1.YouBikeStaticCatalog
 import com.example.taipeibus.shared.CoordPacker
 import kotlinx.coroutines.CancellationException
@@ -39,6 +42,7 @@ class TaipeiBusRepository(
 
     private val staticMutex = Mutex()
     private val youBikeCatalogMutex = Mutex()
+    private val allShapesMutex = Mutex()
     private val shapeFetchMutex = Mutex()
     private val livePersistMutex = Mutex()
     private val shapeCacheLock = PlatformLock()
@@ -73,6 +77,9 @@ class TaipeiBusRepository(
 
     @Volatile
     private var youBikeCatalogLoadedAtMs: Long = 0L
+
+    @Volatile
+    private var allShapesSyncedAtMs: Long = 0L
 
     @Volatile
     private var hasYouBikeStaticCatalog: Boolean = false
@@ -419,6 +426,329 @@ class TaipeiBusRepository(
                 }
             }
         }
+
+    suspend fun syncAllStaticDatasetsIfChanged(
+        forceCheck: Boolean = false,
+        forceBundleRefresh: Boolean = false,
+    ): Boolean = withContext(ioDispatcher) {
+        val now = currentTimeMillis()
+        val bundleRecord = runCatching {
+            localDb.getBlob(PlatformLocalCacheStore.KEY_STATIC_BUNDLE)
+        }.getOrNull()
+        val shapesMetaRecord = runCatching {
+            localDb.getBlob(PlatformLocalCacheStore.KEY_ALL_ROUTE_SHAPES)
+        }.getOrNull()
+        val ybMetaRecord = runCatching {
+            localDb.getBlob(PlatformLocalCacheStore.KEY_YOUBIKE_CATALOG)
+        }.getOrNull()
+
+        if (shapesMetaRecord != null && shapesMetaRecord.etag.isNotBlank()) {
+            allShapesSyncedAtMs = shapesMetaRecord.updatedAtMs
+        }
+
+        val allPresentAndFresh = !forceCheck &&
+                !forceBundleRefresh &&
+                bundleRecord != null && bundleRecord.bytes.isNotEmpty() &&
+                shapesMetaRecord != null && shapesMetaRecord.etag.isNotBlank() &&
+                ybMetaRecord != null && ybMetaRecord.etag.isNotBlank() &&
+                hasYouBikeStaticCatalog &&
+                (now - bundleRecord.updatedAtMs) < STATIC_MANIFEST_CHECK_INTERVAL_MS &&
+                (now - shapesMetaRecord.updatedAtMs) < STATIC_MANIFEST_CHECK_INTERVAL_MS &&
+                (now - ybMetaRecord.updatedAtMs) < STATIC_MANIFEST_CHECK_INTERVAL_MS
+
+        if (allPresentAndFresh) {
+            staticBundleLoadedAtMs = bundleRecord.updatedAtMs
+            allShapesSyncedAtMs = shapesMetaRecord.updatedAtMs
+            youBikeCatalogLoadedAtMs = ybMetaRecord.updatedAtMs
+            return@withContext true
+        }
+
+        val manifestResp = runCatching {
+            httpClient.getBytes(path = "/v1/static/manifest")
+        }.getOrNull()
+
+        if (manifestResp != null && manifestResp.isSuccessful && manifestResp.body != null) {
+            val manifest =
+                runCatching { StaticManifest.ADAPTER.decode(manifestResp.body) }.getOrNull()
+            if (manifest != null) {
+                val ts = currentTimeMillis()
+                // 1. StaticBundle
+                if (!forceBundleRefresh &&
+                    bundleRecord != null &&
+                    bundleRecord.bytes.isNotEmpty() &&
+                    manifest.bundle_etag.isNotBlank() &&
+                    bundleRecord.etag == manifest.bundle_etag
+                ) {
+                    if (uniqueRoutesList.isEmpty()) {
+                        runCatching { applyStaticBundle(StaticBundle.ADAPTER.decode(bundleRecord.bytes)) }
+                    }
+                    runCatching {
+                        localDb.touchBlobTimestamp(
+                            PlatformLocalCacheStore.KEY_STATIC_BUNDLE,
+                            ts
+                        )
+                    }
+                    staticBundleLoadedAtMs = ts
+                } else {
+                    runCatching { ensureStaticBundleLoaded(forceRefresh = true) }
+                }
+
+                // 2. All route shapes (single bulk sync, cached offline permanently until ETag changes)
+                if (shapesMetaRecord != null &&
+                    shapesMetaRecord.etag.isNotBlank() &&
+                    manifest.shapes_etag.isNotBlank() &&
+                    shapesMetaRecord.etag == manifest.shapes_etag
+                ) {
+                    runCatching {
+                        localDb.touchBlobTimestamp(
+                            PlatformLocalCacheStore.KEY_ALL_ROUTE_SHAPES,
+                            ts
+                        )
+                    }
+                    allShapesSyncedAtMs = ts
+                } else {
+                    runCatching { syncAllRouteShapesBulk(expectedEtag = manifest.shapes_etag) }
+                }
+
+                // 3. YouBike static catalog
+                if (ybMetaRecord != null &&
+                    ybMetaRecord.etag.isNotBlank() &&
+                    hasYouBikeStaticCatalog &&
+                    manifest.youbike_etag.isNotBlank() &&
+                    ybMetaRecord.etag == manifest.youbike_etag
+                ) {
+                    runCatching {
+                        localDb.touchBlobTimestamp(
+                            PlatformLocalCacheStore.KEY_YOUBIKE_CATALOG,
+                            ts
+                        )
+                    }
+                    youBikeCatalogLoadedAtMs = ts
+                } else if (manifest.youbike_etag.isNotBlank() || !hasYouBikeStaticCatalog) {
+                    runCatching { ensureYouBikeStaticCatalogLoaded(forceRefresh = true) }
+                }
+                return@withContext true
+            }
+        }
+
+        // Fallback for older backends without /v1/static/manifest or temporary network errors.
+        runCatching { ensureStaticBundleLoaded(forceRefresh = forceBundleRefresh) }
+        runCatching { ensureYouBikeStaticCatalogLoaded(forceRefresh = false) }
+        false
+    }
+
+    private suspend fun syncAllRouteShapesBulk(expectedEtag: String? = null) {
+        allShapesMutex.withLock {
+            val existingMeta = runCatching {
+                localDb.getBlob(PlatformLocalCacheStore.KEY_ALL_ROUTE_SHAPES)
+            }.getOrNull()
+            val savedEtag = existingMeta?.etag?.takeIf { it.isNotBlank() }
+            if (!expectedEtag.isNullOrBlank() && savedEtag == expectedEtag) {
+                val ts = currentTimeMillis()
+                runCatching {
+                    localDb.touchBlobTimestamp(
+                        PlatformLocalCacheStore.KEY_ALL_ROUTE_SHAPES,
+                        ts
+                    )
+                }
+                allShapesSyncedAtMs = ts
+                return@withLock
+            }
+            val resp = httpClient.getBytes(
+                path = "/v1/static/shapes",
+                ifNoneMatch = savedEtag,
+            )
+            when {
+                resp.code == 304 -> {
+                    val ts = currentTimeMillis()
+                    runCatching {
+                        localDb.touchBlobTimestamp(
+                            PlatformLocalCacheStore.KEY_ALL_ROUTE_SHAPES,
+                            ts
+                        )
+                    }
+                    allShapesSyncedAtMs = ts
+                }
+
+                resp.isSuccessful && resp.body != null -> {
+                    val batch = BatchRouteShapesResponse.ADAPTER.decode(resp.body)
+                    val ts = currentTimeMillis()
+                    val encodedEntries =
+                        ArrayList<Triple<Int, ByteArray, String>>(batch.routes.size)
+                    for (routeShape in batch.routes) {
+                        encodedEntries.add(
+                            Triple(
+                                routeShape.route_id,
+                                RouteShapeResponse.ADAPTER.encode(routeShape),
+                                "",
+                            ),
+                        )
+                    }
+                    for (chunk in encodedEntries.chunked(250)) {
+                        runCatching { localDb.putRouteShapesBatch(chunk, ts) }
+                    }
+                    withPlatformLock(shapeCacheLock) {
+                        shapesByRouteId.clear()
+                        shapesBySubRouteId.clear()
+                    }
+                    val newEtag =
+                        resp.etag?.trim()?.takeIf { it.isNotBlank() } ?: expectedEtag.orEmpty()
+                    runCatching {
+                        localDb.putBlob(
+                            key = PlatformLocalCacheStore.KEY_ALL_ROUTE_SHAPES,
+                            bytes = ByteArray(0),
+                            etag = newEtag,
+                            updatedAtMs = ts,
+                        )
+                    }
+                    allShapesSyncedAtMs = ts
+                }
+            }
+        }
+    }
+
+    suspend fun getStopClustersForName(stopNameZh: String): List<StopLocationCluster> =
+        withContext(ioDispatcher) {
+            runCatching { ensureStaticBundleLoaded() }
+            val matchingStops = stopsByNameZh[stopNameZh].orEmpty()
+            if (matchingStops.isEmpty()) return@withContext emptyList()
+            val byId = routesById
+            val byPath = routesByPathAttr
+            val rawClusters = clusterStopsForName(matchingStops)
+            rawClusters.mapIndexed { idx, group ->
+                val avgLat = group.sumOf { it.latitude } / group.size
+                val avgLon = group.sumOf { it.longitude } / group.size
+                val stopIds = group.mapTo(LinkedHashSet()) { it.id }
+                val routeEntriesByKey = LinkedHashMap<String, StopRouteEntry>()
+                for (st in group) {
+                    val meta = byId[st.routeId] ?: byPath[st.routeId]
+                    val mainRouteId = meta?.id ?: st.routeId
+                    val lineKey = mainRouteId.toString()
+                    val dedupKey = "${mainRouteId}_${st.goBack}"
+                    if (!routeEntriesByKey.containsKey(dedupKey)) {
+                        routeEntriesByKey[dedupKey] = StopRouteEntry(
+                            lineKey = lineKey,
+                            mainRouteId = mainRouteId,
+                            routeName = meta?.nameZh?.takeIf { it.isNotBlank() } ?: lineKey,
+                            goBack = st.goBack,
+                            departureZh = meta?.departureZh.orEmpty(),
+                            destinationZh = meta?.destinationZh.orEmpty(),
+                            providerName = meta?.providerName.orEmpty(),
+                            stopId = st.id,
+                            seqNo = st.seqNo,
+                        )
+                    }
+                }
+                StopLocationCluster(
+                    code = indexToClusterCode(idx),
+                    nameZh = stopNameZh,
+                    latitude = avgLat,
+                    longitude = avgLon,
+                    address = group.firstOrNull { it.address.isNotBlank() }?.address.orEmpty(),
+                    directionHint = "",
+                    stopIds = stopIds,
+                    routes = routeEntriesByKey.values.sortedWith(
+                        compareBy<StopRouteEntry> { it.routeName.length }.thenBy { it.routeName },
+                    ),
+                    routeLinesByLineKey = emptyMap(),
+                )
+            }
+        }
+
+    suspend fun fetchBusArrivalHistory(
+        busId: String,
+        fromMs: Long? = null,
+        toMs: Long? = null,
+        beforeMs: Long? = null,
+        routeId: Int? = null,
+        limit: Int = 100,
+    ): ArrivalHistoryPage = withContext(ioDispatcher) {
+        val params = LinkedHashMap<String, String>(6).apply {
+            put("busId", busId.trim())
+            put("limit", limit.toString())
+            if (fromMs != null && fromMs > 0L) put("fromMs", fromMs.toString())
+            if (toMs != null && toMs > 0L) put("toMs", toMs.toString())
+            if (beforeMs != null && beforeMs > 0L) put("beforeMs", beforeMs.toString())
+            if (routeId != null && routeId > 0) put("routeId", routeId.toString())
+        }
+        val resp = httpClient.getBytes(path = "/v1/history/bus", queryParams = params)
+        if (!resp.isSuccessful || resp.body == null) {
+            throw IllegalStateException("HTTP ${resp.code}")
+        }
+        decodeArrivalHistoryPage(ArrivalHistoryResponse.ADAPTER.decode(resp.body))
+    }
+
+    suspend fun fetchStationArrivalHistory(
+        stopName: String? = null,
+        stopIds: Collection<Int> = emptyList(),
+        routeId: Int? = null,
+        goBack: Int? = null,
+        fromMs: Long? = null,
+        toMs: Long? = null,
+        beforeMs: Long? = null,
+        limit: Int = 100,
+    ): ArrivalHistoryPage = withContext(ioDispatcher) {
+        val params = LinkedHashMap<String, String>(8).apply {
+            put("limit", limit.toString())
+            if (!stopName.isNullOrBlank()) put("stopName", stopName.trim())
+            if (stopIds.isNotEmpty()) put("stopIds", stopIds.distinct().joinToString(","))
+            if (routeId != null && routeId > 0) put("routeId", routeId.toString())
+            if (goBack != null && goBack in 0..2) put("goBack", goBack.toString())
+            if (fromMs != null && fromMs > 0L) put("fromMs", fromMs.toString())
+            if (toMs != null && toMs > 0L) put("toMs", toMs.toString())
+            if (beforeMs != null && beforeMs > 0L) put("beforeMs", beforeMs.toString())
+        }
+        val resp = httpClient.getBytes(path = "/v1/history/station", queryParams = params)
+        if (!resp.isSuccessful || resp.body == null) {
+            throw IllegalStateException("HTTP ${resp.code}")
+        }
+        decodeArrivalHistoryPage(ArrivalHistoryResponse.ADAPTER.decode(resp.body))
+    }
+
+    suspend fun suggestHistoryBuses(
+        query: String,
+        limit: Int = 25,
+    ): List<ArrivalBusSuggestionItem> = withContext(ioDispatcher) {
+        val params = mapOf(
+            "q" to query.trim(),
+            "limit" to limit.toString(),
+        )
+        val resp = httpClient.getBytes(path = "/v1/history/buses/suggest", queryParams = params)
+        if (!resp.isSuccessful || resp.body == null) return@withContext emptyList()
+        val decoded = ArrivalBusSuggestionsResponse.ADAPTER.decode(resp.body)
+        decoded.buses.map {
+            ArrivalBusSuggestionItem(
+                busId = it.bus_id,
+                lastRouteId = it.last_route_id,
+                lastRouteName = it.last_route_name,
+                lastArrivedAtMs = it.last_arrived_at_ms,
+                arrivalCount = it.arrival_count,
+            )
+        }
+    }
+
+    private fun decodeArrivalHistoryPage(decoded: ArrivalHistoryResponse): ArrivalHistoryPage {
+        return ArrivalHistoryPage(
+            serverTimeMs = decoded.server_time_ms,
+            retentionDays = decoded.retention_days.coerceAtLeast(1),
+            events = decoded.events.map {
+                BusArrivalHistoryItem(
+                    id = it.id,
+                    busId = it.bus_id,
+                    routeId = it.route_id,
+                    routeName = it.route_name,
+                    goBack = it.go_back,
+                    stopId = it.stop_id,
+                    stopName = it.stop_name,
+                    arrivedAtMs = it.arrived_at_ms,
+                    occupancyLevel = ProtoMappers.decodeOccupancyLevel(it.occupancy_level),
+                    passengerCount = it.passenger_count_plus_one.takeIf { p -> p > 0 }?.minus(1),
+                )
+            },
+            hasMore = decoded.has_more,
+            nextBeforeMs = decoded.next_before_ms.takeIf { decoded.has_more && it > 0L },
+        )
+    }
 
     suspend fun ensureRoutesLoaded() = ensureStaticBundleLoaded()
 
@@ -878,7 +1208,7 @@ class TaipeiBusRepository(
                     storeDecodedShape(RouteShapeResponse.ADAPTER.decode(cached.bytes))
                 }.isSuccess
                 if (decodedOk) {
-                    if ((now - cached.updatedAtMs) >= SHAPE_DISK_FRESH_MS) {
+                    if (allShapesSyncedAtMs == 0L && (now - cached.updatedAtMs) >= SHAPE_DISK_FRESH_MS) {
                         scheduleBackgroundShapeRevalidate(routeId, cached.etag)
                     }
                     return@withLock
@@ -963,7 +1293,7 @@ class TaipeiBusRepository(
                     storeDecodedShape(RouteShapeResponse.ADAPTER.decode(cached.bytes))
                 }.isSuccess
                 if (loaded) {
-                    if ((now - cached.updatedAtMs) >= SHAPE_DISK_FRESH_MS) {
+                    if (allShapesSyncedAtMs == 0L && (now - cached.updatedAtMs) >= SHAPE_DISK_FRESH_MS) {
                         scheduleBackgroundShapeRevalidate(id, cached.etag)
                     }
                     continue
@@ -1286,6 +1616,7 @@ class TaipeiBusRepository(
 
     companion object {
         private const val STATIC_REFRESH_INTERVAL_MS = 6L * 3600_000L
+        private const val STATIC_MANIFEST_CHECK_INTERVAL_MS = 6L * 3600_000L
         private const val YOUBIKE_CATALOG_REFRESH_INTERVAL_MS = 6L * 3600_000L
         private const val SHAPE_DISK_FRESH_MS = 24L * 3600_000L
     }

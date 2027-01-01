@@ -5,13 +5,17 @@ import com.example.taipeibus.backend.upstream.YouBikeUpstreamSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -19,12 +23,15 @@ import java.util.concurrent.atomic.AtomicLong
 
 data class PollerConfig(
     val busPollIntervalMs: Long = DEFAULT_BUS_POLL_MS,
+    val idleBusPollIntervalMs: Long = DEFAULT_IDLE_BUS_POLL_MS,
+    val continuousBusPolling: Boolean = false,
     val etaPollIntervalMs: Long = DEFAULT_ETA_POLL_MS,
     val youBikePollIntervalMs: Long = DEFAULT_YOUBIKE_POLL_MS,
     val idleGraceMs: Long = DEFAULT_IDLE_GRACE_MS,
 ) {
     companion object {
         const val DEFAULT_BUS_POLL_MS = 5_000L
+        const val DEFAULT_IDLE_BUS_POLL_MS = 15_000L
         const val DEFAULT_ETA_POLL_MS = 10_000L
         const val DEFAULT_YOUBIKE_POLL_MS = 15_000L
         const val DEFAULT_IDLE_GRACE_MS = 60_000L
@@ -49,6 +56,7 @@ data class PollerHealthStats(
     val lastEtaPollMs: Long,
     val lastYouBikePollMs: Long,
     val staticGeneratedAtMs: Long,
+    val arrivalHistoryCount: Long = 0L,
 )
 
 class DemandDrivenPoller(
@@ -59,6 +67,8 @@ class DemandDrivenPoller(
     private val liveStore: LiveStateStore,
     private val config: PollerConfig = PollerConfig(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val arrivalTracker: BusArrivalTracker? = null,
+    private val arrivalHistoryCountProvider: () -> Long = { 0L },
 ) {
     private val logger = LoggerFactory.getLogger(DemandDrivenPoller::class.java)
 
@@ -87,6 +97,8 @@ class DemandDrivenPoller(
 
     private val youBikeFlightMutex = Mutex()
     private var inFlightYouBikeFetch: Deferred<Unit>? = null
+
+    private val busWakeSignal = Channel<Unit>(Channel.CONFLATED)
 
     inner class SessionLease {
         private val closed = AtomicBoolean(false)
@@ -146,6 +158,9 @@ class DemandDrivenPoller(
         val count = activeSessions.incrementAndGet()
         lastActivityEpochMs.set(clock())
         logger.info("Subscriber connected (active={})", count)
+        if (count == 1) {
+            busWakeSignal.trySend(Unit)
+        }
         scope.launch { ensureBusLoopStarted() }
         return lease
     }
@@ -208,30 +223,43 @@ class DemandDrivenPoller(
             lastEtaPollMs = snap.lastEtaPollMs,
             lastYouBikePollMs = snap.lastYouBikePollMs,
             staticGeneratedAtMs = staticStore.lastGeneratedAtMs(),
+            arrivalHistoryCount = arrivalHistoryCountProvider(),
         )
+    }
+
+    fun startContinuousBusPollingIfEnabled() {
+        if (!config.continuousBusPolling) return
+        scope.launch { ensureBusLoopStarted() }
     }
 
     private suspend fun ensureBusLoopStarted() {
         loopMutex.withLock {
             if (busLoopJob?.isActive == true) return
             logger.info(
-                "Starting on-demand bus poller (interval={}ms, idleGrace={}ms)",
+                "Starting bus poller (activeInterval={}ms, idleInterval={}ms, continuous={}, idleGrace={}ms)",
                 config.busPollIntervalMs,
+                config.idleBusPollIntervalMs,
+                config.continuousBusPolling,
                 config.idleGraceMs,
             )
             busLoopJob = scope.launch {
                 try {
-                    while (isActive && isBusDemandActive()) {
+                    while (isActive && (config.continuousBusPolling || isBusDemandActive())) {
+                        val intervalMs = if (isBusDemandActive()) {
+                            config.busPollIntervalMs
+                        } else {
+                            config.idleBusPollIntervalMs
+                        }
                         val now = clock()
                         val lastCheck = lastBusCheckEpochMs.get()
                         val elapsed = now - lastCheck
-                        if (lastCheck == 0L || elapsed >= config.busPollIntervalMs) {
+                        val sleepMs = if (lastCheck == 0L || elapsed >= intervalMs) {
                             runSingleFlightBusFetch()
-                            delay(config.busPollIntervalMs.coerceAtLeast(MIN_LOOP_SLEEP_MS))
+                            intervalMs.coerceAtLeast(MIN_LOOP_SLEEP_MS)
                         } else {
-                            val remaining = (config.busPollIntervalMs - elapsed).coerceAtLeast(MIN_LOOP_SLEEP_MS)
-                            delay(remaining)
+                            (intervalMs - elapsed).coerceAtLeast(MIN_LOOP_SLEEP_MS)
                         }
+                        withTimeoutOrNull(sleepMs) { busWakeSignal.receive() }
                     }
                 } finally {
                     logger.info("Bus poller stopped (idle)")
@@ -314,6 +342,24 @@ class DemandDrivenPoller(
                         val batch = busUpstream.fetchLiveBuses(catalog)
                         if (batch != null) {
                             liveStore.updateBuses(batch.updateTime, batch.buses)
+                            val tracker = arrivalTracker
+                            if (tracker != null) {
+                                val lookup = staticStore.currentStopLookupSnapshot()
+                                    ?: staticStore.getStopLookupSnapshot()
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        tracker.onBusBatch(
+                                            buses = batch.buses,
+                                            routeCatalog = lookup.routeCatalog,
+                                            stopsById = lookup.stopsById,
+                                            stopsByRouteDir = lookup.stopsByRouteAndDirection,
+                                        )
+                                        tracker.pruneExpiredIfDue()
+                                    }.onFailure { err ->
+                                        logger.warn("Arrival tracking failed: {}", err.message)
+                                    }
+                                }
+                            }
                         }
                         lastBusCheckEpochMs.set(clock())
                     } catch (ce: CancellationException) {

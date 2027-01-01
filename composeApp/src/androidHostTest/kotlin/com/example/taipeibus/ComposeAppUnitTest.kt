@@ -23,9 +23,11 @@ import com.example.taipeibus.data.StopLocationCluster
 import com.example.taipeibus.data.StopRouteEntry
 import com.example.taipeibus.data.TaggedRoutePolyline
 import com.example.taipeibus.data.TaipeiBusLocalCacheDb
+import com.example.taipeibus.data.TaipeiBusRepository
 import com.example.taipeibus.data.ViewportFilterHelper
 import com.example.taipeibus.data.YouBikeColorTier
 import com.example.taipeibus.data.YouBikeStation
+import com.example.taipeibus.data.buildLast7DaysOptions
 import com.example.taipeibus.data.etaSortRankSeconds
 import com.example.taipeibus.data.util.TaipeiTimeParser
 import com.example.taipeibus.domain.BusSearchEngine
@@ -33,13 +35,15 @@ import com.example.taipeibus.map.BusPoseInterpolator
 import com.example.taipeibus.map.CameraViewport
 import com.example.taipeibus.map.GeoJsonSerializer
 import com.example.taipeibus.map.GeoMathUtils
+import com.example.taipeibus.map.GeoPoint
 import com.example.taipeibus.map.MapTileNetworkConfig
 import com.example.taipeibus.map.RenderedBusPose
-import com.example.taipeibus.shared.TaiwanMapBounds
-import com.example.taipeibus.update.AndroidPlatformAppUpdater
-import com.example.taipeibus.update.AppUpdateCheckResult
-import com.example.taipeibus.update.AppVersionComparator
-import com.example.taipeibus.update.ReleaseSha256Parser
+import com.example.taipeibus.platform.CachedBlobRecord
+import com.example.taipeibus.platform.CachedLiveMetadata
+import com.example.taipeibus.platform.HttpByteResponse
+import com.example.taipeibus.platform.PlatformHttpClient
+import com.example.taipeibus.platform.PlatformLocalCacheStore
+import com.example.taipeibus.proto.v1.BatchRouteShapesResponse
 import com.example.taipeibus.proto.v1.BusRecord
 import com.example.taipeibus.proto.v1.CompactStopRecord
 import com.example.taipeibus.proto.v1.EstimateRecord
@@ -47,13 +51,20 @@ import com.example.taipeibus.proto.v1.LiveDelta
 import com.example.taipeibus.proto.v1.LiveSnapshot
 import com.example.taipeibus.proto.v1.RouteActiveCount
 import com.example.taipeibus.proto.v1.RouteMetaRecord
+import com.example.taipeibus.proto.v1.RouteShapeResponse
 import com.example.taipeibus.proto.v1.RouteStopsRecord
 import com.example.taipeibus.proto.v1.ServerMessage
 import com.example.taipeibus.proto.v1.StaticBundle
+import com.example.taipeibus.proto.v1.StaticManifest
 import com.example.taipeibus.proto.v1.StopCatalogRecord
+import com.example.taipeibus.proto.v1.SubRouteShape
 import com.example.taipeibus.proto.v1.YouBikeAvailabilityRecord
 import com.example.taipeibus.proto.v1.YouBikeRecord
+import com.example.taipeibus.proto.v1.YouBikeStaticCatalog
+import com.example.taipeibus.proto.v1.YouBikeStaticRecord
 import com.example.taipeibus.shared.CoordPacker
+import com.example.taipeibus.shared.TaipeiTimeUtils
+import com.example.taipeibus.shared.TaiwanMapBounds
 import com.example.taipeibus.ui.BusMapUiState
 import com.example.taipeibus.ui.MapSelectionState
 import com.example.taipeibus.ui.bus.computeRouteStopBusPositions
@@ -61,6 +72,11 @@ import com.example.taipeibus.ui.util.cityNameTwNonComposable
 import com.example.taipeibus.ui.util.displayTextNonComposable
 import com.example.taipeibus.ui.util.formatLocationTimeDiffNonComposable
 import com.example.taipeibus.ui.util.shortMapLabel
+import com.example.taipeibus.update.AndroidPlatformAppUpdater
+import com.example.taipeibus.update.AppUpdateCheckResult
+import com.example.taipeibus.update.AppVersionComparator
+import com.example.taipeibus.update.ReleaseSha256Parser
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -68,7 +84,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.maplibre.geojson.FeatureCollection
-import com.example.taipeibus.map.GeoPoint
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -2602,4 +2617,226 @@ class ComposeAppUnitTest {
         )
         assertTrue(upToDate is AppUpdateCheckResult.UpToDate)
     }
+
+    @Test
+    fun repository_manifestSyncDownloadsOnlyChangedDatasets() = runBlocking {
+        val sampleBundle = StaticBundle(
+            routes = listOf(RouteMetaRecord(id = 101, path_attribute_id = 1010, name_zh = "307")),
+        )
+        val bundleBytes = StaticBundle.ADAPTER.encode(sampleBundle)
+        val sampleShapes = BatchRouteShapesResponse(
+            routes = listOf(
+                RouteShapeResponse(
+                    route_id = 101,
+                    shapes = listOf(
+                        SubRouteShape(
+                            sub_route_id = 1010,
+                            go_back = 0,
+                            polylines = listOf(
+                                CoordPacker.encodePolyline(
+                                    listOf(
+                                        25.04 to 121.51,
+                                        25.05 to 121.52
+                                    )
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val shapesBytes = BatchRouteShapesResponse.ADAPTER.encode(sampleShapes)
+        val sampleYb = YouBikeStaticCatalog(
+            districts = listOf("", "大安區"),
+            stations = listOf(
+                YouBikeStaticRecord(
+                    station_no = "500101001",
+                    area_code_num = 0,
+                    name_tw = "捷運科技大樓站",
+                    district_idx = 1,
+                    address_tw = "復興南路二段",
+                    total_spaces = 28,
+                    lat_e6 = CoordPacker.toE6(25.02605),
+                    lon_e6 = CoordPacker.toE6(121.5436),
+                ),
+            ),
+        )
+        val ybBytes = YouBikeStaticCatalog.ADAPTER.encode(sampleYb)
+
+        var manifest = StaticManifest(
+            bundle_etag = "\"b1\"",
+            shapes_etag = "\"s1\"",
+            youbike_etag = "\"y1\"",
+        )
+        val requestedPaths = mutableListOf<String>()
+        val fakeHttp = object : PlatformHttpClient {
+            override suspend fun getBytes(
+                path: String,
+                ifNoneMatch: String?,
+                queryParams: Map<String, String>,
+            ): HttpByteResponse {
+                requestedPaths.add(path)
+                return when (path) {
+                    "/v1/static/manifest" -> HttpByteResponse(
+                        200,
+                        null,
+                        StaticManifest.ADAPTER.encode(manifest)
+                    )
+
+                    "/v1/static/bundle" -> HttpByteResponse(200, manifest.bundle_etag, bundleBytes)
+                    "/v1/static/shapes" -> HttpByteResponse(200, manifest.shapes_etag, shapesBytes)
+                    "/v1/static/youbike" -> HttpByteResponse(200, manifest.youbike_etag, ybBytes)
+                    else -> HttpByteResponse(404, null, null)
+                }
+            }
+        }
+        val fakeCache = InMemoryLocalCacheStore()
+        val repo = TaipeiBusRepository(fakeHttp, fakeCache)
+        try {
+            // First sync downloads manifest + all 3 datasets
+            assertTrue(repo.syncAllStaticDatasetsIfChanged(forceCheck = true))
+            assertEquals(
+                listOf(
+                    "/v1/static/manifest",
+                    "/v1/static/bundle",
+                    "/v1/static/shapes",
+                    "/v1/static/youbike"
+                ),
+                requestedPaths,
+            )
+            assertNotNull(fakeCache.getRouteShape(101))
+
+            // Second forced manifest check with identical ETags downloads zero dataset payloads
+            requestedPaths.clear()
+            assertTrue(repo.syncAllStaticDatasetsIfChanged(forceCheck = true))
+            assertEquals(listOf("/v1/static/manifest"), requestedPaths)
+
+            // When only shapes ETag changes, only /v1/static/shapes is re-downloaded
+            manifest = manifest.copy(shapes_etag = "\"s2\"")
+            requestedPaths.clear()
+            assertTrue(repo.syncAllStaticDatasetsIfChanged(forceCheck = true))
+            assertEquals(listOf("/v1/static/manifest", "/v1/static/shapes"), requestedPaths)
+        } finally {
+            repo.close()
+        }
+    }
+
+    @Test
+    fun buildLast7DaysOptions_producesAll7And7TaipeiCalendarDays() {
+        val nowMs = TaipeiTimeUtils.parseTaipeiDataTimeMillis("2027-01-01 23:45:00")!!
+        val options = buildLast7DaysOptions(nowMs, "近 7 天", "今天", "昨天")
+        assertEquals(8, options.size)
+        assertEquals("近 7 天", options[0].label)
+        assertEquals("今天 (01/01)", options[1].label)
+        assertEquals("昨天 (12/31)", options[2].label)
+        assertEquals("12/26", options[7].label)
+        assertEquals(
+            TaipeiTimeUtils.parseTaipeiDataTimeMillis("2026-12-26 00:00:00"),
+            options[0].fromMs,
+        )
+    }
+}
+
+private class InMemoryLocalCacheStore : PlatformLocalCacheStore {
+    private val blobs = HashMap<String, CachedBlobRecord>()
+    private val shapes = HashMap<Int, CachedBlobRecord>()
+    private var ybStations: List<YouBikeStation> = emptyList()
+
+    override suspend fun getBlob(key: String): CachedBlobRecord? = blobs[key]
+    override suspend fun putBlob(key: String, bytes: ByteArray, etag: String, updatedAtMs: Long) {
+        blobs[key] = CachedBlobRecord(bytes, etag, updatedAtMs)
+    }
+
+    override suspend fun touchBlobTimestamp(key: String, updatedAtMs: Long) {
+        blobs[key]?.let { blobs[key] = it.copy(updatedAtMs = updatedAtMs) }
+    }
+
+    override suspend fun loadLiveMetadata(): CachedLiveMetadata = CachedLiveMetadata("", 0)
+    override suspend fun saveLiveMetadata(busUpdateTime: String, totalActiveBuses: Int) = Unit
+    override suspend fun getRouteShape(routeId: Int): CachedBlobRecord? = shapes[routeId]
+    override suspend fun getRouteShapesBatch(routeIds: Collection<Int>): Map<Int, CachedBlobRecord> =
+        routeIds.mapNotNull { id -> shapes[id]?.let { id to it } }.toMap()
+
+    override suspend fun putRouteShape(
+        routeId: Int,
+        bytes: ByteArray,
+        etag: String,
+        updatedAtMs: Long
+    ) {
+        shapes[routeId] = CachedBlobRecord(bytes, etag, updatedAtMs)
+    }
+
+    override suspend fun touchRouteShapeTimestamp(routeId: Int, updatedAtMs: Long) {
+        shapes[routeId]?.let { shapes[routeId] = it.copy(updatedAtMs = updatedAtMs) }
+    }
+
+    override suspend fun putRouteShapesBatch(
+        entries: List<Triple<Int, ByteArray, String>>,
+        updatedAtMs: Long
+    ) {
+        for ((id, bytes, etag) in entries) {
+            shapes[id] = CachedBlobRecord(bytes, etag, updatedAtMs)
+        }
+    }
+
+    override suspend fun loadAllYouBikeStations(): List<YouBikeStation> = ybStations
+    override suspend fun upsertYouBikeStaticCatalog(
+        catalog: YouBikeStaticCatalog,
+        nowMs: Long
+    ): List<YouBikeStation> {
+        val list = catalog.stations.map { rec ->
+            YouBikeStation(
+                stationNo = rec.station_no,
+                areaCode = "00",
+                nameTw = rec.name_tw,
+                districtTw = catalog.districts.getOrElse(rec.district_idx) { "" },
+                addressTw = rec.address_tw,
+                status = 1,
+                totalSpaces = rec.total_spaces,
+                availableBikes = 0,
+                ordinaryBikes = 0,
+                electricBikes = 0,
+                emptySpaces = rec.total_spaces,
+                forbiddenSpaces = 0,
+                latitude = CoordPacker.fromE6(rec.lat_e6),
+                longitude = CoordPacker.fromE6(rec.lon_e6),
+                updatedAt = "",
+            )
+        }
+        ybStations = list
+        return list
+    }
+
+    override suspend fun upsertYouBikeStationsBatch(
+        stations: Collection<YouBikeStation>,
+        nowMs: Long
+    ) = Unit
+
+    override suspend fun applyIncrementalYouBikeChanges(
+        fullUpserts: Collection<YouBikeStation>,
+        availabilityUpserts: Collection<YouBikeStation>,
+        removedStationNos: Collection<String>,
+        nowMs: Long,
+    ) = Unit
+
+    override suspend fun loadCachedBuses(
+        routesById: Map<Int, BusRouteMeta>,
+        routesByPathAttr: Map<Int, BusRouteMeta>,
+    ): List<BusInfo> = emptyList()
+
+    override suspend fun replaceCachedBuses(buses: Collection<BusInfo>, nowMs: Long) = Unit
+    override suspend fun applyIncrementalBusChanges(
+        upserts: Collection<BusInfo>,
+        removedBusIds: Collection<String>,
+        nowMs: Long,
+    ) = Unit
+
+    override suspend fun loadRouteActiveCounts(): Map<Int, RouteActiveCountInfo> = emptyMap()
+    override suspend fun replaceRouteActiveCounts(counts: Map<Int, RouteActiveCountInfo>) = Unit
+    override suspend fun applyIncrementalRouteActiveCountChanges(
+        upserts: Collection<RouteActiveCountInfo>,
+        removedRouteIds: Collection<Int>,
+    ) = Unit
+
+    override fun close() = Unit
 }

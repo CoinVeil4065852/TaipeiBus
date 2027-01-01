@@ -41,6 +41,7 @@ dependencies {
     implementation(libs.ktor.server.status.pages)
     implementation(libs.okhttp)
     implementation(libs.gson)
+    implementation(libs.sqlite.jdbc)
     implementation(libs.logback.classic)
 
     testImplementation(libs.junit)

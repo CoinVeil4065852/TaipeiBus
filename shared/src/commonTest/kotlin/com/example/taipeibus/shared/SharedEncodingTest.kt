@@ -1,10 +1,14 @@
 package com.example.taipeibus.shared
 
+import com.example.taipeibus.proto.v1.ArrivalBusSuggestion
+import com.example.taipeibus.proto.v1.ArrivalHistoryResponse
 import com.example.taipeibus.proto.v1.BBox
+import com.example.taipeibus.proto.v1.BusArrivalEventRecord
 import com.example.taipeibus.proto.v1.BusRecord
 import com.example.taipeibus.proto.v1.ClientMessage
 import com.example.taipeibus.proto.v1.LiveDelta
 import com.example.taipeibus.proto.v1.ServerMessage
+import com.example.taipeibus.proto.v1.StaticManifest
 import com.example.taipeibus.proto.v1.SubscribeFilter
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,7 +40,7 @@ class SharedEncodingTest {
         val sample = "2026-11-02 21:27:06"
         val epoch = TaipeiTimeUtils.parseTaipeiDataTimeMillis(sample)
         assertNotNull(epoch)
-        assertEquals(sample, TaipeiTimeUtils.formatTaipeiDataTime(epoch!!))
+        assertEquals(sample, TaipeiTimeUtils.formatTaipeiDataTime(epoch))
     }
 
     @Test
@@ -196,5 +200,64 @@ class SharedEncodingTest {
         assertNull(TaiwanYouBikeAreas.encodeAreaCode(""))
         assertNull(TaiwanYouBikeAreas.encodeAreaCode("ZZ"))
         assertNull(TaiwanYouBikeAreas.encodeAreaCode("1FF"))
+    }
+
+    @Test
+    fun taipeiTimeHelpersAndNewProtos_roundTripAccurately() {
+        val sampleMs = TaipeiTimeUtils.parseTaipeiDataTimeMillis("2027-01-01 23:45:12")!!
+        val dayStartMs = TaipeiTimeUtils.taipeiDayStartMillis(sampleMs)
+        assertEquals("2027-01-01 00:00:00", TaipeiTimeUtils.formatTaipeiDataTime(dayStartMs))
+        assertEquals("01/01", TaipeiTimeUtils.formatTaipeiMonthDay(sampleMs))
+        assertEquals("01/01 23:45:12", TaipeiTimeUtils.formatTaipeiMonthDayTime(sampleMs))
+        assertEquals("EAA105", TaipeiTimeUtils.normalizePlate(" eaa-105 "))
+        assertEquals("105U7", TaipeiTimeUtils.normalizePlate("105－u7"))
+
+        val manifest = StaticManifest(
+            bundle_etag = "\"abc\"",
+            shapes_etag = "\"def\"",
+            youbike_etag = "\"ghi\"",
+            generated_at_ms = sampleMs,
+        )
+        assertEquals(
+            manifest,
+            StaticManifest.ADAPTER.decode(StaticManifest.ADAPTER.encode(manifest))
+        )
+
+        val history = ArrivalHistoryResponse(
+            server_time_ms = sampleMs,
+            retention_days = 7,
+            events = listOf(
+                BusArrivalEventRecord(
+                    id = 42L,
+                    bus_id = "EAA-105",
+                    route_id = 101,
+                    route_name = "307",
+                    go_back = 0,
+                    stop_id = 5001,
+                    stop_name = "臺北車站",
+                    arrived_at_ms = sampleMs,
+                    occupancy_level = 1,
+                    passenger_count_plus_one = 12,
+                ),
+            ),
+            has_more = true,
+            next_before_ms = sampleMs,
+        )
+        assertEquals(
+            history,
+            ArrivalHistoryResponse.ADAPTER.decode(ArrivalHistoryResponse.ADAPTER.encode(history))
+        )
+
+        val suggestion = ArrivalBusSuggestion(
+            bus_id = "EAA-105",
+            last_route_id = 101,
+            last_route_name = "307",
+            last_arrived_at_ms = sampleMs,
+            arrival_count = 19,
+        )
+        assertEquals(
+            suggestion,
+            ArrivalBusSuggestion.ADAPTER.decode(ArrivalBusSuggestion.ADAPTER.encode(suggestion))
+        )
     }
 }

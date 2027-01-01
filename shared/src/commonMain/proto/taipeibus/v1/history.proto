@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package taipeibus.v1;
+
+option java_package = "com.example.taipeibus.proto.v1";
+option java_multiple_files = true;
+
+message BusArrivalEventRecord {
+  int64 id = 1;
+  string bus_id = 2;
+  int32 route_id = 3;
+  string route_name = 4;
+  uint32 go_back = 5;
+  int32 stop_id = 6;
+  string stop_name = 7;
+  int64 arrived_at_ms = 8;
+  // 0 = unknown, 1 = comfortable, 2 = normal, 3 = crowded.
+  uint32 occupancy_level = 9;
+  // 0 = unknown, >= 1 = passenger count + 1.
+  uint32 passenger_count_plus_one = 10;
+}
+
+message ArrivalHistoryResponse {
+  int64 server_time_ms = 1;
+  int32 retention_days = 2;
+  repeated BusArrivalEventRecord events = 3;
+  bool has_more = 4;
+  int64 next_before_ms = 5;
+}
+
+message ArrivalBusSuggestion {
+  string bus_id = 1;
+  int32 last_route_id = 2;
+  string last_route_name = 3;
+  int64 last_arrived_at_ms = 4;
+  uint32 arrival_count = 5;
+}
+
+message ArrivalBusSuggestionsResponse {
+  repeated ArrivalBusSuggestion buses = 1;
+}

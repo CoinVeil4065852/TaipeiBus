@@ -23,7 +23,8 @@ fun Route.healthRoute(poller: DemandDrivenPoller) {
               "revision": ${stats.revision},
               "counts": {
                 "buses": ${stats.liveBusCount},
-                "youbike": ${stats.youBikeCount}
+                "youbike": ${stats.youBikeCount},
+                "arrivalHistory": ${stats.arrivalHistoryCount}
               },
               "lastPollMs": {
                 "buses": ${stats.lastBusPollMs},
