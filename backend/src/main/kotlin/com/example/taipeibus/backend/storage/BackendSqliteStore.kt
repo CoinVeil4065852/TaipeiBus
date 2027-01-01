@@ -8,11 +8,13 @@ import java.io.File
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Thread-safe SQLite store backing:
  * - `generated_route_shapes`: road-snapped shapes generated for upstream routes missing WKT data.
- * - `bus_arrivals`: 7-day rolling log of bus arrivals across Taipei & New Taipei.
+ * - `bus_arrivals`: rolling log of bus arrivals across Taipei & New Taipei (default 10 weeks / 70 days).
+ * - `bus_arrival_summary`: compact per-bus rollup for fast `/v1/history/buses/suggest` queries.
  *
  * Supports both file-backed (`jdbc:sqlite:<path>`, WAL mode) and in-memory (`:memory:`) modes.
  */
@@ -23,6 +25,7 @@ class BackendSqliteStore(
     private val isInMemory: Boolean = dbPath == ":memory:"
     private val lock = Any()
     private val connection: Connection
+    private val cachedArrivalRowCount = AtomicLong(0L)
 
     init {
         if (!isInMemory) {
@@ -97,6 +100,52 @@ class BackendSqliteStore(
                 ON bus_arrivals (arrived_at_ms);
                 """.trimIndent(),
             )
+            stmt.execute(
+                """
+                CREATE TABLE IF NOT EXISTS bus_arrival_summary (
+                    bus_id_norm TEXT PRIMARY KEY NOT NULL,
+                    bus_id TEXT NOT NULL,
+                    last_route_id INTEGER NOT NULL,
+                    last_route_name TEXT NOT NULL,
+                    last_arrived_at_ms INTEGER NOT NULL,
+                    arrival_count INTEGER NOT NULL DEFAULT 1
+                );
+                """.trimIndent(),
+            )
+            stmt.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_bus_summary_last_ts
+                ON bus_arrival_summary (last_arrived_at_ms DESC);
+                """.trimIndent(),
+            )
+
+            val initialCount = stmt.executeQuery("SELECT COUNT(*) FROM bus_arrivals").use { rs ->
+                if (rs.next()) rs.getLong(1) else 0L
+            }
+            cachedArrivalRowCount.set(initialCount)
+
+            if (initialCount > 0L) {
+                val summaryCount =
+                    stmt.executeQuery("SELECT COUNT(*) FROM bus_arrival_summary").use { rs ->
+                        if (rs.next()) rs.getLong(1) else 0L
+                    }
+                if (summaryCount == 0L) {
+                    stmt.execute(
+                        """
+                        INSERT OR REPLACE INTO bus_arrival_summary (
+                            bus_id_norm, bus_id, last_route_id, last_route_name, last_arrived_at_ms, arrival_count
+                        )
+                        SELECT latest.bus_id_norm, latest.bus_id, latest.route_id, latest.route_name, agg.last_ts, agg.cnt
+                        FROM (
+                            SELECT bus_id_norm, MAX(arrived_at_ms) AS last_ts, MAX(id) AS max_id, COUNT(*) AS cnt
+                            FROM bus_arrivals
+                            GROUP BY bus_id_norm
+                        ) agg
+                        JOIN bus_arrivals latest ON latest.id = agg.max_id
+                        """.trimIndent(),
+                    )
+                }
+            }
         }
     }
 
@@ -150,22 +199,60 @@ class BackendSqliteStore(
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """.trimIndent(),
                 ).use { ps ->
-                    for (evt in events) {
-                        ps.setString(1, evt.bus_id)
-                        ps.setString(2, TaipeiTimeUtils.normalizePlate(evt.bus_id))
-                        ps.setInt(3, evt.route_id)
-                        ps.setString(4, evt.route_name)
-                        ps.setInt(5, evt.go_back)
-                        ps.setInt(6, evt.stop_id)
-                        ps.setString(7, evt.stop_name)
-                        ps.setLong(8, evt.arrived_at_ms)
-                        ps.setInt(9, evt.occupancy_level)
-                        ps.setInt(10, evt.passenger_count_plus_one)
-                        ps.addBatch()
+                    connection.prepareStatement(
+                        """
+                        INSERT INTO bus_arrival_summary (
+                            bus_id_norm, bus_id, last_route_id, last_route_name, last_arrived_at_ms, arrival_count
+                        ) VALUES (?, ?, ?, ?, ?, 1)
+                        ON CONFLICT(bus_id_norm) DO UPDATE SET
+                            bus_id = CASE
+                                WHEN excluded.last_arrived_at_ms >= bus_arrival_summary.last_arrived_at_ms THEN excluded.bus_id
+                                ELSE bus_arrival_summary.bus_id
+                            END,
+                            last_route_id = CASE
+                                WHEN excluded.last_arrived_at_ms >= bus_arrival_summary.last_arrived_at_ms THEN excluded.last_route_id
+                                ELSE bus_arrival_summary.last_route_id
+                            END,
+                            last_route_name = CASE
+                                WHEN excluded.last_arrived_at_ms >= bus_arrival_summary.last_arrived_at_ms THEN excluded.last_route_name
+                                ELSE bus_arrival_summary.last_route_name
+                            END,
+                            last_arrived_at_ms = CASE
+                                WHEN excluded.last_arrived_at_ms >= bus_arrival_summary.last_arrived_at_ms THEN excluded.last_arrived_at_ms
+                                ELSE bus_arrival_summary.last_arrived_at_ms
+                            END,
+                            arrival_count = bus_arrival_summary.arrival_count + 1
+                        """.trimIndent(),
+                    ).use { summaryPs ->
+                        for (evt in events) {
+                            val norm = TaipeiTimeUtils.normalizePlate(evt.bus_id)
+                            ps.setString(1, evt.bus_id)
+                            ps.setString(2, norm)
+                            ps.setInt(3, evt.route_id)
+                            ps.setString(4, evt.route_name)
+                            ps.setInt(5, evt.go_back)
+                            ps.setInt(6, evt.stop_id)
+                            ps.setString(7, evt.stop_name)
+                            ps.setLong(8, evt.arrived_at_ms)
+                            ps.setInt(9, evt.occupancy_level)
+                            ps.setInt(10, evt.passenger_count_plus_one)
+                            ps.addBatch()
+
+                            if (norm.isNotEmpty()) {
+                                summaryPs.setString(1, norm)
+                                summaryPs.setString(2, evt.bus_id)
+                                summaryPs.setInt(3, evt.route_id)
+                                summaryPs.setString(4, evt.route_name)
+                                summaryPs.setLong(5, evt.arrived_at_ms)
+                                summaryPs.addBatch()
+                            }
+                        }
+                        ps.executeBatch()
+                        summaryPs.executeBatch()
                     }
-                    ps.executeBatch()
                 }
                 connection.commit()
+                cachedArrivalRowCount.addAndGet(events.size.toLong())
             } catch (e: Exception) {
                 runCatching { connection.rollback() }
                 throw e
@@ -304,26 +391,15 @@ class BackendSqliteStore(
         val sql = buildString {
             append(
                 """
-                SELECT latest.bus_id, latest.route_id, latest.route_name, agg.last_ts, agg.cnt
-                FROM (
-                    SELECT bus_id_norm, MAX(arrived_at_ms) AS last_ts, MAX(id) AS max_id, COUNT(*) AS cnt
-                    FROM bus_arrivals
-                    WHERE arrived_at_ms >= ?
+                SELECT bus_id, last_route_id, last_route_name, last_arrived_at_ms, arrival_count
+                FROM bus_arrival_summary
+                WHERE last_arrived_at_ms >= ?
                 """.trimIndent(),
             )
             if (normQ.isNotEmpty()) {
                 append(" AND bus_id_norm LIKE ?")
             }
-            append(
-                """
-                    GROUP BY bus_id_norm
-                    ORDER BY last_ts DESC
-                    LIMIT ?
-                ) agg
-                JOIN bus_arrivals latest ON latest.id = agg.max_id
-                ORDER BY agg.last_ts DESC
-                """.trimIndent(),
-            )
+            append(" ORDER BY last_arrived_at_ms DESC LIMIT ?")
         }
 
         val out = ArrayList<ArrivalBusSuggestion>(clampedLimit)
@@ -356,34 +432,84 @@ class BackendSqliteStore(
         val batchSize = maxRowsPerBatch.coerceAtLeast(100)
         while (true) {
             val deleted = synchronized(lock) {
+                val idsToDelete = ArrayList<Long>()
+                val decrementsByBusNorm = HashMap<String, Int>()
                 connection.prepareStatement(
                     """
-                    DELETE FROM bus_arrivals
-                    WHERE id IN (
-                        SELECT id FROM bus_arrivals
-                        WHERE arrived_at_ms < ?
-                        LIMIT ?
-                    )
+                    SELECT id, bus_id_norm FROM bus_arrivals
+                    WHERE arrived_at_ms < ?
+                    LIMIT ?
                     """.trimIndent(),
-                ).use { ps ->
-                    ps.setLong(1, cutoffEpochMs)
-                    ps.setInt(2, batchSize)
-                    ps.executeUpdate()
+                ).use { selectPs ->
+                    selectPs.setLong(1, cutoffEpochMs)
+                    selectPs.setInt(2, batchSize)
+                    selectPs.executeQuery().use { rs ->
+                        while (rs.next()) {
+                            idsToDelete.add(rs.getLong(1))
+                            val norm = rs.getString(2)
+                            if (norm.isNotEmpty()) {
+                                decrementsByBusNorm[norm] = (decrementsByBusNorm[norm] ?: 0) + 1
+                            }
+                        }
+                    }
+                }
+                if (idsToDelete.isEmpty()) return@synchronized 0
+
+                val prevAutoCommit = connection.autoCommit
+                connection.autoCommit = false
+                try {
+                    connection.prepareStatement("DELETE FROM bus_arrivals WHERE id = ?")
+                        .use { delPs ->
+                            for (id in idsToDelete) {
+                                delPs.setLong(1, id)
+                                delPs.addBatch()
+                            }
+                            delPs.executeBatch()
+                        }
+                    if (decrementsByBusNorm.isNotEmpty()) {
+                        connection.prepareStatement(
+                            """
+                            UPDATE bus_arrival_summary
+                            SET arrival_count = MAX(0, arrival_count - ?)
+                            WHERE bus_id_norm = ?
+                            """.trimIndent(),
+                        ).use { decPs ->
+                            for ((norm, count) in decrementsByBusNorm) {
+                                decPs.setInt(1, count)
+                                decPs.setString(2, norm)
+                                decPs.addBatch()
+                            }
+                            decPs.executeBatch()
+                        }
+                    }
+                    connection.prepareStatement(
+                        """
+                        DELETE FROM bus_arrival_summary
+                        WHERE arrival_count <= 0 OR last_arrived_at_ms < ?
+                        """.trimIndent(),
+                    ).use { cleanPs ->
+                        cleanPs.setLong(1, cutoffEpochMs)
+                        cleanPs.executeUpdate()
+                    }
+                    connection.commit()
+                    idsToDelete.size
+                } catch (e: Exception) {
+                    runCatching { connection.rollback() }
+                    throw e
+                } finally {
+                    connection.autoCommit = prevAutoCommit
                 }
             }
-            totalDeleted += deleted
+            if (deleted > 0) {
+                cachedArrivalRowCount.updateAndGet { (it - deleted.toLong()).coerceAtLeast(0L) }
+                totalDeleted += deleted
+            }
             if (deleted < batchSize) break
         }
         return totalDeleted
     }
 
-    fun totalArrivalRowCount(): Long = synchronized(lock) {
-        connection.createStatement().use { stmt ->
-            stmt.executeQuery("SELECT COUNT(*) FROM bus_arrivals").use { rs ->
-                if (rs.next()) rs.getLong(1) else 0L
-            }
-        }
-    }
+    fun totalArrivalRowCount(): Long = cachedArrivalRowCount.get()
 
     override fun close() {
         synchronized(lock) {

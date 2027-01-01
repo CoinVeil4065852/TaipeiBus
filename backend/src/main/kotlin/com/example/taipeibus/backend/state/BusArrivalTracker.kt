@@ -192,7 +192,7 @@ class BusArrivalTracker(
     }
 
     companion object {
-        const val DEFAULT_RETENTION_DAYS = 7
+        const val DEFAULT_RETENTION_DAYS = 70
         const val MS_PER_DAY = 86_400_000L
         private const val CAR_ON_STOP_DEPARTED = 1
         private const val CAR_ON_STOP_AT_STOP = 2

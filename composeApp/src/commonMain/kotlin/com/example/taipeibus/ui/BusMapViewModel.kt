@@ -29,7 +29,7 @@ import com.example.taipeibus.data.TaipeiBusRepository
 import com.example.taipeibus.data.ThemeMode
 import com.example.taipeibus.data.ViewportFilterHelper
 import com.example.taipeibus.data.YouBikeStation
-import com.example.taipeibus.data.buildLast7DaysOptions
+import com.example.taipeibus.data.buildArrivalHistoryDayOptions
 import com.example.taipeibus.domain.BusSearchEngine
 import com.example.taipeibus.map.BusPoseInterpolator
 import com.example.taipeibus.map.CameraViewport
@@ -4014,10 +4014,19 @@ class BusMapViewModel(
     }
 
     fun selectArrivalHistoryDayIndex(dayIndex: Int) {
+        val currentRetention = _uiState.value.arrivalHistory.retentionDays
+        val maxIndex = buildArrivalHistoryDayOptions(
+            nowEpochMs = currentTimeMillis(),
+            retentionDays = currentRetention,
+            allRangeLabel = "",
+            last7DaysLabel = "",
+            todayLabel = "",
+            yesterdayLabel = "",
+        ).lastIndex
         _uiState.update { state ->
             state.copy(
                 arrivalHistory = state.arrivalHistory.copy(
-                    selectedDayIndex = dayIndex.coerceIn(0, 7),
+                    selectedDayIndex = dayIndex.coerceIn(0, maxIndex),
                 ),
             )
         }
@@ -4059,9 +4068,11 @@ class BusMapViewModel(
 
     private fun loadArrivalHistoryPage(append: Boolean) {
         val snapshot = _uiState.value.arrivalHistory
-        val dayOpts = buildLast7DaysOptions(
+        val dayOpts = buildArrivalHistoryDayOptions(
             nowEpochMs = currentTimeMillis(),
-            all7DaysLabel = "",
+            retentionDays = snapshot.retentionDays,
+            allRangeLabel = "",
+            last7DaysLabel = "",
             todayLabel = "",
             yesterdayLabel = "",
         )
@@ -4140,6 +4151,14 @@ class BusMapViewModel(
                     } else {
                         state.arrivalHistory.availableRoutes
                     }
+                    val updatedMaxDayIndex = buildArrivalHistoryDayOptions(
+                        nowEpochMs = currentTimeMillis(),
+                        retentionDays = page.retentionDays,
+                        allRangeLabel = "",
+                        last7DaysLabel = "",
+                        todayLabel = "",
+                        yesterdayLabel = "",
+                    ).lastIndex
                     state.copy(
                         arrivalHistory = state.arrivalHistory.copy(
                             events = mergedEvents,
@@ -4149,6 +4168,10 @@ class BusMapViewModel(
                             hasMore = page.hasMore,
                             nextBeforeMs = page.nextBeforeMs,
                             retentionDays = page.retentionDays,
+                            selectedDayIndex = state.arrivalHistory.selectedDayIndex.coerceIn(
+                                0,
+                                updatedMaxDayIndex,
+                            ),
                             errorMessage = null,
                         ),
                     )

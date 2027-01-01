@@ -64,29 +64,42 @@ data class ArrivalHistoryUiState(
     val isSuggestLoading: Boolean = false,
     val hasMore: Boolean = false,
     val nextBeforeMs: Long? = null,
-    val retentionDays: Int = 7,
+    val retentionDays: Int = DEFAULT_ARRIVAL_RETENTION_DAYS,
     val errorMessage: String? = null,
     val suggestErrorMessage: String? = null,
 )
 
+const val DEFAULT_ARRIVAL_RETENTION_DAYS = 70
 private const val MS_PER_DAY = 86_400_000L
 
-fun buildLast7DaysOptions(
+fun buildArrivalHistoryDayOptions(
     nowEpochMs: Long,
-    all7DaysLabel: String,
+    retentionDays: Int,
+    allRangeLabel: String,
+    last7DaysLabel: String,
     todayLabel: String,
     yesterdayLabel: String,
 ): List<ArrivalHistoryDayOption> {
+    val days = retentionDays.coerceAtLeast(1)
     val todayStartMs = TaipeiTimeUtils.taipeiDayStartMillis(nowEpochMs)
-    val out = ArrayList<ArrivalHistoryDayOption>(8)
+    val out = ArrayList<ArrivalHistoryDayOption>(days + 2)
     out.add(
         ArrivalHistoryDayOption(
-            label = all7DaysLabel,
-            fromMs = todayStartMs - 6L * MS_PER_DAY,
+            label = allRangeLabel,
+            fromMs = todayStartMs - (days - 1).toLong() * MS_PER_DAY,
             toMs = null,
         ),
     )
-    for (daysAgo in 0 until 7) {
+    if (days > 7) {
+        out.add(
+            ArrivalHistoryDayOption(
+                label = last7DaysLabel,
+                fromMs = todayStartMs - 6L * MS_PER_DAY,
+                toMs = null,
+            ),
+        )
+    }
+    for (daysAgo in 0 until days) {
         val dayStart = todayStartMs - daysAgo.toLong() * MS_PER_DAY
         val dayEnd = dayStart + MS_PER_DAY - 1L
         val dateText = TaipeiTimeUtils.formatTaipeiMonthDay(dayStart)
@@ -105,3 +118,17 @@ fun buildLast7DaysOptions(
     }
     return out
 }
+
+fun buildLast7DaysOptions(
+    nowEpochMs: Long,
+    all7DaysLabel: String,
+    todayLabel: String,
+    yesterdayLabel: String,
+): List<ArrivalHistoryDayOption> = buildArrivalHistoryDayOptions(
+    nowEpochMs = nowEpochMs,
+    retentionDays = 7,
+    allRangeLabel = all7DaysLabel,
+    last7DaysLabel = all7DaysLabel,
+    todayLabel = todayLabel,
+    yesterdayLabel = yesterdayLabel,
+)

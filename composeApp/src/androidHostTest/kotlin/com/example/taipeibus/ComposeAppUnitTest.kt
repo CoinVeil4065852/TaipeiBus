@@ -27,6 +27,7 @@ import com.example.taipeibus.data.TaipeiBusRepository
 import com.example.taipeibus.data.ViewportFilterHelper
 import com.example.taipeibus.data.YouBikeColorTier
 import com.example.taipeibus.data.YouBikeStation
+import com.example.taipeibus.data.buildArrivalHistoryDayOptions
 import com.example.taipeibus.data.buildLast7DaysOptions
 import com.example.taipeibus.data.etaSortRankSeconds
 import com.example.taipeibus.data.util.TaipeiTimeParser
@@ -2737,6 +2738,31 @@ class ComposeAppUnitTest {
             TaipeiTimeUtils.parseTaipeiDataTimeMillis("2026-12-26 00:00:00"),
             options[0].fromMs,
         )
+    }
+
+    @Test
+    fun buildArrivalHistoryDayOptions_supports10WeeksRetention() {
+        val nowMs = TaipeiTimeUtils.parseTaipeiDataTimeMillis("2027-01-01 23:45:00")!!
+        val options = buildArrivalHistoryDayOptions(
+            nowEpochMs = nowMs,
+            retentionDays = 70,
+            allRangeLabel = "近 10 週",
+            last7DaysLabel = "近 7 天",
+            todayLabel = "今天",
+            yesterdayLabel = "昨天",
+        )
+        assertEquals(72, options.size)
+        assertEquals("近 10 週", options[0].label)
+        assertEquals("近 7 天", options[1].label)
+        assertEquals("今天 (01/01)", options[2].label)
+        assertEquals("昨天 (12/31)", options[3].label)
+        assertNull(options[0].toMs)
+        assertNull(options[1].toMs)
+        assertNull(options[2].toMs)
+        assertNotNull(options[3].toMs)
+        val todayStart = TaipeiTimeUtils.taipeiDayStartMillis(nowMs)
+        assertEquals(todayStart - 69L * 86_400_000L, options[0].fromMs)
+        assertEquals(todayStart - 69L * 86_400_000L, options.last().fromMs)
     }
 }
 

@@ -7,6 +7,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,9 +24,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -44,7 +48,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.taipeibus.data.ArrivalBusSuggestionItem
+import com.example.taipeibus.data.ArrivalHistoryDayOption
 import com.example.taipeibus.data.ArrivalHistoryMode
 import com.example.taipeibus.data.ArrivalHistoryUiState
 import com.example.taipeibus.data.BusArrivalHistoryItem
@@ -65,7 +74,7 @@ import com.example.taipeibus.data.BusOccupancyLevel
 import com.example.taipeibus.data.BusStopSearchResult
 import com.example.taipeibus.data.FavoriteGroup
 import com.example.taipeibus.data.FavoriteItemType
-import com.example.taipeibus.data.buildLast7DaysOptions
+import com.example.taipeibus.data.buildArrivalHistoryDayOptions
 import com.example.taipeibus.platform.PlatformBackHandler
 import com.example.taipeibus.platform.WebFullscreenOverlayGuard
 import com.example.taipeibus.platform.currentTimeMillis
@@ -98,6 +107,8 @@ import taipeibus.composeapp.generated.resources.history_bus_summary_more_format
 import taipeibus.composeapp.generated.resources.history_bus_summary_no_count
 import taipeibus.composeapp.generated.resources.history_change_target
 import taipeibus.composeapp.generated.resources.history_day_all_7
+import taipeibus.composeapp.generated.resources.history_day_all_days_format
+import taipeibus.composeapp.generated.resources.history_day_all_weeks_format
 import taipeibus.composeapp.generated.resources.history_day_today
 import taipeibus.composeapp.generated.resources.history_day_yesterday
 import taipeibus.composeapp.generated.resources.history_direction_inbound
@@ -113,6 +124,10 @@ import taipeibus.composeapp.generated.resources.history_filter_platform_format
 import taipeibus.composeapp.generated.resources.history_load_more
 import taipeibus.composeapp.generated.resources.history_loading_more
 import taipeibus.composeapp.generated.resources.history_online_buses_section
+import taipeibus.composeapp.generated.resources.history_pick_date
+import taipeibus.composeapp.generated.resources.history_pick_date_close
+import taipeibus.composeapp.generated.resources.history_pick_date_title
+import taipeibus.composeapp.generated.resources.history_pick_date_week_format
 import taipeibus.composeapp.generated.resources.history_quick_section_pinned
 import taipeibus.composeapp.generated.resources.history_retry
 import taipeibus.composeapp.generated.resources.history_search_plate_direct_format
@@ -125,7 +140,8 @@ import taipeibus.composeapp.generated.resources.history_suggestions_bus_section
 import taipeibus.composeapp.generated.resources.history_suggestions_station_section
 import taipeibus.composeapp.generated.resources.history_tab_bus
 import taipeibus.composeapp.generated.resources.history_tab_station
-import taipeibus.composeapp.generated.resources.history_title
+import taipeibus.composeapp.generated.resources.history_title_days_format
+import taipeibus.composeapp.generated.resources.history_title_weeks_format
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -154,16 +170,38 @@ fun ArrivalHistoryScreen(
 
     val isDesktop = LocalIsDesktopLayout.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val retentionDays = state.retentionDays.coerceAtLeast(1)
+    val useWeeks = retentionDays >= 7 && retentionDays % 7 == 0
+    val screenTitle = if (useWeeks) {
+        stringResource(Res.string.history_title_weeks_format, retentionDays / 7)
+    } else {
+        stringResource(Res.string.history_title_days_format, retentionDays)
+    }
+    val allRangeLabel = if (useWeeks) {
+        stringResource(Res.string.history_day_all_weeks_format, retentionDays / 7)
+    } else {
+        stringResource(Res.string.history_day_all_days_format, retentionDays)
+    }
     val all7Label = stringResource(Res.string.history_day_all_7)
     val todayLabel = stringResource(Res.string.history_day_today)
     val yesterdayLabel = stringResource(Res.string.history_day_yesterday)
-    val dayOptions = remember(all7Label, todayLabel, yesterdayLabel) {
-        buildLast7DaysOptions(
+    val dayOptions = remember(retentionDays, allRangeLabel, all7Label, todayLabel, yesterdayLabel) {
+        buildArrivalHistoryDayOptions(
             nowEpochMs = currentTimeMillis(),
-            all7DaysLabel = all7Label,
+            retentionDays = retentionDays,
+            allRangeLabel = allRangeLabel,
+            last7DaysLabel = all7Label,
             todayLabel = todayLabel,
             yesterdayLabel = yesterdayLabel,
         )
+    }
+    val dayListState = rememberLazyListState()
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.selectedDayIndex, dayOptions.size) {
+        if (state.selectedDayIndex in dayOptions.indices) {
+            dayListState.animateScrollToItem(state.selectedDayIndex)
+        }
     }
 
     val quickBusIds = remember(pinnedBusIds, favoriteGroups) {
@@ -241,7 +279,7 @@ fun ArrivalHistoryScreen(
                 TopAppBar(
                     title = {
                         Text(
-                            text = stringResource(Res.string.history_title),
+                            text = screenTitle,
                             fontWeight = FontWeight.Bold,
                         )
                     },
@@ -700,12 +738,18 @@ fun ArrivalHistoryScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
+                                if (retentionDays > 7) {
+                                    TextButton(onClick = { showDatePicker = true }) {
+                                        Text(stringResource(Res.string.history_pick_date))
+                                    }
+                                }
                                 TextButton(onClick = onClearTarget) {
                                     Text(stringResource(Res.string.history_change_target))
                                 }
                             }
 
                             LazyRow(
+                                state = dayListState,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 itemsIndexed(items = dayOptions) { idx, opt ->
@@ -902,6 +946,19 @@ fun ArrivalHistoryScreen(
             content()
         }
     }
+
+    if (showDatePicker) {
+        ArrivalHistoryDatePickerDialog(
+            dayOptions = dayOptions,
+            selectedDayIndex = state.selectedDayIndex,
+            hasLast7DaysShortcut = retentionDays > 7,
+            onSelectDayIndex = { idx ->
+                showDatePicker = false
+                onSelectDayIndex(idx)
+            },
+            onDismiss = { showDatePicker = false },
+        )
+    }
 }
 
 @Composable
@@ -1084,4 +1141,90 @@ private fun HistoryOccupancyPill(level: BusOccupancyLevel) {
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ArrivalHistoryDatePickerDialog(
+    dayOptions: List<ArrivalHistoryDayOption>,
+    selectedDayIndex: Int,
+    hasLast7DaysShortcut: Boolean,
+    onSelectDayIndex: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val firstDayIndex = if (hasLast7DaysShortcut) 2 else 1
+    val weekGroups = remember(dayOptions, firstDayIndex) {
+        val indexedDays = (firstDayIndex until dayOptions.size).map { it to dayOptions[it] }
+        indexedDays.chunked(7)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(Res.string.history_pick_date_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+            ) {
+                item(key = "quick_ranges") {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val shortcutCount = if (hasLast7DaysShortcut) 2 else 1
+                        for (idx in 0 until minOf(shortcutCount, dayOptions.size)) {
+                            FilterChip(
+                                selected = selectedDayIndex == idx,
+                                onClick = { onSelectDayIndex(idx) },
+                                label = { Text(dayOptions[idx].label, maxLines = 1) },
+                            )
+                        }
+                    }
+                }
+
+                itemsIndexed(items = weekGroups) { _, week ->
+                    val newestMs = week.first().second.fromMs ?: 0L
+                    val oldestMs = week.last().second.fromMs ?: 0L
+                    val rangeHeader = stringResource(
+                        Res.string.history_pick_date_week_format,
+                        TaipeiTimeUtils.formatTaipeiMonthDay(oldestMs),
+                        TaipeiTimeUtils.formatTaipeiMonthDay(newestMs),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = rangeHeader,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            for ((idx, opt) in week) {
+                                FilterChip(
+                                    selected = selectedDayIndex == idx,
+                                    onClick = { onSelectDayIndex(idx) },
+                                    label = { Text(opt.label, maxLines = 1) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(Res.string.history_pick_date_close))
+            }
+        },
+    )
 }

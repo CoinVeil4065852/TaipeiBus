@@ -1,5 +1,6 @@
 package com.example.taipeibus.backend.routes
 
+import com.example.taipeibus.backend.state.BusArrivalTracker
 import com.example.taipeibus.backend.storage.BackendSqliteStore
 import com.example.taipeibus.proto.v1.ArrivalBusSuggestionsResponse
 import com.example.taipeibus.proto.v1.ArrivalHistoryResponse
@@ -16,7 +17,7 @@ private const val MS_PER_DAY = 86_400_000L
 
 fun Route.historyRoutes(
     sqliteStore: BackendSqliteStore?,
-    retentionDays: Int = 7,
+    retentionDays: Int = BusArrivalTracker.DEFAULT_RETENTION_DAYS,
     apiKey: String? = null,
     clock: () -> Long = System::currentTimeMillis,
 ) {

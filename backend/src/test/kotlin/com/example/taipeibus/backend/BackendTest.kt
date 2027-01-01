@@ -2002,23 +2002,50 @@ class BackendTest {
             )
             assertNull(db.getGeneratedRouteShape(19178, "hash-b"))
 
-            // Pruning old records
+            // Pruning old records at 70-day (10-week) boundary and keeping summary table consistent
             db.insertArrivalsBatch(
                 listOf(
                     BusArrivalEventRecord(
-                        bus_id = "OLD-1",
+                        bus_id = "KEPT-69",
                         route_id = 101,
                         route_name = "307",
                         go_back = 0,
                         stop_id = 5001,
                         stop_name = "臺北車站",
-                        arrived_at_ms = nowMs - 8L * 86_400_000L,
+                        arrived_at_ms = nowMs - 69L * 86_400_000L,
+                    ),
+                    BusArrivalEventRecord(
+                        bus_id = "OLD-71",
+                        route_id = 101,
+                        route_name = "307",
+                        go_back = 0,
+                        stop_id = 5001,
+                        stop_name = "臺北車站",
+                        arrived_at_ms = nowMs - 71L * 86_400_000L,
+                    ),
+                    BusArrivalEventRecord(
+                        bus_id = "EAA-105",
+                        route_id = 101,
+                        route_name = "307",
+                        go_back = 0,
+                        stop_id = 5001,
+                        stop_name = "臺北車站",
+                        arrived_at_ms = nowMs - 72L * 86_400_000L,
                     ),
                 ),
             )
-            val deleted = db.pruneArrivalsBefore(nowMs - 7L * 86_400_000L)
-            assertEquals(1, deleted)
-            assertEquals(3L, db.totalArrivalRowCount())
+            assertEquals(6L, db.totalArrivalRowCount())
+            assertEquals(3,
+                db.suggestBuses("EAA", nowMs - 80L * 86_400_000L, 10)
+                    .first { it.bus_id == "EAA-105" }.arrival_count
+            )
+            val deleted = db.pruneArrivalsBefore(nowMs - 70L * 86_400_000L)
+            assertEquals(2, deleted)
+            assertEquals(4L, db.totalArrivalRowCount())
+            val postPruneSuggestions = db.suggestBuses("", nowMs - 70L * 86_400_000L, 10)
+            assertEquals(2, postPruneSuggestions.first { it.bus_id == "EAA-105" }.arrival_count)
+            assertTrue(postPruneSuggestions.any { it.bus_id == "KEPT-69" })
+            assertFalse(postPruneSuggestions.any { it.bus_id == "OLD-71" })
         }
     }
 

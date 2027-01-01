@@ -334,12 +334,14 @@
     <string name="update_status_error_format">檢查或下載失敗：%1$s</string>
     <string name="update_action_view_format">查看 %1$s 更新</string>
 
-    <!-- 7-Day Arrival History -->
+    <!-- 10-Week Arrival History -->
     <string name="cd_open_arrival_history">進站歷史紀錄</string>
-    <string name="cd_bus_arrival_history">檢視此公車 7 天進站紀錄</string>
-    <string name="cd_stop_arrival_history">檢視此站牌 7 天進站紀錄</string>
+    <string name="cd_bus_arrival_history">檢視此公車 10 週進站紀錄</string>
+    <string name="cd_stop_arrival_history">檢視此站牌 10 週進站紀錄</string>
     <string name="cd_refresh_history">重新整理紀錄</string>
-    <string name="history_title">進站歷史紀錄 (7天)</string>
+    <string name="history_title">進站歷史紀錄</string>
+    <string name="history_title_weeks_format">進站歷史紀錄 (%1$d週)</string>
+    <string name="history_title_days_format">進站歷史紀錄 (%1$d天)</string>
     <string name="history_tab_bus">公車查詢</string>
     <string name="history_tab_station">站牌查詢</string>
     <string name="history_bus_search_placeholder">輸入車牌號碼查詢（如 EAA-105）</string>
@@ -348,8 +350,14 @@
     <string name="history_suggestions_bus_section">近期有進站紀錄的公車</string>
     <string name="history_suggestions_station_section">符合的站牌</string>
     <string name="history_day_all_7">近 7 天</string>
+    <string name="history_day_all_weeks_format">近 %1$d 週</string>
+    <string name="history_day_all_days_format">近 %1$d 天</string>
     <string name="history_day_today">今天</string>
     <string name="history_day_yesterday">昨天</string>
+    <string name="history_pick_date">選擇日期</string>
+    <string name="history_pick_date_title">選擇查詢日期</string>
+    <string name="history_pick_date_week_format">%1$s – %2$s</string>
+    <string name="history_pick_date_close">關閉</string>
     <string name="history_filter_all_platforms">全部站位</string>
     <string name="history_filter_platform_format">站位 %1$s</string>
     <string name="history_filter_all_routes">全部路線</string>
@@ -358,8 +366,8 @@
     <string name="history_suggestion_count_format">%1$d 筆 · 最近 %2$s</string>
     <string name="history_load_more">載入更多紀錄</string>
     <string name="history_loading_more">載入中…</string>
-    <string name="history_empty_prompt_bus">輸入或選擇車牌號碼以檢視近 7 天所有進站紀錄。</string>
-    <string name="history_empty_prompt_station">輸入或選擇站牌名稱以檢視近 7 天所有公車進站紀錄。</string>
+    <string name="history_empty_prompt_bus">輸入或選擇車牌號碼以檢視近 10 週所有進站紀錄。</string>
+    <string name="history_empty_prompt_station">輸入或選擇站牌名稱以檢視近 10 週所有公車進站紀錄。</string>
     <string name="history_empty_records">此篩選條件下尚無進站紀錄。</string>
     <string name="history_change_target">更換</string>
     <string name="history_direction_outbound">去程</string>

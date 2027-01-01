@@ -61,7 +61,7 @@ data class BackendConfig(
     val continuousBusPolling: Boolean = System.getenv("CONTINUOUS_BUS_POLLING")
         ?.lowercase() != "false",
     val arrivalRetentionDays: Int = (System.getenv("ARRIVAL_RETENTION_DAYS")?.toIntOrNull()
-        ?: 7).coerceIn(1, 30),
+        ?: BusArrivalTracker.DEFAULT_RETENTION_DAYS).coerceIn(1, 365),
     val dataDir: String? = System.getenv("DATA_DIR")?.takeIf { it.isNotBlank() },
     val etaPollIntervalMs: Long = (System.getenv("ETA_POLL_MS")?.toLongOrNull() ?: PollerConfig.DEFAULT_ETA_POLL_MS)
         .coerceAtLeast(PollerConfig.MIN_SAFE_ETA_POLL_MS),
